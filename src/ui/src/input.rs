@@ -6,12 +6,17 @@
 //! [`Input::next`] returns presses (with key repeat for the d-pad and the
 //! volume keys: the hardware has none) and FN releases. FN also works as a
 //! modifier: [`Input::fn_held`] and [`Input::fn_used`].
+//!
+//! The power key (the PMIC's "rk805 pwrkey") is read only by the system
+//! menu daemon, after [`Input::open_power`]: a short press arrives as
+//! `Press(KEY_POWER)` when it is released, a press held for [`POWER_HOLD_MS`]
+//! as `Press(POWER_HELD)` while it is still down.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::sys::{ioc, ioctl, ioctl_int, iow};
 
@@ -21,6 +26,7 @@ pub const VOLKEYS: &str = "adc-keys";
 // Linux input codes
 pub const KEY_VOLUMEDOWN: u16 = 114;
 pub const KEY_VOLUMEUP: u16 = 115;
+pub const KEY_POWER: u16 = 116;
 pub const BTN_B: u16 = 304; // BTN_SOUTH
 pub const BTN_A: u16 = 305; // BTN_EAST
 pub const BTN_X: u16 = 307; // BTN_NORTH
@@ -36,6 +42,9 @@ pub const BTN_UP: u16 = 544;
 pub const BTN_DOWN: u16 = 545;
 pub const BTN_LEFT: u16 = 546;
 pub const BTN_RIGHT: u16 = 547;
+/// Not a Linux code (above KEY_MAX): the power key held for POWER_HOLD_MS
+pub const POWER_HELD: u16 = 0x3fe;
+pub const POWER_HOLD_MS: u64 = 1000;
 
 const EV_KEY: u16 = 1;
 const REPEAT_DELAY_MS: u128 = 400;
@@ -48,7 +57,8 @@ pub enum Event {
     Press(u16),
     /// FN was released
     FnUp,
-    /// nothing within the timeout (or a signal arrived)
+    /// nothing within the timeout (or a signal arrived, or the extra fd of
+    /// [`Input::next_or_fd`] is readable)
     Timeout,
     /// a device went away (r36s-gamepad restarted): open them again
     Gone,
@@ -67,12 +77,17 @@ fn evioc_gname(len: usize) -> u64 {
 fn evioc_gkey(len: usize) -> u64 {
     ioc(2, b'E', 0x18, len)
 }
+fn evioc_gbit_key(len: usize) -> u64 {
+    ioc(2, b'E', 0x20 + EV_KEY as u8, len)
+}
 const EVIOCGRAB: u64 = iow(b'E', 0x90, std::mem::size_of::<libc::c_int>());
 
-/// The input device called `name` (/dev/input/event*), non-blocking
-pub fn open_device(name: &str) -> Option<File> {
-    let mut entries: Vec<_> = fs::read_dir("/dev/input").ok()?.flatten().collect();
+/// The input devices, sorted, opened non-blocking, with their names
+fn devices() -> Vec<(String, File)> {
+    let Ok(dir) = fs::read_dir("/dev/input") else { return Vec::new() };
+    let mut entries: Vec<_> = dir.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
+    let mut out = Vec::new();
     for e in entries {
         if !e.file_name().to_string_lossy().starts_with("event") {
             continue;
@@ -87,17 +102,30 @@ pub fn open_device(name: &str) -> Option<File> {
         let mut buf = [0u8; 256];
         if ioctl(f.as_raw_fd(), evioc_gname(buf.len()), &mut buf).is_ok() {
             let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            if &buf[..n] == name.as_bytes() {
-                return Some(f);
-            }
+            out.push((String::from_utf8_lossy(&buf[..n]).into_owned(), f));
         }
     }
-    None
+    out
+}
+
+/// The input device called `name` (/dev/input/event*), non-blocking
+pub fn open_device(name: &str) -> Option<File> {
+    devices().into_iter().find(|(n, _)| n == name).map(|(_, f)| f)
+}
+
+fn has_key(f: &File, code: u16) -> bool {
+    let mut bits = [0u8; KEY_CNT / 8];
+    ioctl(f.as_raw_fd(), evioc_gbit_key(bits.len()), &mut bits).is_ok()
+        && bits[code as usize / 8] & (1 << (code % 8)) != 0
 }
 
 pub struct Input {
     gamepad: File,
     volkeys: Option<File>,
+    /// devices with KEY_POWER (empty until open_power)
+    power: Vec<File>,
+    power_down: Option<Instant>,
+    power_fired: bool,
     held: u16,
     next_repeat: Instant,
     fn_down: bool,
@@ -110,11 +138,29 @@ impl Input {
         Some(Input {
             gamepad: open_device(GAMEPAD)?,
             volkeys: open_device(VOLKEYS),
+            power: Vec::new(),
+            power_down: None,
+            power_fired: false,
             held: 0,
             next_repeat: Instant::now(),
             fn_down: false,
             fn_used: false,
         })
+    }
+
+    /// Also read the power key: every device with KEY_POWER except ours
+    /// (like r36s-input powerkey); true if there is one
+    pub fn open_power(&mut self) -> bool {
+        self.power = devices()
+            .into_iter()
+            .filter(|(n, f)| n != GAMEPAD && n != VOLKEYS && has_key(f, KEY_POWER))
+            .map(|(_, f)| f)
+            .collect();
+        !self.power.is_empty()
+    }
+
+    pub fn has_power_key(&self) -> bool {
+        !self.power.is_empty()
     }
 
     pub fn has_volume_keys(&self) -> bool {
@@ -149,7 +195,7 @@ impl Input {
             if keys.iter().all(|&b| b == 0) {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -161,6 +207,12 @@ impl Input {
 
     /// Next press, repeat or FN release within `timeout_ms` (-1 = forever)
     pub fn next(&mut self, timeout_ms: i32) -> Event {
+        self.next_or_fd(timeout_ms, None)
+    }
+
+    /// As [`Input::next`], but also returns Timeout as soon as `extra` is
+    /// readable (the daemon's command FIFO)
+    pub fn next_or_fd(&mut self, timeout_ms: i32, extra: Option<RawFd>) -> Event {
         let start = Instant::now();
         loop {
             let now = Instant::now();
@@ -169,25 +221,31 @@ impl Input {
             } else {
                 timeout_ms as i64 - now.duration_since(start).as_millis() as i64
             };
-            if self.held != 0 {
-                let r = self.next_repeat.saturating_duration_since(now).as_millis() as i64;
+            let mut deadline = |t: Instant| {
+                let r = t.saturating_duration_since(now).as_millis() as i64;
                 if wait < 0 || r < wait {
                     wait = r;
                 }
+            };
+            if self.held != 0 {
+                deadline(self.next_repeat);
             }
-            if wait < 0 && (timeout_ms >= 0 || self.held != 0) {
+            if let (Some(t0), false) = (self.power_down, self.power_fired) {
+                deadline(t0 + Duration::from_millis(POWER_HOLD_MS));
+            }
+            let timed = timeout_ms >= 0 || self.held != 0 || (self.power_down.is_some() && !self.power_fired);
+            if wait < 0 && timed {
                 wait = 0;
             }
-            let mut pfd = [
-                libc::pollfd { fd: self.gamepad.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-                libc::pollfd {
-                    fd: self.volkeys.as_ref().map_or(-1, |f| f.as_raw_fd()),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
+            let pfd = |fd: RawFd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            let mut fds = vec![
+                pfd(self.gamepad.as_raw_fd()),
+                pfd(self.volkeys.as_ref().map_or(-1, |f| f.as_raw_fd())),
+                pfd(extra.unwrap_or(-1)),
             ];
-            // SAFETY: pfd is a valid array of 2 pollfd (fd -1 is ignored).
-            let r = unsafe { libc::poll(pfd.as_mut_ptr(), 2, wait.min(i32::MAX as i64) as i32) };
+            fds.extend(self.power.iter().map(|f| pfd(f.as_raw_fd())));
+            // SAFETY: fds is a valid array of pollfd (fd -1 is ignored).
+            let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait.min(i32::MAX as i64) as i32) };
             if r < 0 {
                 let e = std::io::Error::last_os_error();
                 return if e.kind() == std::io::ErrorKind::Interrupted { Event::Timeout } else { Event::Gone };
@@ -202,9 +260,30 @@ impl Input {
                     Err(()) => return Event::Gone,
                 }
             }
+            let power: Vec<RawFd> = self.power.iter().map(|f| f.as_raw_fd()).collect();
+            for (i, fd) in power.into_iter().enumerate() {
+                match self.read_power(fd) {
+                    Ok(Some(ev)) => return ev,
+                    Ok(None) => {}
+                    // a power key device gone: forget it, the gamepad matters more
+                    Err(()) => {
+                        self.power.remove(i);
+                        break;
+                    }
+                }
+            }
+            if fds[2].revents & libc::POLLIN != 0 {
+                return Event::Timeout;
+            }
             let now = Instant::now();
+            if let (Some(t0), false) = (self.power_down, self.power_fired) {
+                if now >= t0 + Duration::from_millis(POWER_HOLD_MS) {
+                    self.power_fired = true;
+                    return Event::Press(POWER_HELD);
+                }
+            }
             if self.held != 0 && now >= self.next_repeat {
-                self.next_repeat = now + std::time::Duration::from_millis(REPEAT_RATE_MS as u64);
+                self.next_repeat = now + Duration::from_millis(REPEAT_RATE_MS as u64);
                 return Event::Press(self.held);
             }
             if timeout_ms >= 0 && now.duration_since(start).as_millis() >= timeout_ms as u128 {
@@ -213,20 +292,46 @@ impl Input {
         }
     }
 
+    /// Read one input_event from `fd`: Ok(None) when there is none
+    fn read_one(fd: RawFd) -> Result<Option<libc::input_event>, ()> {
+        // SAFETY: input_event is plain data.
+        let mut ev: libc::input_event = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::input_event>();
+        // SAFETY: reading at most size bytes into a plain-data struct.
+        let n = unsafe { libc::read(fd, &mut ev as *mut _ as *mut libc::c_void, size) };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            return if e.raw_os_error() == Some(libc::ENODEV) { Err(()) } else { Ok(None) };
+        }
+        Ok((n as usize == size).then_some(ev))
+    }
+
+    /// Power key events on `fd`: a short press when released, nothing else
+    fn read_power(&mut self, fd: RawFd) -> Result<Option<Event>, ()> {
+        while let Some(ev) = Self::read_one(fd)? {
+            if ev.type_ != EV_KEY || ev.code != KEY_POWER {
+                continue;
+            }
+            match ev.value {
+                1 if self.power_down.is_none() => {
+                    self.power_down = Some(Instant::now());
+                    self.power_fired = false;
+                }
+                0 if self.power_down.is_some() => {
+                    self.power_down = None;
+                    if !self.power_fired {
+                        return Ok(Some(Event::Press(KEY_POWER)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
     /// Events waiting on `fd`: the first one that matters, Err if gone
     fn read_events(&mut self, fd: RawFd) -> Result<Option<Event>, ()> {
-        loop {
-            let mut ev: libc::input_event = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::input_event>();
-            // SAFETY: reading at most size bytes into a plain-data struct.
-            let n = unsafe { libc::read(fd, &mut ev as *mut _ as *mut libc::c_void, size) };
-            if n < 0 {
-                let e = std::io::Error::last_os_error();
-                return if e.raw_os_error() == Some(libc::ENODEV) { Err(()) } else { Ok(None) };
-            }
-            if n as usize != size {
-                return Ok(None);
-            }
+        while let Some(ev) = Self::read_one(fd)? {
             if ev.type_ != EV_KEY {
                 continue;
             }
@@ -245,13 +350,13 @@ impl Input {
                         self.fn_used = true;
                     }
                     self.held = if repeats(ev.code) { ev.code } else { 0 };
-                    self.next_repeat =
-                        Instant::now() + std::time::Duration::from_millis(REPEAT_DELAY_MS as u64);
+                    self.next_repeat = Instant::now() + Duration::from_millis(REPEAT_DELAY_MS as u64);
                     return Ok(Some(Event::Press(ev.code)));
                 }
                 0 if ev.code == self.held => self.held = 0,
                 _ => {}
             }
         }
+        Ok(None)
     }
 }
