@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenarios: a stand-in for aarkos-home that follows contract C2
+# (docs/plan-home-ui.md) on orders from the scenario, so the frontend loop
+# can be tested without the real Home (see init-frontend).
+#   - logs "<ms> <pid>" to /tmp/home-runs at every start;
+#   - waits for /tmp/home-order (one line, written by the scenario), then:
+#       crash     exit 1 without writing the launch file
+#       anything  written as the launch line ($AARKOS_RUN or /run/r36s,
+#                 file "launch"), exit 0
+echo "$(awk '{ printf "%d", $1 * 1000 }' /proc/uptime) $$ $(readlink /proc/$$/fd/0)" >> /tmp/home-runs
+while [ ! -s /tmp/home-order ]; do sleep 0.1; done
+order=$(cat /tmp/home-order)
+rm -f /tmp/home-order
+[ "$order" = crash ] && exit 1
+run=${AARKOS_RUN:-/run/r36s}
+mkdir -p "$run"
+printf '%s\n' "$order" > "$run/launch"
+exit 0

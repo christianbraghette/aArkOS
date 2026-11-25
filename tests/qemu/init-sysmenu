@@ -1,44 +1,34 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the system menu over a DRM app (see run.sh). Prints
-# "PASS <check>" / "FAIL <check>" lines and the frames menu, shot, after.
-/bin/busybox --install -s 2>/dev/null
-mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
-mkdir -p /run/r36s /tmp /roms /boot/logs /var/log
-for m in bochs uinput evdev; do modprobe $m; done
-syslogd -O /tmp/syslog
-sleep 2
+# QEMU scenario: the system menu over a DRM app that is not a game (drmapp
+# on tty1, see run.sh).
+# Checks: FN+VOL is a modifier (no menu), FN opens the menu and pauses the
+# app, Screenshot saves a BMP, B closes and resumes, the volume/brightness
+# calls reach r36s-settings, boot.log has the menu lines.
+# Row order assumed: Screenshot is 4 rows below the first one (Resume /
+# Continue, Volume, Brightness, Performance, Screenshot) with no game.
+# Frames: sysmenu-menu, sysmenu-shot, sysmenu-after.
+. /test/lib.sh
+setup
 /drmapp > /tmp/drmapp.log 2>&1 &
 sleep 2
-mkfifo /tmp/pad /tmp/vol
-(while :; do cat /tmp/pad; done) | /fakepad "R36S Gamepad" > /dev/ttyAMA0 &
-(while :; do cat /tmp/vol; done) | /fakepad "adc-keys" > /dev/ttyAMA0 &
-sleep 1
-/r36s-sysmenu &
-# ready when it logs the devices it listens to
-i=0; while ! grep -q listening /tmp/syslog && [ $i -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
+start_sysmenu
+APP=$(pidof drmapp)
 
-grab() { echo "BEGIN $1"; /fbgrab | base64; echo "END $1"; }
-state() { awk '{print $3}' /proc/$(pidof drmapp)/stat; }
-check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fi; }
-
-echo 115 > /tmp/vol; sleep 1                                  # VOL+ alone
-echo "d 316" > /tmp/pad; echo 114 > /tmp/vol; echo "u 316" > /tmp/pad; sleep 1.5
-check "fn+vol does not open the menu" '[ "$(state)" != T ]'
-echo 316 > /tmp/pad; sleep 1.5                                # FN tap
-check "menu pauses the app" '[ "$(state)" = T ]'
-echo 114 > /tmp/vol; sleep 1                                  # VOL- in the menu
+keys $VOLUP; sleep 1                                          # VOL+ alone
+keys "d $FN" $VOLDOWN "u $FN"; sleep 1.5                       # FN+VOL-
+check "fn+vol does not open the menu" '[ "$(pstate $APP)" != T ]'
+keys $FN; sleep 1.5                                           # FN tap
+check "menu pauses the app" '[ "$(pstate $APP)" = T ]'
+keys $VOLDOWN; sleep 1                                        # VOL- in the menu
 grab menu
-for k in 545 545 545 545; do echo $k > /tmp/pad; done         # down to Screenshot
-echo 305 > /tmp/pad; sleep 1.5                                # A
+keys $(repeat 4 $DOWN) $A; sleep 1.5                          # Screenshot
 grab shot
 check "screenshot saved" 'ls /roms/screenshots/*.bmp >/dev/null 2>&1'
-echo 304 > /tmp/pad; sleep 1.5                                # B closes
-check "app resumed" '[ "$(state)" != T ]'
+keys $B; sleep 1.5                                            # B closes
+check "app resumed" '[ "$(pstate $APP)" != T ]'
 grab after
-check "settings calls" '[ "$(cat /tmp/steps | tr "\n" ,)" = "step volume +5,step brightness -5,step volume -5," ]'
+check "settings calls" '[ "$(tr "\n" , < /tmp/steps)" = "step volume +5,step brightness -5,step volume -5," ]'
 check "boot.log lines" 'grep -q "menu open" /boot/logs/boot.log && grep -q "menu closed" /boot/logs/boot.log'
-echo "--- settings calls"; cat /tmp/steps
-echo "--- boot.log"; cat /boot/logs/boot.log
-echo TEST-DONE
-poweroff -f
+dump /tmp/steps /boot/logs/boot.log
+finish
