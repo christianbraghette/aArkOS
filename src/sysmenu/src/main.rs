@@ -33,11 +33,16 @@ mod retroarch;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use ui::draw::Canvas;
 use ui::input::{self, Event, Input};
 use ui::kms::Borrowed;
-use ui::{bmp, log, palette as pal, settings, status};
+use ui::settings::{self, Profile, Store};
+use ui::{bmp, log, palette as pal, status};
+
+/// Performance profiles in the order of the menu
+const PROFILES: [Profile; 3] = [Profile::Powersave, Profile::Balanced, Profile::Performance];
 
 use menu::{Fonts, GameView, Item, Menu, Slot};
 use retroarch::{Game, SlotTracker, AUTO, SLOTS};
@@ -86,8 +91,17 @@ fn log_send(what: &str, r: std::io::Result<()>) {
     }
 }
 
-fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker) {
+/// Milliseconds since `t0`, for the timing line of the menu opening
+fn ms(t0: Instant) -> u128 {
+    t0.elapsed().as_millis()
+}
+
+fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker, store: &mut Store) {
+    // timing of the opening, logged with the first frame (plan-phase2 2.0)
+    let t0 = Instant::now();
+    let mut times = Vec::new();
     let paused = procs::pause_tty1();
+    times.push(("pause", ms(t0)));
     let mut screen = match Borrowed::open() {
         Ok(s) => s,
         Err(e) => {
@@ -96,13 +110,18 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker) {
             return;
         }
     };
+    times.push(("open", ms(t0)));
     let orig = screen.read();
+    times.push(("read", ms(t0)));
     let bg = Canvas::dimmed(&orig);
     let mut canvas = Canvas::new(screen.w, screen.h);
     inp.grab(true);
     let game = procs::find_game(&paused).map(Game::new);
     let view = game.as_ref().map(|g| GameView::new(g, tracker.current(g.proc), &orig));
-    let mut m = Menu::new(settings::list(), view);
+    times.push(("game", ms(t0)));
+    store.reload_if_changed();
+    let mut m = Menu::new(store.values.clone(), view);
+    times.push(("settings", ms(t0)));
     log::log(
         STAGE,
         &format!(
@@ -125,6 +144,11 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker) {
     while !done && !quitting() {
         menu::draw(&mut canvas, &bg, &m, fonts);
         screen.write(&canvas);
+        if !times.is_empty() {
+            times.push(("shown", ms(t0)));
+            let t: Vec<String> = times.drain(..).map(|(k, v)| format!("{k} {v}")).collect();
+            log::log(STAGE, &format!("menu timing (ms): {}", t.join(", ")));
+        }
         // refresh the clock and the status line now and then
         let key = match inp.next(5000) {
             Event::Gone => break,
@@ -148,20 +172,28 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker) {
             input::KEY_VOLUMEUP | input::KEY_VOLUMEDOWN => {
                 let d = if key == input::KEY_VOLUMEUP { STEP } else { -STEP };
                 if inp.fn_held() {
-                    m.values.brightness = settings::step("brightness", d);
+                    store.step_brightness(d);
                 } else {
-                    m.values.volume = settings::step("volume", d);
+                    store.step_volume(d);
                 }
+                m.values = store.values.clone();
             }
             input::BTN_LEFT | input::BTN_RIGHT => {
                 let d = if key == input::BTN_RIGHT { 1 } else { -1 };
                 match it {
-                    Item::Volume => m.values.volume = settings::step("volume", d * STEP),
-                    Item::Brightness => m.values.brightness = settings::step("brightness", d * STEP),
+                    Item::Volume => {
+                        store.step_volume(d * STEP);
+                        m.values = store.values.clone();
+                    }
+                    Item::Brightness => {
+                        store.step_brightness(d * STEP);
+                        m.values = store.values.clone();
+                    }
                     Item::Profile => {
                         let p = m.values.profile as i32 + d;
-                        if (0..3).contains(&p) && settings::set("profile", settings::PROFILES[p as usize]) {
-                            m.values.profile = p as usize;
+                        if let Some(&p) = PROFILES.get(p as usize).filter(|_| p >= 0) {
+                            store.update(|s| s.profile = p);
+                            m.values = store.values.clone();
                         }
                     }
                     Item::SaveState => {
@@ -311,7 +343,7 @@ fn preview(path: &str, game: bool, entry: Option<usize>, slot: Option<i32>) -> s
         }
     }
     let bg = Canvas::dimmed(&screen);
-    let values = settings::Values { volume: Some(60), brightness: Some(80), profile: 1 };
+    let values = settings::Settings::default();
     let view = game.then(|| {
         // 18 Nov 2026 and later
         let t = 1_795_500_000;
@@ -386,6 +418,7 @@ fn main() {
         }
     };
     let mut tracker = SlotTracker::default();
+    let mut store = Store::open();
     let mut inp: Option<Input> = None;
     while !quitting() {
         reap_children();
@@ -411,10 +444,14 @@ fn main() {
         match i.next(1000) {
             // device gone (r36s-gamepad restarted): open again
             Event::Gone => inp = None,
-            Event::FnUp if !i.fn_used() => run_menu(i, &mut fonts, &mut tracker),
+            Event::FnUp if !i.fn_used() => run_menu(i, &mut fonts, &mut tracker, &mut store),
             Event::Press(k) if k == input::KEY_VOLUMEUP || k == input::KEY_VOLUMEDOWN => {
                 let d = if k == input::KEY_VOLUMEUP { STEP } else { -STEP };
-                settings::step(if i.fn_held() { "brightness" } else { "volume" }, d);
+                if i.fn_held() {
+                    store.step_brightness(d);
+                } else {
+                    store.step_volume(d);
+                }
             }
             _ => {}
         }

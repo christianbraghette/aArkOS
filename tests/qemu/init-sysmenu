@@ -4,7 +4,8 @@
 # on tty1, see run.sh).
 # Checks: FN+VOL is a modifier (no menu), FN opens the menu and pauses the
 # app, Screenshot saves a BMP, B closes and resumes, the volume/brightness
-# calls reach r36s-settings, boot.log has the menu lines.
+# changes are saved in the settings file (defaults 60/80: +5, -5 brightness,
+# -5), boot.log has the menu lines and the timing line.
 # Row order assumed: Screenshot is 4 rows below the first one (Resume /
 # Continue, Volume, Brightness, Performance, Screenshot) with no game.
 # Frames: sysmenu-menu, sysmenu-shot, sysmenu-after.
@@ -28,7 +29,8 @@ check "screenshot saved" 'ls /roms/screenshots/*.bmp >/dev/null 2>&1'
 keys $B; sleep 1.5                                            # B closes
 check "app resumed" '[ "$(pstate $APP)" != T ]'
 grab after
-check "settings calls" '[ "$(tr "\n" , < /tmp/steps)" = "step volume +5,step brightness -5,step volume -5," ]'
+check "settings saved" 'grep -qx volume=60 /var/lib/r36s/settings && grep -qx brightness=75 /var/lib/r36s/settings'
 check "boot.log lines" 'grep -q "menu open" /boot/logs/boot.log && grep -q "menu closed" /boot/logs/boot.log'
-dump /tmp/steps /boot/logs/boot.log
+check "timing line" 'grep -q "menu timing (ms): pause" /boot/logs/boot.log'
+dump /var/lib/r36s/settings /boot/logs/boot.log
 finish
