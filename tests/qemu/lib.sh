@@ -16,6 +16,24 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root PATH
 RACMD=/run/r36s/retroarch.cmd
+SYSCMD=/run/r36s/sysmenu.cmd
+SETTINGS=/var/lib/r36s/settings
+PAD_NAMES="R36S Gamepad|adc-keys|rk805 pwrkey"
+
+# the event node of the input device called $1 (from /proc/bus/input/devices)
+input_node() {
+	awk -v n="N: Name=\"$1\"" '$0 == n { f = 1 } f && /^H: / { if (match($0, /event[0-9]+/)) print substr($0, RSTART, RLENGTH); exit }' \
+		/proc/bus/input/devices
+}
+# the three fakepad devices exist and have their /dev/input nodes
+pad_ready() {
+	_old=$IFS; IFS='|'
+	for _pn in $PAD_NAMES; do
+		_pe=$(input_node "$_pn")
+		[ -n "$_pe" ] && [ -e "/dev/input/$_pe" ] || { IFS=$_old; return 1; }
+	done
+	IFS=$_old
+}
 
 setup() {
 	/bin/busybox --install -s 2>/dev/null
@@ -31,7 +49,7 @@ setup() {
 	syslogd -O /tmp/syslog
 	wait_for '[ -e /dev/dri/card0 ]' 10 || echo "INFO no /dev/dri/card0"
 	/fakepad /tmp/pad > /dev/console 2>&1 &
-	wait_for '[ -p /tmp/pad ] && [ "$(ls /dev/input/event* 2>/dev/null | wc -l)" -ge 2 ]' 10 ||
+	wait_for '[ -p /tmp/pad ] && pad_ready' 10 ||
 		echo "INFO fakepad not ready"
 	sleep 1 # let the console settle (bochs takes over the display)
 }
@@ -58,7 +76,7 @@ keys() {
 
 # button codes (src/ui/src/input.rs)
 B=304 A=305 X=307 Y=308 L1=310 R1=311 SELECT=314 START=315 FN=316
-UP=544 DOWN=545 LEFT=546 RIGHT=547 VOLDOWN=114 VOLUP=115
+UP=544 DOWN=545 LEFT=546 RIGHT=547 VOLDOWN=114 VOLUP=115 POWER=116
 
 # repeat <n> <code>: the code n times (for keys)
 repeat() {
@@ -132,4 +150,68 @@ drm_users() {
 			echo "INFO drm user ($1): ${p#/proc/} $(cat "$p/comm" 2>/dev/null) state $(awk '{print $3}' "$p/stat" 2>/dev/null)"
 	done
 	return 0
+}
+
+# --- Phase 2 helpers (docs/plan-phase2.md)
+
+# the power key: a short press (tap) and a long one (held 1.5 s: the power
+# menu opens after 1 s)
+power_short() { keys $POWER; }
+power_long() { keys "h $POWER 1500"; }
+
+# number of menu openings so far (each one logs a "menu timing" line)
+timings() { _c=$(grep -c "menu timing (ms):" /boot/logs/boot.log 2>/dev/null); echo "${_c:-0}"; }
+# opened_since <count>: a menu opened after timings() returned <count>
+opened_since() { [ "$(timings)" -gt "$1" ]; }
+# check_timing <label>: the last opening was on screen in < 300 ms (the
+# "shown" stage, from the FN release to the first frame; QEMU guard, the
+# device target is 150 ms)
+check_timing() {
+	_l=$(grep "menu timing (ms):" /boot/logs/boot.log 2>/dev/null | tail -n 1)
+	_s=$(echo "$_l" | sed -n 's/.*shown \([0-9]*\).*/\1/p')
+	echo "INFO $1: ${_l#*menu timing }"
+	check "$1: shown in < 300 ms (${_s:-no timing line})" '[ -n "$_s" ] && [ "$_s" -lt 300 ]'
+}
+
+# setting <key>: its value in the settings file (empty: not written yet)
+setting() { sed -n "s/^$1=//p" $SETTINGS 2>/dev/null | tail -n 1; }
+# check_setting <label> <key> <value>
+check_setting() {
+	_v=$(setting "$2") _w=$3
+	check "$1: $2=$3 (file: ${_v:-none})" '[ "$_v" = "$_w" ]'
+}
+
+# paused <pid>: stopped by the system menu (a menu is open)
+paused() { [ "$(pstate $1)" = T ]; }
+# expect_menu <label> <pid>: PASS when a menu paused <pid>; otherwise FAIL
+# and return 1, so the caller can skip keys that would reach the app
+expect_menu() {
+	if paused $2; then echo "PASS $1"; else echo "FAIL $1 (no menu: the steps that need it are skipped)"; return 1; fi
+}
+# close_menus <pid>: B until <pid> runs again (at most 5 presses); 0 when it does
+close_menus() {
+	_ci=0
+	while paused $1 && [ $_ci -lt 5 ]; do
+		keys $B
+		sleep 0.8
+		_ci=$((_ci + 1))
+	done
+	! paused $1
+}
+
+# sysmenu_cmd <line>: one line to the daemon's FIFO (C7); fails (never
+# blocks) when the FIFO is missing or nobody reads it
+sysmenu_cmd() {
+	[ -p $SYSCMD ] || { echo "INFO no FIFO $SYSCMD"; return 1; }
+	timeout 3 sh -c "echo '$1' > $SYSCMD" || { echo "INFO nobody reads $SYSCMD"; return 1; }
+}
+
+# start_home: the real aarkos-home on tty1 as the frontend starts it
+# (session leader, tty1 its controlling terminal); sets HOME_PID
+start_home() {
+	export AARKOS_ROMS=/roms AARKOS_SYSTEMS=/usr/share/r36s/systems.list AARKOS_TOOLS=/usr/share/r36s/tools
+	export AARKOS_HOME_DIR=/root/.config/aarkos AARKOS_RUN=/run/r36s
+	setsid -c /usr/bin/aarkos-home < /dev/tty1 > /tmp/home.log 2>&1 &
+	HOME_PID=$!
+	sleep 3
 }

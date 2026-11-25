@@ -9,9 +9,20 @@
 # or crash).
 #
 # Scenarios (each one is the guest's /init; see its header for the checks):
-#   init-sysmenu     system menu over a DRM app that is not a game
-#   init-game-menu   system menu over fakera with a game: save/load slots,
-#                    preview, Quit game (QUIT), Advanced (MENU_TOGGLE)
+#   init-sysmenu     quick menu over a DRM app that is not a game: FN+VOL,
+#                    pause/resume, settings file, boot.log lines, timing
+#   init-game-menu   game menu over fakera with a game: sliders, save/load
+#                    slots, preview, Quit game (QUIT), Options and
+#                    Emulation > RetroArch settings (MENU_TOGGLE)
+#   init-quick-menu  quick menu over Home: sliders, wrap, Settings, C7
+#                    (sysmenu.cmd, Home's Settings row), volume pop-up
+#   init-power       power key: short press suspends (stub), long press /
+#                    "Power" / C7 "power" open the power menu, Cancel,
+#                    Sleep, power_key=menu
+#   init-settings    every Settings page, each value saved, C8 (SIGUSR1 on
+#                    font change), Reset RetroArch settings, C9
+#   init-idle        dim, screen off, swallowed waking press, sleep (short
+#                    timeouts with AARKOS_IDLE_SCALE=1)
 #   init-home        aarkos-home alone: lists, navigation, /run/r36s/launch
 #   init-frontend    rootfs/frontend under busybox init on tty1: Home ->
 #                    game -> system menu -> Home, recents, Advanced, Tools
@@ -26,7 +37,9 @@
 #   /usr/libexec/r36s/{frontend,run-core,log,make-playlists}, systems.list,
 #   retroarch.cfg, tools/*.sh                   from rootfs/, at the paths
 #                                               build.sh installs them to
-#   /usr/libexec/r36s/suspend                   stub (logs to /tmp/suspend)
+#   /usr/libexec/r36s/suspend                   stub: "<ms> suspend" lines in
+#                                               /tmp/suspend, writes
+#                                               /run/r36s-resumed as the real one
 #   /usr/share/aarkos/fonts                     DejaVu Sans (fonts-dejavu-core)
 #   /usr/lib/libretro/<core>_libretro.so        a small fake file for every
 #                                               core of systems.list
@@ -37,10 +50,13 @@
 #     /usr/bin/retroarch  fakera.c: fake RetroArch (maps the core, DRM
 #                         master, stdin commands, state files; logs to
 #                         /tmp/ra-cmds and /tmp/ra-events)
-#     /drmapp             DRM master on tty1 animating a bar
-#     /fakepad            "R36S Gamepad" + "adc-keys" uinput devices, keys
-#                         from the FIFO /tmp/pad
+#     /drmapp             DRM master on tty1 animating a bar; copied to
+#                         /usr/bin/aarkos-home it records SIGUSR1/2 (C8/C9)
+#     /fakepad            "R36S Gamepad" + "adc-keys" + "rk805 pwrkey"
+#                         uinput devices, keys from the FIFO /tmp/pad
 #     /fbgrab             the scanout buffer as PPM, or a pixel count
+#     /evlog              logs the key events a plain reader of a device
+#                         gets (presses swallowed by a grab are missing)
 #     /usr/bin/r36s-settings  stub, logs the calls to /tmp/steps
 #     /test/lib.sh        shared scenario helpers; /test/home-stub (C2
 #                         stand-in for Home, see init-frontend)
@@ -119,7 +135,7 @@ cp "$R/lib/modules/$K"/modules.* "$IR/lib/modules/$K/"
 	kernel/drivers/gpu/drm/drm.ko.gz kernel/drivers/i2c/i2c-core.ko.gz \
 	kernel/drivers/input/misc/uinput.ko.gz kernel/drivers/input/evdev.ko.gz "$IR/lib/modules/$K/")
 
-for p in drmapp fakepad fbgrab; do
+for p in drmapp fakepad fbgrab evlog; do
 	${CROSS}gcc -static -O2 -Wall -o "$IR/$p" "$T/$p.c"
 done
 ${CROSS}gcc -static -O2 -Wall -o "$IR/usr/bin/retroarch" "$T/fakera.c"
@@ -157,7 +173,14 @@ install -m 755 "$T/r36s-settings-stub" "$IR/usr/bin/r36s-settings"
 for f in frontend run-core log; do
 	[ -f "$ROOTFS/$f" ] && install -m 755 "$ROOTFS/$f" "$IR/usr/libexec/r36s/$f"
 done
-printf '#!/bin/sh\necho "suspend $*" >> /tmp/suspend\n' > "$IR/usr/libexec/r36s/suspend"
+cat > "$IR/usr/libexec/r36s/suspend" <<'EOF'
+#!/bin/sh
+# test stub of rootfs/suspend: logs instead of suspending
+logger -t r36s "suspend (stub)"
+echo "$(awk '{ printf "%d", $1 * 1000 }' /proc/uptime) suspend $*" >> /tmp/suspend
+awk '{ print $1 + 1.5 }' /proc/uptime > /run/r36s-resumed
+logger -t r36s "resumed (stub)"
+EOF
 chmod 755 "$IR/usr/libexec/r36s/suspend"
 install -m 644 "$ROOTFS/systems.list" "$ROOTFS/retroarch.cfg" "$ROOTFS/retroarch-aarkos.cfg" "$IR/usr/share/r36s/"
 for f in "$ROOTFS"/tools/*.sh; do [ -f "$f" ] && install -m 755 "$f" "$IR/usr/share/r36s/tools/"; done
@@ -186,7 +209,7 @@ run_one() {
 	cat "$W/base.cpio.gz" "$d/init.cpio.gz" > "$d/initrd.gz"
 	echo "=== $s"
 	timeout "$TIMEOUT" qemu-system-aarch64 -M virt -cpu cortex-a53 -m 1024 -smp 2 \
-		-kernel "$W/Image" -initrd "$d/initrd.gz" -append "console=ttyAMA0 rdinit=/init quiet" \
+		-kernel "$W/Image" -initrd "$d/initrd.gz" -append "console=ttyAMA0 rdinit=/init quiet panic=-1" \
 		-device bochs-display,romfile= -display none -serial "file:$d/serial.log" -no-reboot || true
 	tr -d '\r' < "$d/serial.log" > "$OUT/$s.log"
 	python3 - "$OUT/$s.log" "$OUT" "$short" "$VERBOSE" <<'PY' > "$d/result"

@@ -1,0 +1,158 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenario: Settings (mockups 06-10; agent C's settings_ui, wired in by
+# agent B), opened with "settings" on the daemon's FIFO (C7: what Home's
+# Settings row does; init-quick-menu also opens it from the quick menu).
+# On tty1: /drmapp copied to /usr/bin/aarkos-home: the picture, and a Home
+# stand-in that logs SIGUSR1 / SIGUSR2 to /tmp/home-signals (C8, C9; see
+# drmapp.c). No settings file at the start (defaults).
+#
+# Checks (each value is read back from /var/lib/r36s/settings):
+#   open: "settings" on the FIFO pauses tty1, shown in < 300 ms
+#   display: Brightness RIGHT -> 85; Screen off after RIGHT -> 10; Dim
+#     RIGHT -> 0; Font RIGHT -> smooth
+#   sound: Volume RIGHT -> 65
+#   system: Performance RIGHT -> performance; Sleep after RIGHT -> 15;
+#     Power key RIGHT -> menu; Date and time A opens its editor, B leaves
+#     it with the clock unchanged (no value saved)
+#   emulation, about: open and close
+#   c8: after Settings closes, Home got exactly one SIGUSR1 (font changed);
+#     opening and closing Settings with no font change sends none
+#   reset: Emulation > Reset RetroArch settings, A, A (confirm) -> the
+#     user's retroarch.cfg is /usr/share/r36s/retroarch.cfg again
+#   c9: Emulation > RetroArch settings with no game -> /run/r36s/launch is
+#     "retroarch", Home got SIGUSR2 (and exited 0), tty1 runs again
+# Frames: settings-settings, -display, -display-changed, -sound, -system,
+#   -date, -emulation, -about, -reset.
+#
+# ASSUMPTIONS (adjust the variables below when merging):
+#   - rows: Display, Sound, System, Emulation, About (opens on Display);
+#     A opens a page, B goes back one level, B on the first level closes
+#     Settings; every page opens on its first row; DOWN moves by one;
+#   - LEFT/RIGHT change the selected value (choices in the order of the
+#     plan's table: screen off never,1,2,5,10; sleep never,5,10,15,30;
+#     performance powersave,balanced,performance; power key sleep,menu;
+#     font pixel,smooth; dim on,off);
+#   - Reset RetroArch settings asks first: A on the row, A confirms;
+#   - the daemon finds Home by its process name "aarkos-home".
+. /test/lib.sh
+GO_SOUND="$DOWN"            # from Display, on the first level
+GO_SYSTEM="$DOWN"           # from Sound
+GO_EMULATION="$DOWN"        # from System
+GO_ABOUT="$DOWN"            # from Emulation
+GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
+CONFIRM_RESET="$A"
+CFG=/root/.config/retroarch/retroarch.cfg
+
+setup
+cp /drmapp /usr/bin/aarkos-home
+ln -sf /usr/bin/aarkos-home /usr/libexec/r36s/aarkos-home
+/usr/bin/aarkos-home > /tmp/drmapp.log 2>&1 &
+HOME_PID=$! APP=$!
+sleep 2
+check "home stand-in on tty1" 'alive $HOME_PID && [ "$(ptty $HOME_PID)" = 1025 ]'
+start_sysmenu
+usr1() { _c=$(grep -c usr1 /tmp/home-signals 2>/dev/null); echo "${_c:-0}"; }
+
+# open_settings <label>: Settings over tty1 via the FIFO; 1 when it did not open
+open_settings() {
+	sysmenu_cmd settings || { echo "FAIL $1: \"settings\" could not be written to $SYSCMD (daemon FIFO missing or not read)"; return 1; }
+	sleep 1.5
+	expect_menu "$1: Settings opens (tty1 paused)" $APP
+}
+
+# --- every page, every value
+n=$(timings)
+if open_settings "open"; then
+	check "open: a timing line" 'opened_since $n'
+	check_timing "open"
+	grab settings
+	keys $A; sleep 1.5
+	grab display
+	keys $RIGHT; sleep 0.3                      # Brightness 80 -> 85
+	keys $DOWN $RIGHT; sleep 0.3                # Screen off 5 -> 10
+	keys $DOWN $RIGHT; sleep 0.3                # Dim on -> off
+	keys $DOWN $RIGHT; sleep 1.5                # Font pixel -> smooth
+	grab display-changed
+	keys $B; sleep 1
+	keys $GO_SOUND $A; sleep 1.5
+	keys $RIGHT; sleep 0.5                      # Volume 60 -> 65
+	grab sound
+	keys $B; sleep 1
+	keys $GO_SYSTEM $A; sleep 1.5
+	grab system
+	keys $RIGHT; sleep 0.3                      # Performance balanced -> performance
+	keys $DOWN $RIGHT; sleep 0.3                # Sleep after 10 -> 15
+	keys $DOWN $RIGHT; sleep 0.3                # Power key sleep -> menu
+	keys $DOWN $A; sleep 1.5                    # Date and time
+	grab date
+	keys $B; sleep 1
+	keys $B; sleep 1
+	keys $GO_EMULATION $A; sleep 1.5
+	grab emulation
+	keys $B; sleep 1
+	keys $GO_ABOUT $A; sleep 1.5
+	grab about
+	keys $B; sleep 1
+	check "settings: still open before the last B" 'paused $APP'
+	keys $B; sleep 1.5
+	check "settings: B on the first level closes it, tty1 runs" '! paused $APP'
+fi
+close_menus $APP
+check_setting "display" brightness 85
+check_setting "display" screen_off 10
+check_setting "display" dim 0
+check_setting "display" font smooth
+check_setting "sound" volume 65
+check_setting "system" profile performance
+check_setting "system" sleep_after 15
+check_setting "system" power_key menu
+wait_for '[ "$(usr1)" -ge 1 ]' 3
+check "c8: one SIGUSR1 to Home after the font change ($(usr1))" '[ "$(usr1)" = 1 ]'
+
+# --- no font change: no SIGUSR1
+if open_settings "c8 again"; then
+	keys $GO_SOUND $A; sleep 1
+	keys $LEFT; sleep 0.5                       # Volume 65 -> 60
+	close_menus $APP
+	sleep 1.5
+	check "c8: no SIGUSR1 without a font change ($(usr1))" '[ "$(usr1)" = 1 ]'
+	check_setting "sound" volume 60
+fi
+close_menus $APP
+
+# --- Reset RetroArch settings
+mkdir -p "$(dirname $CFG)"
+echo 'video_driver = "test-marker"' > $CFG
+if open_settings "reset"; then
+	keys $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
+	keys $GO_RESET $A; sleep 1.5
+	grab reset
+	keys $CONFIRM_RESET; sleep 1.5
+fi
+close_menus $APP
+check "reset: retroarch.cfg is the default again" 'cmp -s $CFG /usr/share/r36s/retroarch.cfg'
+
+# --- C9: RetroArch settings outside a game
+rm -f /run/r36s/launch
+if open_settings "c9"; then
+	keys $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
+	keys $A
+	wait_for '! alive $HOME_PID' 5
+	sleep 1
+	check "c9: launch file is \"retroarch\" ($(cat /run/r36s/launch 2>/dev/null || echo none))" \
+		'[ "$(cat /run/r36s/launch 2>/dev/null)" = retroarch ]'
+	check "c9: Home got SIGUSR2" 'grep -q usr2 /tmp/home-signals'
+	if alive $HOME_PID; then
+		echo "FAIL c9: Home exited"
+	else
+		wait $HOME_PID
+		rc=$?
+		check "c9: Home exited 0" '[ $rc = 0 ]'
+	fi
+	check "c9: the daemon is still running" 'alive $SYSMENU'
+fi
+close_menus $APP
+
+dump $SETTINGS /tmp/home-signals /run/r36s/launch /boot/logs/boot.log /tmp/sysmenu.log
+finish

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the system menu's game section (agent B, contract C3 in
-# docs/plan-home-ui.md and docs/retroarch-notes.md "Recommendations").
+# QEMU scenario: the game menu (FN in a game, mockup 04; agent B, contract
+# C3 in docs/plan-home-ui.md, C9 in docs/plan-phase2.md, and
+# docs/retroarch-notes.md "Recommendations").
 # fakera (/usr/bin/retroarch) runs "/roms/gba/Alpha Quest.gba" on tty1 with
 # its stdin on the FIFO /run/r36s/retroarch.cmd, as the frontend starts it;
 # its config has the C4 values (quit_press_twice = "false"), so this tests
@@ -9,26 +10,33 @@
 #
 # Checks:
 #   game: the menu sees one game (boot.log "menu open (... 1 game)") and
-#         pauses it
+#         pauses it, shown in < 300 ms; Volume (UP from Continue) LEFT ->
+#         volume=55 in the settings file
 #   save: Save state to slot 2 -> exactly STATE_SLOT_PLUS, STATE_SLOT_PLUS,
-#         SAVE_STATE, each in its own read, >= 80 ms apart, nothing written
+#         SAVE_STATE, each in its own read, >= 50 ms apart (80 ms is the
+#         daemon's spacing, QEMU jitter measured 66 ms), nothing written
 #         while the game was stopped (at most the first line waiting at
 #         SIGCONT); fakera then has "Alpha Quest.state2" (+ .png) and no
 #         other slot
 #   load: the Load row with slot 2 shows the slot 2 thumbnail (fakera's
 #         slot 2 PNG is pure green 00ff00: counted in the scanout); A ->
 #         LOAD_STATE_SLOT 2
-#   advanced: -> MENU_TOGGLE (fakera's "RGUI" opens)
+#   options: Options -> MENU_TOGGLE (fakera's "RGUI" opens)
+#   emulation: Settings > Emulation > RetroArch settings in a game ->
+#         MENU_TOGGLE too (C9)
 #   quit: Quit game -> QUIT alone in its read, fakera exits 0 and writes
 #         "Alpha Quest.state.auto" (+ .png)
 #   no game: fakera without a core (Advanced mode): the menu sees no game
-# Frames: game-menu-menu, -save-row, -load-preview, -advanced, -no-game.
+# Frames: game-menu-menu, -save-row, -load-preview, -options,
+#   -settings, -emulation, -no-game.
 #
 # ASSUMPTIONS on agent B's menu (adjust the variables below when merging):
-#   (checked against agent B's menu at the merge, 2026-11-25)
-#   - rows with a game, top to bottom: Continue, Save state, Load state,
-#     Quit game, Advanced (RetroArch menu), then the system rows;
-#     Load starts on the newest state (Resume left of slot 0);
+#   - rows with a game, top to bottom (mockup 04): Brightness, Volume,
+#     Continue, Save, Load, Options, Settings, Power, Quit game; the menu
+#     opens on Continue; Load starts on the newest state (Resume left of
+#     slot 0);
+#   - Settings rows: Display, Sound, System, Emulation, About (opens on
+#     Display); Emulation's first row is RetroArch settings; A opens;
 #   - on Save state / Load state, LEFT/RIGHT pick the slot, A acts; the
 #     slot shown first is 0 (Resume / auto is left of 0); Save and Load
 #     close the menu, no confirmation;
@@ -36,16 +44,19 @@
 #     harmless: fakera ignores the gamepad);
 #   - boot.log "menu open (<n> paused, game <name> pid <pid>, slot <n>)" or "..., no game)".
 . /test/lib.sh
-GO_SAVE="$(repeat 1 545)"          # DOWN x1 to Save state
-GO_LOAD="$(repeat 2 545)"          # DOWN x2 to Load state
-GO_QUIT="$(repeat 3 545)"          # DOWN x3 to Quit game
-GO_ADVANCED="$(repeat 4 545)"      # DOWN x4 to Advanced (after Quit game)
+GO_VOLUME="544"                    # UP x1 from Continue to Volume
+GO_SAVE="$(repeat 1 545)"          # DOWN x1 to Save
+GO_LOAD="$(repeat 2 545)"          # DOWN x2 to Load
+GO_OPTIONS="$(repeat 3 545)"       # DOWN x3 to Options
+GO_SETTINGS="$(repeat 4 545)"      # DOWN x4 to Settings
+GO_QUIT="$(repeat 6 545)"          # DOWN x6 to Quit game (after Power)
+GO_EMULATION="$(repeat 3 545)"     # in Settings: DOWN x3 to Emulation
 SLOT2="547 547"                    # RIGHT x2: Save starts on the current slot 0 -> slot 2
 LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved
 DO_SAVE="305"                      # A
 DO_LOAD="305"                      # A
 DO_QUIT="305 305"                  # A, A (confirm)
-DO_ADVANCED="305"                  # A
+DO_OPTIONS="305"                   # A
 
 setup
 ROM="/roms/gba/Alpha Quest.gba"
@@ -64,9 +75,15 @@ check "fakera runs on tty1" '[ "$(ptty $RA)" = 1025 ]'
 keys $FN; sleep 1.5
 check "game: menu pauses the game" '[ "$(pstate $RA)" = T ]'
 check "game: menu detects one game" 'menu_line | grep -q ", game "'
+check_timing "game"
 grab menu
-keys $B; sleep 1.5
-check "game: B closes, game resumed" '[ "$(pstate $RA)" != T ]'
+if paused $RA; then
+	keys $GO_VOLUME $LEFT; sleep 0.5
+	keys $B; sleep 1.5
+	check "game: B closes, game resumed" '[ "$(pstate $RA)" != T ]'
+	check_setting "game: Volume slider" volume 55
+fi
+recover $RA
 
 # --- save to slot 2
 n=$(nlines /tmp/ra-cmds); e=$(nlines /tmp/ra-events)
@@ -81,8 +98,8 @@ echo "INFO save: $(awk '{ printf "%s@%s/%s ", $3, $1, $2 }' /tmp/save-cmds)"
 check "save: game resumed" '[ "$(pstate $RA)" != T ]'
 check "save: STATE_SLOT_PLUS x2 then SAVE_STATE" \
 	'[ "$(awk "{ print \$3 }" /tmp/save-cmds | tr "\n" " ")" = "STATE_SLOT_PLUS STATE_SLOT_PLUS SAVE_STATE " ]'
-check "save: one command per read, >= 80 ms apart" \
-	'awk "NR > 1 && (\$2 == p || \$1 - t < 80) { bad = 1 } { p = \$2; t = \$1 } END { exit bad || NR < 2 }" /tmp/save-cmds'
+check "save: one command per read, >= 50 ms apart" \
+	'awk "NR > 1 && (\$2 == p || \$1 - t < 50) { bad = 1 } { p = \$2; t = \$1 } END { exit bad || NR < 2 }" /tmp/save-cmds'
 pending=$(tail -n +$((e + 1)) /tmp/ra-events | awk '$2 == "cont" { sub("pending=", "", $3); print $3; exit }')
 echo "INFO save: bytes waiting on stdin at SIGCONT: ${pending:-?}"
 check "save: nothing sent while the game was stopped" '[ "${pending:-0}" -le 16 ]'
@@ -107,20 +124,41 @@ check "load: fakera loaded slot 2" 'grep -q "load $BASE.state2 ok" /tmp/ra-event
 check "load: game resumed" '[ "$(pstate $RA)" != T ]'
 recover $RA
 
-# --- advanced settings
+# leave_rgui: the user leaves fakera's RetroArch menu, if it is open
+leave_rgui() {
+	[ "$(grep " menu " /tmp/ra-events | tail -n 1 | cut -d" " -f3)" = open ] && echo MENU_TOGGLE >&3
+	sleep 1
+}
+
+# --- Options (RetroArch's menu)
 n=$(nlines /tmp/ra-cmds)
 sleep 1
 keys $FN; sleep 1
-keys $GO_ADVANCED $DO_ADVANCED
+keys $GO_OPTIONS $DO_OPTIONS
 wait_for 'cmds_since $n | grep -q MENU_TOGGLE' 5
 sleep 1
-check "advanced: MENU_TOGGLE" '[ "$(cmds_since $n | cut -d" " -f3-)" = MENU_TOGGLE ]'
-check "advanced: RetroArch menu open" 'tail -n 3 /tmp/ra-events | grep -q "menu open"'
-grab advanced
-recover $RA
-# the user leaves RGUI
-[ "$(grep " menu " /tmp/ra-events | tail -n 1 | cut -d" " -f3)" = open ] && echo MENU_TOGGLE >&3
-sleep 1
+check "options: MENU_TOGGLE" '[ "$(cmds_since $n | cut -d" " -f3-)" = MENU_TOGGLE ]'
+check "options: RetroArch menu open" 'tail -n 3 /tmp/ra-events | grep -q "menu open"'
+grab options
+close_menus $RA
+leave_rgui
+
+# --- Settings > Emulation > RetroArch settings, in a game (C9: MENU_TOGGLE)
+n=$(nlines /tmp/ra-cmds)
+keys $FN; sleep 1
+if paused $RA; then
+	keys $GO_SETTINGS $A; sleep 1.5
+	grab settings
+	keys $GO_EMULATION $A; sleep 1.5
+	grab emulation
+	keys $A
+	wait_for 'cmds_since $n | grep -q MENU_TOGGLE' 5
+	sleep 1
+fi
+check "emulation: RetroArch settings sends MENU_TOGGLE" '[ "$(cmds_since $n | cut -d" " -f3-)" = MENU_TOGGLE ]'
+check "emulation: the game runs again (menus closed)" '! paused $RA'
+close_menus $RA
+leave_rgui
 
 # --- quit game
 n=$(nlines /tmp/ra-cmds)
