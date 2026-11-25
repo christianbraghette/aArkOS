@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tools: versions, display panel, battery, storage, temperature, boot time.
-# Shown on tty1 (RetroArch is closed meanwhile); any button returns.
+# Shown on tty1 (Home is closed meanwhile); any button returns.
 . /usr/libexec/r36s/tools-lib
 
 val() { [ -r "$1" ] && tr -d '\0\n' < "$1"; }

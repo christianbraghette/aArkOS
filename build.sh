@@ -39,7 +39,7 @@ alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek kernel-hooks
 eudev udev-init-scripts udev-init-scripts-openrc"
 
-# Frontend: RetroArch alone (KMS/DRM, no X11) and the cores in
+# Games: RetroArch (KMS/DRM, no X11) and the cores in
 # rootfs/cores.list. "@testing" = edge/testing repository.
 USERLAND_PKGS="mesa-dri-gallium mesa-egl mesa-gbm mesa-gles retroarch"
 
@@ -78,7 +78,7 @@ in_chroot() {
 		HOME=/root TERM=dumb /bin/sh -euc "$1"
 }
 
-# Rust UI programs (src/: r36s-sysmenu...) as static aarch64 musl binaries.
+# Rust UI programs (src/: aarkos-home, r36s-sysmenu) as static aarch64 musl binaries.
 # The toolchain comes from rustup (installed for root when missing); the
 # crates are pinned by src/Cargo.lock.
 RUST_TARGET=aarch64-unknown-linux-musl
@@ -93,7 +93,7 @@ build_rust() {
 	rustup toolchain install stable --profile minimal --target "$RUST_TARGET" >/dev/null
 	# from src/: cargo reads src/.cargo/config.toml (cross linker) by directory
 	(cd "$HERE/src" && CARGO_TARGET_DIR="$W/rust" cargo build --release --locked --target "$RUST_TARGET")
-	ls -l "$RUST_OUT/r36s-sysmenu"
+	ls -l "$RUST_OUT/aarkos-home" "$RUST_OUT/r36s-sysmenu"
 }
 
 # --------------------------------------------------------------------------
@@ -286,21 +286,19 @@ stage_rootfs() {
 	grep -q ttyS5 "$R/etc/inittab" ||
 		echo 'ttyS5::respawn:/sbin/getty -L 1500000 ttyS5 vt100' >> "$R/etc/inittab"
 
-	# RetroArch on tty1 instead of the login prompt (see rootfs/frontend), with
-	# a playlist per system (rootfs/systems.list, make-playlists)
+	# The frontend on tty1 instead of the login prompt (see rootfs/frontend):
+	# Home (aarkos-home, installed with the Rust programs below), then the
+	# game in RetroArch (run-core), a tool or RetroArch's menu, then Home
+	# again. Home lists the systems of rootfs/systems.list that have games.
 	sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/libexec/r36s/frontend|' "$R/etc/inittab"
 	mkdir -p "$R/usr/libexec/r36s" "$R/usr/share/r36s" "$R/usr/share/libretro/autoconfig/udev"
-	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" "$HERE/rootfs/make-playlists" \
+	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" \
 		"$HERE/rootfs/log" "$R/usr/libexec/r36s/"
 	install -m 0644 "$HERE/rootfs/systems.list" "$R/usr/share/r36s/systems.list"
-	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$R/usr/share/r36s/retroarch.cfg"
-	# Launcher core: Tools and other programs that are not cores (no libc:
-	# built by the cross compiler, loads in RetroArch's musl process)
-	${CROSS}gcc -shared -fPIC -Os -Wall -nostdlib -ffreestanding -fno-stack-protector \
-		-fvisibility=hidden -o "$R/usr/lib/libretro/aarkos_launcher_libretro.so" \
-		"$HERE/src/launcher/aarkos-launcher.c"
-	${CROSS}strip "$R/usr/lib/libretro/aarkos_launcher_libretro.so"
-	install -m 0644 "$HERE/src/launcher/aarkos_launcher_libretro.info" "$R/usr/share/libretro/info/"
+	# RetroArch: defaults (copied to ~/.config/retroarch once) and the
+	# settings aArkOS relies on (applied at every start, --appendconfig)
+	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$HERE/rootfs/retroarch-aarkos.cfg" \
+		"$R/usr/share/r36s/"
 	# aArkOS theme of RetroArch's menu (RGUI): colours + wallpaper
 	install -D -m 0644 -t "$R/usr/share/r36s/rgui" "$HERE"/rootfs/rgui/aarkos.cfg \
 		"$HERE"/rootfs/rgui/aarkos-wallpaper.png
@@ -318,12 +316,14 @@ stage_rootfs() {
 	mkdir -p "$R/usr/libexec/r36s"
 	install -m 0755 "$HERE/rootfs/powerkey" "$HERE/rootfs/suspend" "$R/usr/libexec/r36s/"
 	install -m 0755 "$HERE/rootfs/r36s-powerkey.initd" "$R/etc/init.d/r36s-powerkey"
-	# System menu: FN opens it over whatever is on screen (game paused);
-	# VOLUME keys = volume, FN + VOLUME = brightness. Settings (volume,
-	# brightness, performance profile) go through r36s-settings, which saves
-	# them and restores them at boot. The UI programs are Rust (src/), with
-	# the DejaVu fonts of the build host (fonts-dejavu-core).
+	# Home (the launcher, run by the frontend) and the system menu: FN opens
+	# it over whatever is on screen (game paused); VOLUME keys = volume,
+	# FN + VOLUME = brightness. Settings (volume, brightness, performance
+	# profile) go through r36s-settings, which saves them and restores them
+	# at boot. The UI programs are Rust (src/), with the DejaVu fonts of the
+	# build host (fonts-dejavu-core).
 	build_rust
+	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
 	install -D -m 0644 -t "$R/usr/share/aarkos/fonts" \
 		/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
@@ -337,7 +337,7 @@ stage_rootfs() {
 	install -m 0644 "$HERE/rootfs/r36s-zram.sysctl" "$R/etc/sysctl.d/r36s-zram.conf"
 	# Blue LED: on since U-Boot, off when the boot is over
 	install -m 0755 "$HERE/rootfs/r36s-led.initd" "$R/etc/init.d/r36s-led"
-	# "Tools" playlist (make-playlists): scripts started by the launcher core
+	# Tools: scripts listed by Home, run by the frontend on tty1
 	rm -rf "$R/usr/share/r36s/tools"
 	mkdir -p "$R/usr/share/r36s/tools"
 	install -m 0755 "$HERE"/rootfs/tools/*.sh "$R/usr/share/r36s/tools/"
@@ -482,7 +482,7 @@ stage_image() {
 	logs/                    logs of this boot (the boot before: logs/previous/):
 	                           boot.log      timeline: seconds since power on |
 	                                         stage | event (U-Boot, firmware,
-	                                         Alpine, services, RetroArch, tools,
+	                                         Alpine, services, Home, games, tools,
 	                                         system menu)
 	                           system.log    kernel messages (firmware, Alpine)
 	                                         and the system state 30 s after
@@ -495,25 +495,28 @@ stage_image() {
 	wipe-games               same for the games: formats EASYROMS (games,
 	                         BIOS files, saves) at the next boot
 	no-frontend              create an empty file with this name to get the
-	                         console login instead of RetroArch
+	                         console login instead of Home
 	recovery                 create an empty file with this name to open the
 	                         recovery menu at the next boot (used once;
-	                         also RetroArch: Playlists -> Tools -> Reboot to
-	                         recovery)
+	                         also Home: Tools -> Reboot to recovery)
 
-	RetroArch is the user interface. Playlists: one per system with games,
-	made from the folders of EASYROMS at every start (copy the games in
-	roms/<system>, the folders are created at the first boot), plus Tools:
-	System info, Reset RetroArch settings, Restart, Power off, Reboot to
-	recovery. Box art: EASYROMS/thumbnails/<database>/Named_Boxarts/<game>.png
-	(as the libretro thumbnails, same name as the game file). SELECT + START
-	closes the game, SELECT + X opens RetroArch's menu in game.
+	Home is the first screen: Recents (the last games played; a game resumes
+	where it was left), then the systems that have games, then Tools (System
+	info, Reset RetroArch settings, Restart, Power off, Reboot to recovery)
+	and Advanced (RetroArch's own menu; Quit RetroArch goes back to Home).
+	Copy the games in EASYROMS/<system> (the folders are created at
+	the first boot); Home lists them at every start. Games run in RetroArch,
+	without its menu. Hold SELECT in a game: + START quit the game (back to
+	Home), + R1/L1 save/load state, + R2 fast forward.
 
 	System menu: press FN, anywhere (games too: the game pauses while it is
-	open). Volume, brightness, performance profile, screenshot (saved in
-	EASYROMS/screenshots), quit game, sleep, restart, power off, reboot to
-	recovery. VOLUME UP/DOWN change the volume at any time, FN + VOLUME
-	UP/DOWN the brightness.
+	open). In a game: continue, save and load state (slots with a picture),
+	quit game, advanced (RetroArch's menu). Always: volume, brightness,
+	performance profile, screenshot (saved in EASYROMS/screenshots), sleep,
+	restart, power off, reboot to recovery. A game is saved when it is quit
+	and before sleep, restart or power off, and resumes from there.
+	VOLUME UP/DOWN change the volume at any time, FN + VOLUME UP/DOWN the
+	brightness.
 
 	Partitions (the 2nd and 3rd are created at the first boot):
 	  BOOT       FAT    this partition

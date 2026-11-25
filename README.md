@@ -19,16 +19,22 @@ so the kernel, the cores and the rest of the system update with `apk`.
   VOLUME DOWN) and a display panel search (hold VOLUME UP + VOLUME DOWN).
 - **Display panel library**: 21 panel overlays. The panel is detected from its
   controller ID, and `config.txt` can force one.
-- **System menu** (press **FN**, also during a game): volume, brightness,
-  performance profile, screenshot, quit game, sleep, restart, power off,
-  reboot to recovery. It is drawn over whatever is on screen, without a
-  compositor, and the game pauses while it is open.
+- **Home** (`aarkos-home`), the first screen: a simple folder launcher
+  (Recents, then the systems that have games, then the games), Tools
+  (system info, settings reset, restart, power off, recovery) and Advanced
+  (RetroArch's own menu). Games run in RetroArch with its menu hidden; a
+  game is saved when it is quit and resumes from there.
+- **System menu** (press **FN**, also during a game): continue, save and
+  load state, quit game, volume, brightness, performance profile,
+  screenshot, sleep, restart, power off, reboot to recovery. It is drawn
+  over whatever is on screen, without a compositor, and the game pauses
+  while it is open.
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
-  short press = sleep. In RetroArch, hold SELECT: + START close the game,
-  + X menu, + R1/L1 save/load state, + R2 fast forward.
+  short press = sleep. In a game, hold SELECT: + START quit the game (back
+  to Home), + R1/L1 save/load state, + R2 fast forward.
 - **zram** compressed swap (512 MB, lzo-rle) for the 1 GB of RAM.
 - **Logs** readable from a PC: `BOOT:/logs/boot.log` is a single timeline
-  of the boot, from U-Boot to RetroArch.
+  of the boot, from U-Boot to Home and the games.
 
 ## Repository layout
 
@@ -40,7 +46,7 @@ so the kernel, the cores and the rest of the system update with `apk`.
 | `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `Kbuild`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
-| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `sysmenu/` (system menu). C: `gamepad/` (merged controller), `input/` (keys/PMIC helper, also in the firmware), `launcher/` (Tools launcher core) |
+| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `home/` (Home, the launcher), `sysmenu/` (system menu). C: `gamepad/` (merged controller), `input/` (keys/PMIC helper, also in the firmware) |
 | `tools/` | build helpers: splash, panel overlay import |
 | `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
@@ -109,7 +115,7 @@ stated in their `SPDX-License-Identifier` header or below:
 
 The kernel module is built as a separate module for the Linux kernel (GPL-2.0)
 and is not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
-license) for the system menu; the Rust programs use crates under MIT/Apache-2.0
+license) for Home and the system menu; the Rust programs use crates under MIT/Apache-2.0
 licenses (see `src/Cargo.lock`). The OS
 images also contain Alpine Linux packages, each under its own license.
 
@@ -119,5 +125,5 @@ aArkOS learned a lot from [ArchR](https://github.com/archr-linux/Arch-R),
 [ROCKNIX](https://github.com/ROCKNIX/distribution) and
 [dArkOS](https://github.com/christianhaitian/dArkOS), and it stands on
 [Alpine Linux](https://alpinelinux.org), [U-Boot](https://u-boot.org),
-[RetroArch and libretro](https://www.libretro.com). The planned launcher takes
+[RetroArch and libretro](https://www.libretro.com). Home takes
 ideas, but no code, from MinUI.

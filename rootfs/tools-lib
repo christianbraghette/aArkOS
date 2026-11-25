@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Shared by the Tools scripts (/usr/share/r36s/tools): text screens on
-# tty1. The frontend runs a tool while RetroArch is closed (launcher core)
-# and starts RetroArch again when the tool returns.
+# tty1. Home lists them; the frontend runs the one picked on tty1 (Home and
+# RetroArch are closed meanwhile) and starts Home again when it returns.
 K_B=304 K_A=305 K_START=315
 
 clear_screen() { printf '\033[2J\033[H' > /dev/tty1; }
