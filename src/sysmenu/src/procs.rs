@@ -1,32 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The programs on tty1: pausing them while the menu is open, finding the
-//! game, quitting it.
+//! game (RetroArch with a core loaded), watching it quit.
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-
-use ui::log;
+use std::time::{Duration, Instant};
 
 /// tty_nr of /dev/tty1 in /proc/<pid>/stat (major 4, minor 1)
 const TTY1: i32 = 0x0401;
-/// RetroArch's stdin (stdin_cmd_enable): the frontend connects it to this FIFO
-const RA_CMD: &str = "/run/r36s/retroarch.cmd";
 
 struct Stat {
     state: char,
     tty: i32,
+    /// start time after boot, in clock ticks: tells a pid apart from a later
+    /// process that reuses it
+    start: u64,
 }
 
 fn stat(pid: i32) -> Option<Stat> {
     let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // the name may contain spaces and parentheses: fields start after the last ')'
-    let rest = &s[s.rfind(')')? + 2..];
-    let mut f = rest.split_whitespace();
-    let state = f.next()?.chars().next()?;
-    f.next()?; // ppid
-    let tty = f.nth(2)?.parse().ok()?; // after pgrp, session
-    Some(Stat { state, tty })
+    let rest = s.get(s.rfind(')')? + 2..)?;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // f[0] is field 3 (state) of proc(5): tty_nr is field 7, starttime 22
+    Some(Stat {
+        state: f.first()?.chars().next()?,
+        tty: f.get(4)?.parse().ok()?,
+        start: f.get(19)?.parse().ok()?,
+    })
 }
 
 fn comm(pid: i32) -> String {
@@ -58,14 +57,15 @@ pub fn pause_tty1() -> Vec<i32> {
         if running == 0 {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     // a page flip queued just before the stop lands within a frame
-    std::thread::sleep(std::time::Duration::from_millis(40));
+    std::thread::sleep(Duration::from_millis(40));
     paused
 }
 
-pub fn resume(paused: &[i32]) {
+/// Continue the processes stopped by pause_tty1()
+pub fn resume_tty1(paused: &[i32]) {
     for &pid in paused {
         // SAFETY: plain kill(2).
         unsafe { libc::kill(pid, libc::SIGCONT) };
@@ -73,34 +73,65 @@ pub fn resume(paused: &[i32]) {
 }
 
 /// A core (a game) is loaded in RetroArch `pid`: one of /usr/lib/libretro's
-/// cores is mapped (not the launcher core, which only starts the Tools)
+/// cores is mapped. RetroArch started without content ("Advanced" from
+/// Home) has none mapped: no game then.
 fn core_loaded(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
-        maps.lines().any(|l| {
-            l.contains("/usr/lib/libretro/") && l.contains("_libretro.so") && !l.contains("aarkos_launcher")
+        // the 6th field of a line is the mapped file
+        maps.lines().filter_map(|l| l.split_whitespace().nth(5)).any(|path| {
+            path.starts_with("/usr/lib/libretro/") && path.ends_with("_libretro.so")
         })
     })
 }
 
-/// The game: RetroArch with a core loaded, among the paused processes
-pub fn find_game(paused: &[i32]) -> Vec<i32> {
-    paused.iter().copied().filter(|&p| comm(p) == "retroarch" && core_loaded(p)).collect()
+/// A process, told apart from a later one with the same pid
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Proc {
+    pub pid: i32,
+    pub start: u64,
 }
 
-/// Quit the game but not RetroArch: CLOSE_CONTENT on its stdin command
-/// interface, RetroArch goes back to its menu. If that cannot be sent,
-/// SIGTERM: RetroArch quits and the frontend starts it again.
-pub fn quit_game(game: &[i32]) {
-    let sent = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(RA_CMD)
-        .and_then(|mut f| f.write_all(b"CLOSE_CONTENT\n"));
-    if sent.is_err() {
-        log::log("sysmenu", &format!("{RA_CMD}: cannot send CLOSE_CONTENT, stopping RetroArch"));
-        for &pid in game {
-            // SAFETY: plain kill(2).
-            unsafe { libc::kill(pid, libc::SIGTERM) };
+impl Proc {
+    /// Still there (not gone, not a zombie, not a new process on the same pid)
+    pub fn alive(self) -> bool {
+        stat(self.pid).is_some_and(|s| s.start == self.start && !matches!(s.state, 'Z' | 'X'))
+    }
+
+    /// Wait until the process is gone; false on timeout
+    pub fn wait_exit(self, timeout: Duration) -> bool {
+        let t0 = Instant::now();
+        while self.alive() {
+            if t0.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    pub fn signal(self, sig: libc::c_int) {
+        if self.alive() {
+            // SAFETY: plain kill(2) on a process we just checked.
+            unsafe { libc::kill(self.pid, sig) };
         }
     }
+
+    /// Its command line, one string per argument
+    pub fn cmdline(self) -> Vec<String> {
+        std::fs::read(format!("/proc/{}/cmdline", self.pid))
+            .unwrap_or_default()
+            .split(|&b| b == 0)
+            .filter(|a| !a.is_empty())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect()
+    }
+}
+
+/// The game: RetroArch with a core loaded, among the paused processes
+pub fn find_game(paused: &[i32]) -> Option<Proc> {
+    paused
+        .iter()
+        .copied()
+        .filter(|&p| comm(p) == "retroarch" && core_loaded(p))
+        .find_map(|pid| stat(pid).map(|s| Proc { pid, start: s.start }))
 }
