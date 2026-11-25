@@ -135,3 +135,22 @@ pub fn find_game(paused: &[i32]) -> Option<Proc> {
         .filter(|&p| comm(p) == "retroarch" && core_loaded(p))
         .find_map(|pid| stat(pid).map(|s| Proc { pid, start: s.start }))
 }
+
+/// Processes called `name` (/proc/<pid>/comm)
+pub fn find_by_comm(name: &str) -> Vec<i32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse::<i32>().ok())
+        .filter(|&pid| comm(pid) == name)
+        .collect()
+}
+
+/// Send `sig` to Home (aarkos-home), if it runs
+pub fn signal_home(sig: libc::c_int) -> bool {
+    let pids = find_by_comm("aarkos-home");
+    for &pid in &pids {
+        // SAFETY: plain kill(2).
+        unsafe { libc::kill(pid, sig) };
+    }
+    !pids.is_empty()
+}
