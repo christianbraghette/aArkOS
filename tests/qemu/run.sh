@@ -154,12 +154,12 @@ cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dej
 install -m 755 "$T/r36s-settings-stub" "$IR/usr/bin/r36s-settings"
 
 # the system scripts, where build.sh installs them
-for f in frontend run-core log make-playlists; do
+for f in frontend run-core log; do
 	[ -f "$ROOTFS/$f" ] && install -m 755 "$ROOTFS/$f" "$IR/usr/libexec/r36s/$f"
 done
 printf '#!/bin/sh\necho "suspend $*" >> /tmp/suspend\n' > "$IR/usr/libexec/r36s/suspend"
 chmod 755 "$IR/usr/libexec/r36s/suspend"
-install -m 644 "$ROOTFS/systems.list" "$ROOTFS/retroarch.cfg" "$IR/usr/share/r36s/"
+install -m 644 "$ROOTFS/systems.list" "$ROOTFS/retroarch.cfg" "$ROOTFS/retroarch-aarkos.cfg" "$IR/usr/share/r36s/"
 for f in "$ROOTFS"/tools/*.sh; do [ -f "$f" ] && install -m 755 "$f" "$IR/usr/share/r36s/tools/"; done
 # a fake core for every core of systems.list (mapped by fakera)
 grep -v '^#' "$ROOTFS/systems.list" | cut -d'|' -f5 | sort -u | while read -r c; do

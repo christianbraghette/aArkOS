@@ -25,21 +25,23 @@
 # Frames: game-menu-menu, -save-row, -load-preview, -advanced, -no-game.
 #
 # ASSUMPTIONS on agent B's menu (adjust the variables below when merging):
+#   (checked against agent B's menu at the merge, 2026-11-25)
 #   - rows with a game, top to bottom: Continue, Save state, Load state,
-#     Quit game, then the system rows; "Advanced settings" is the LAST row
-#     (reached with UP from the first row: the list wraps);
+#     Quit game, Advanced (RetroArch menu), then the system rows;
+#     Load starts on the newest state (Resume left of slot 0);
 #   - on Save state / Load state, LEFT/RIGHT pick the slot, A acts; the
 #     slot shown first is 0 (Resume / auto is left of 0); Save and Load
 #     close the menu, no confirmation;
 #   - Quit game asks for a second A (a second A after the menu closed is
 #     harmless: fakera ignores the gamepad);
-#   - boot.log "menu open (<n> paused, <n> game)" as today.
+#   - boot.log "menu open (<n> paused, game <name> pid <pid>, slot <n>)" or "..., no game)".
 . /test/lib.sh
 GO_SAVE="$(repeat 1 545)"          # DOWN x1 to Save state
 GO_LOAD="$(repeat 2 545)"          # DOWN x2 to Load state
 GO_QUIT="$(repeat 3 545)"          # DOWN x3 to Quit game
-GO_ADVANCED="544"                  # UP x1 from the top: the last row
-SLOT2="547 547"                    # RIGHT x2: slot 0 -> slot 2
+GO_ADVANCED="$(repeat 4 545)"      # DOWN x4 to Advanced (after Quit game)
+SLOT2="547 547"                    # RIGHT x2: Save starts on the current slot 0 -> slot 2
+LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved
 DO_SAVE="305"                      # A
 DO_LOAD="305"                      # A
 DO_QUIT="305 305"                  # A, A (confirm)
@@ -61,7 +63,7 @@ check "fakera runs on tty1" '[ "$(ptty $RA)" = 1025 ]'
 # --- the menu sees the game
 keys $FN; sleep 1.5
 check "game: menu pauses the game" '[ "$(pstate $RA)" = T ]'
-check "game: menu detects one game" 'menu_line | grep -q "[^0-9]1 game"'
+check "game: menu detects one game" 'menu_line | grep -q ", game "'
 grab menu
 keys $B; sleep 1.5
 check "game: B closes, game resumed" '[ "$(pstate $RA)" != T ]'
@@ -92,7 +94,7 @@ recover $RA
 n=$(nlines /tmp/ra-cmds)
 sleep 1
 keys $FN; sleep 1
-keys $GO_LOAD $SLOT2; sleep 1.5
+keys $GO_LOAD $LOAD_SLOT2; sleep 1.5
 grab load-preview
 green=$(/fbgrab -c 00ff00)
 echo "INFO load: slot 2 thumbnail pixels on screen: $green"
@@ -145,7 +147,7 @@ check "quit: auto state + thumbnail written" '[ -e "$BASE.state.auto" ] && [ -e 
 RA=$!
 sleep 2
 keys $FN; sleep 1.5
-check "no game: menu detects no game" 'menu_line | grep -q "[^0-9]0 game"'
+check "no game: menu detects no game" 'menu_line | grep -q ", no game)"'
 grab no-game
 keys $B; sleep 1
 

@@ -123,3 +123,13 @@ recover() {
 		sleep 1
 	fi
 }
+
+# drm_users <when>: the processes that have a DRM device open (INFO lines),
+# to find who holds the display (DRM master) when a program cannot get it
+drm_users() {
+	for p in /proc/[0-9]*; do
+		ls -l "$p/fd" 2>/dev/null | grep -q /dev/dri &&
+			echo "INFO drm user ($1): ${p#/proc/} $(cat "$p/comm" 2>/dev/null) state $(awk '{print $3}' "$p/stat" 2>/dev/null)"
+	done
+	return 0
+}

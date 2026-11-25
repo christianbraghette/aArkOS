@@ -55,6 +55,16 @@ impl Canvas {
         }
     }
 
+    /// Rectangle mixed over what is below: `a` = opacity 0-255 (panels over
+    /// a wallpaper or a game)
+    pub fn fill_blend(&mut self, x0: i32, y0: i32, w: i32, h: i32, col: u32, a: u32) {
+        for y in y0.max(0)..(y0 + h).min(self.h) {
+            for x in x0.max(0)..(x0 + w).min(self.w) {
+                self.put(x, y, col, a);
+            }
+        }
+    }
+
     /// Rectangle with anti-aliased corners of radius `r`
     pub fn rrect(&mut self, x0: i32, y0: i32, w: i32, h: i32, r: i32, col: u32) {
         let r = r.min(w / 2).min(h / 2).max(0);

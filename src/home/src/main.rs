@@ -86,11 +86,23 @@ fn run() -> i32 {
             return 1;
         }
     };
-    let mut out = match Output::open() {
-        Ok(o) => o,
-        Err(e) => {
-            log(STAGE, &format!("cannot open the display: {e}"));
-            return 1;
+    // Another program may still hold the display (DRM master) for a moment:
+    // RetroArch finishing its exit, the system menu drawing. Retry for 5 s.
+    let mut tries = 0;
+    let mut out = loop {
+        match Output::open() {
+            Ok(o) => break o,
+            Err(e) if tries < 25 => {
+                if tries == 0 {
+                    log(STAGE, &format!("display busy ({e}), retrying"));
+                }
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => {
+                log(STAGE, &format!("cannot open the display: {e}"));
+                return 1;
+            }
         }
     };
     let mut canvas = Canvas::new(out.w, out.h);

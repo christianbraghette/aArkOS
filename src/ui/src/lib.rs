@@ -5,6 +5,8 @@
 //! - [`draw`]: an XRGB8888 [`draw::Canvas`] with rectangles, rounded
 //!   rectangles and text;
 //! - [`font`]: anti-aliased text with the DejaVu fonts (fontdue);
+//! - [`pixelfont`]: RetroArch's RGUI pixel font, and [`pixelfont::Typeface`]
+//!   for code that works with either font;
 //! - [`palette`]: the aArkOS colours (splash S5 / RetroArch theme M1);
 //! - [`input`]: the R36S buttons (gamepad + volume keys) with key repeat;
 //! - [`kms`]: the display: own it ([`kms::Output`], DRM master) or borrow
@@ -26,6 +28,8 @@ pub mod input;
 pub mod kms;
 pub mod log;
 pub mod palette;
+pub mod pixelfont;
+mod pixelfont_data;
 pub mod settings;
 pub mod status;
 mod sys;

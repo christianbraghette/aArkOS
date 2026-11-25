@@ -462,6 +462,8 @@ int main(int argc, char **argv)
 			cfg = argv[++i];
 		else if (!strcmp(argv[i], "-e") && i + 1 < argc)
 			slot = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--appendconfig") && i + 1 < argc && napp < 8)
+			snprintf(appended[napp++], 512, "%s", argv[++i]);
 		else if (!strncmp(argv[i], "--appendconfig=", 15) && napp < 8)
 			snprintf(appended[napp++], 512, "%s", argv[i] + 15);
 		else if (argv[i][0] != '-')

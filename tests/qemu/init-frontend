@@ -158,6 +158,7 @@ check "crash: Home started again" 'home_runs 8'
 # --- the real Home
 if [ -x $REAL ]; then
 	TOP=$(head -n 1 $RECENTS)
+	drm_users "before the real Home"
 	echo real > /tmp/home-mode
 	order crash
 	wait_for 'pid_of aarkos-home $REAL > /dev/null' 15
