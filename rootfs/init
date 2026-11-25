@@ -295,7 +295,11 @@ log "overlay root mounted"
 # The display job must be done: its modprobe reads modules from this
 # initramfs, which switch_root deletes
 [ -n "$splash_job" ] && wait $splash_job
-for m in boot data media/root-ro; do mkdir -p $NEW/$m; done
+for m in boot data media/root-ro run; do mkdir -p $NEW/$m; done
+# /run in RAM, empty, before Alpine starts (OpenRC keeps a /run that is
+# already mounted): never the overlay's /run, which lives on ROOT
+mount -t tmpfs -o mode=0755,nosuid,nodev run $NEW/run || fail "cannot mount /run"
+mkdir -p $NEW/run/lock
 mount --move $RO $NEW/media/root-ro
 mount --move $D $NEW/data
 mount --move $B $NEW/boot

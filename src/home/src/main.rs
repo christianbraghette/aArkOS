@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! aarkos-home: the aArkOS home screen, the first thing shown at power on.
 //!
-//! A launcher in the spirit of MinUI: Recents, the systems that have
-//! games, their folders and games, Tools, and "Advanced (RetroArch)".
-//! It owns the display (DRM master on tty1) and the d-pad does everything:
+//! A launcher in the spirit of MinUI: Recently played, the systems that
+//! have games, their folders and games, and Settings. It owns the display
+//! (DRM master on tty1) and the d-pad does everything:
 //!
 //!   UP / DOWN               move (held: repeat)
 //!   LEFT / RIGHT, L1 / R1   page up / down
@@ -12,21 +12,28 @@
 //!   B                       back
 //!
 //! FN belongs to the system menu (r36s-sysmenu), which pauses Home and
-//! draws over it; the volume keys too. Home ignores both.
+//! draws over it; the volume keys too. Home ignores both. Settings is the
+//! daemon's as well: Home asks for it through /run/r36s/sysmenu.cmd (C7).
 //!
 //! Launching (contract C2, docs/plan-home-ui.md): Home writes one line to
 //! /run/r36s/launch and exits with 0; the frontend runs it and then starts
 //! Home again, which reopens where it was (home.state).
 //!
+//! Signals (docs/plan-phase2.md):
+//!   SIGUSR1  the font setting changed: reload it and redraw (C8)
+//!   SIGUSR2  the daemon wrote "retroarch" to /run/r36s/launch: exit 0
+//!            without writing it (C9)
+//!
 //!   aarkos-home                               the home screen
 //!   aarkos-home --preview <out.ppm> [keys]    no display, no buttons: the
 //!       screen after the comma-separated keys (up, down, left, right, a,
 //!       b, x, y, l1, r1, l2, r2, start, select) as a 640x480 PPM; a launch
-//!       is printed instead of written
+//!       or a Settings request is printed instead of done
 //!
 //! Environment (tests, previews): AARKOS_ROMS, AARKOS_SYSTEMS,
-//! AARKOS_TOOLS, AARKOS_HOME_DIR, AARKOS_RUN (config.rs), AARKOS_FONTS
-//! (ui::font).
+//! AARKOS_HOME_DIR, AARKOS_RUN (config.rs), AARKOS_SETTINGS
+//! (ui::settings), AARKOS_FONTS (ui::font), AARKOS_WALLPAPER
+//! (ui::widgets).
 
 mod config;
 mod library;
@@ -34,7 +41,12 @@ mod lists;
 mod persist;
 mod view;
 
+use std::ffi::c_int;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ui::draw::Canvas;
@@ -43,13 +55,49 @@ use ui::kms::Output;
 use ui::log::log;
 
 use config::Config;
-use lists::{Library, Nav};
+use lists::{Library, Nav, Request};
 use persist::Launch;
-use view::Fonts;
+use view::View;
 
 const STAGE: &str = "home";
 /// Redraw at least this often (the clock)
-const CLOCK_MS: i32 = 30_000;
+const CLOCK_MS: u64 = 30_000;
+/// Longest wait for a button: a signal that lands just before the wait
+/// begins is still seen this soon
+const POLL_MS: i32 = 250;
+
+// Linux signal numbers (the same on arm64 and x86_64)
+const SIGUSR1: c_int = 10;
+const SIGUSR2: c_int = 12;
+/// open(2) flag (the same on arm64 and x86_64)
+const O_NONBLOCK: i32 = 0o4000;
+
+/// Set by the signal handler, read by the main loop (all a handler may
+/// safely do is store to an atomic)
+static RELOAD: AtomicBool = AtomicBool::new(false);
+static RETROARCH: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(sig: c_int) {
+    match sig {
+        SIGUSR1 => RELOAD.store(true, Ordering::SeqCst),
+        SIGUSR2 => RETROARCH.store(true, Ordering::SeqCst),
+        _ => {}
+    }
+}
+
+extern "C" {
+    // libc's signal(): BSD semantics (the handler stays installed), and a
+    // blocking poll() still returns EINTR, so the loop wakes up at once
+    fn signal(sig: c_int, handler: extern "C" fn(c_int)) -> usize;
+}
+
+fn install_signals() {
+    // SAFETY: on_signal only stores to atomics, which is async-signal-safe.
+    unsafe {
+        signal(SIGUSR1, on_signal);
+        signal(SIGUSR2, on_signal);
+    }
+}
 
 /// The lists, back where Home was the last time
 fn start(cfg: Config) -> (Library, Nav) {
@@ -60,32 +108,36 @@ fn start(cfg: Config) -> (Library, Nav) {
 }
 
 fn describe(l: &Launch) -> String {
-    match l {
-        Launch::Game { core, rom } => format!("game {} ({core})", rom.display()),
-        Launch::Tool(t) => format!("tool {}", t.display()),
-        Launch::RetroArch => "RetroArch".into(),
+    let Launch::Game { core, rom } = l;
+    format!("game {} ({core})", rom.display())
+}
+
+/// Remember where we are (home.state); not fatal: Home just starts at the
+/// top next time
+fn save_position(lib: &Library, nav: &Nav) {
+    if let Err(e) = persist::save_positions(&lib.cfg.state(), &nav.positions(lib)) {
+        log(STAGE, &format!("cannot save the position: {e}"));
     }
 }
 
-/// Hand `l` to the frontend: remember where we are, write the request
-fn launch(lib: &Library, nav: &Nav, l: &Launch) -> std::io::Result<()> {
-    if let Err(e) = persist::save_positions(&lib.cfg.state(), &nav.positions(lib)) {
-        // not fatal: Home just starts at the top next time
-        log(STAGE, &format!("cannot save the position: {e}"));
-    }
+/// Hand `l` to the frontend
+fn launch(lib: &Library, nav: &Nav, l: &Launch) -> io::Result<()> {
+    save_position(lib, nav);
     persist::write_launch(&lib.cfg.run, l)
+}
+
+/// Ask the system menu daemon to open Settings over Home (contract C7).
+/// Non-blocking: with no reader (the daemon is not running) the open fails
+/// with ENXIO instead of hanging Home.
+fn open_settings(lib: &Library) -> io::Result<()> {
+    let mut f = OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(lib.cfg.sysmenu_cmd())?;
+    f.write_all(b"settings\n")
 }
 
 fn run() -> i32 {
     log(STAGE, "started");
+    install_signals();
     let (lib, mut nav) = start(Config::from_env());
-    let mut fonts = match Fonts::load() {
-        Ok(f) => f,
-        Err(e) => {
-            log(STAGE, &format!("cannot load the fonts: {e}"));
-            return 1;
-        }
-    };
     // Another program may still hold the display (DRM master) for a moment:
     // RetroArch finishing its exit, the system menu drawing. Retry for 5 s.
     let mut tries = 0;
@@ -105,6 +157,7 @@ fn run() -> i32 {
             }
         }
     };
+    let mut view = View::new(out.w, out.h);
     let mut canvas = Canvas::new(out.w, out.h);
     let mut inp: Option<Input> = None;
     let mut missing_logged = false;
@@ -113,8 +166,19 @@ fn run() -> i32 {
     let mut drawn = Instant::now();
 
     loop {
-        if dirty || drawn.elapsed() >= Duration::from_millis(CLOCK_MS as u64) {
-            view::draw(&mut canvas, &nav, &mut fonts, error.as_deref());
+        if RETROARCH.swap(false, Ordering::SeqCst) {
+            // the daemon has written the launch file: just leave
+            save_position(&lib, &nav);
+            log(STAGE, "RetroArch requested by the system menu, exiting");
+            return 0;
+        }
+        if RELOAD.swap(false, Ordering::SeqCst) {
+            log(STAGE, "settings changed, reloading the font");
+            view.reload();
+            dirty = true;
+        }
+        if dirty || drawn.elapsed() >= Duration::from_millis(CLOCK_MS) {
+            view::draw(&mut canvas, &nav, &mut view, error.as_deref());
             out.present(&canvas);
             drawn = Instant::now();
             dirty = false;
@@ -130,22 +194,21 @@ fn run() -> i32 {
                     log(STAGE, &format!("no \"{}\" yet, waiting", input::GAMEPAD));
                     missing_logged = true;
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_millis(POLL_MS as u64));
             }
             continue;
         };
-        match i.next(CLOCK_MS) {
+        match i.next(POLL_MS) {
             Event::Gone => inp = None,
-            // the clock, or Home continued after the system menu
-            Event::Timeout => dirty = true,
-            Event::FnUp => {}
+            // a signal, or nothing yet: the checks at the top of the loop
+            Event::Timeout | Event::FnUp => {}
             // FN combinations and the volume keys are the system menu's
             Event::Press(k) if i.fn_held() || k == input::KEY_VOLUMEUP || k == input::KEY_VOLUMEDOWN => {}
             Event::Press(k) => {
                 error = None;
                 dirty = true;
-                if let Some(l) = nav.press(&lib, k) {
-                    match launch(&lib, &nav, &l) {
+                match nav.press(&lib, k) {
+                    Some(Request::Launch(l)) => match launch(&lib, &nav, &l) {
                         Ok(()) => {
                             log(STAGE, &format!("launch {}", describe(&l)));
                             return 0;
@@ -154,7 +217,14 @@ fn run() -> i32 {
                             log(STAGE, &format!("cannot launch {}: {e}", describe(&l)));
                             error = Some(format!("Cannot start it: {e}"));
                         }
+                    },
+                    Some(Request::Settings) => {
+                        if let Err(e) = open_settings(&lib) {
+                            log(STAGE, &format!("cannot ask the system menu for Settings: {e}"));
+                            error = Some("System menu not running".into());
+                        }
                     }
+                    None => {}
                 }
             }
         }
@@ -181,19 +251,24 @@ fn key_code(name: &str) -> Option<u16> {
     })
 }
 
-/// The screen after `keys`, into a PPM file; launches are printed
+/// The screen after `keys`, into a PPM file; launches and Settings
+/// requests are printed
 fn preview(path: &str, keys: &str) -> Result<(), String> {
     let (lib, mut nav) = start(Config::from_env());
-    let mut fonts = Fonts::load().map_err(|e| format!("fonts: {e}"))?;
     for k in keys.split(',').filter(|k| !k.trim().is_empty()) {
         let code = key_code(k).ok_or_else(|| format!("unknown key \"{k}\""))?;
-        if let Some(l) = nav.press(&lib, code) {
-            let line = l.line().unwrap_or_default();
-            println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
+        match nav.press(&lib, code) {
+            Some(Request::Launch(l)) => {
+                let line = l.line().unwrap_or_default();
+                println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
+            }
+            Some(Request::Settings) => println!("settings"),
+            None => {}
         }
     }
     let mut c = Canvas::new(640, 480);
-    view::draw(&mut c, &nav, &mut fonts, None);
+    let mut view = View::preview(c.w, c.h);
+    view::draw(&mut c, &nav, &mut view, None);
     c.write_ppm(path).map_err(|e| format!("{path}: {e}"))
 }
 

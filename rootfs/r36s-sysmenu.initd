@@ -1,12 +1,13 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-description="R36S system menu (FN) and volume / brightness keys"
+description="R36S system menu (FN), volume / brightness keys, power key, screen off and sleep"
 command=/usr/bin/r36s-sysmenu
 supervisor=supervise-daemon
 
 depend() {
 	need r36s-gamepad
-	after r36s-settings
+	# the power key (rk805 pwrkey) is a module
+	after r36s-settings udev-settle modules
 }
 
 # Its events go to BOOT:/logs/boot.log too: the time base must be known

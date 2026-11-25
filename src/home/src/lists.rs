@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The lists Home shows and the navigation between them:
 //!
-//!   main     Recents (if any), the systems that have games, Tools,
-//!            Advanced (RetroArch)
+//!   main     Recently played (if any), the systems that have games (with
+//!            their number of games), then Settings (drawn by the system
+//!            menu daemon, contract C7)
 //!   recents  the recently played games, with their system
 //!   system   the folders (first) and games of /roms/<folder>, and so on
 //!            down the folders
-//!   tools    the *.sh scripts of the Tools folder
+//!
+//! Power and RetroArch's own menu are reached from the FN menu and Settings,
+//! so Home has no entries for them.
 
-use std::fs;
 use std::path::PathBuf;
 
 use ui::input;
@@ -18,15 +20,15 @@ use crate::config::Config;
 use crate::library::{self, System};
 use crate::persist::{self, Launch, Position, Recent};
 
-/// Rows of the list area of the screen (see view.rs)
-pub const LIST_ROWS: usize = 11;
+/// Rows of the list area of the screen (checked against the geometry in
+/// view.rs)
+pub const LIST_ROWS: usize = 10;
 
 /// Which list
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListKey {
     Main,
     Recents,
-    Tools,
     /// a system (index in systems.list), its top folder
     System(usize),
     /// a folder inside the folder of a system
@@ -38,6 +40,15 @@ pub enum ListKey {
 pub enum Action {
     Open(ListKey),
     Launch(Launch),
+    /// ask the system menu daemon to open Settings over Home
+    Settings,
+}
+
+/// What Home has to do after a button press
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    Launch(Launch),
+    Settings,
 }
 
 /// A sign at the right end of a row
@@ -52,10 +63,19 @@ pub enum Mark {
 
 pub struct Entry {
     pub label: String,
-    /// secondary text, right-aligned (the system of a recent game)
+    /// secondary text, right-aligned (the system of a recent game, the
+    /// number of games of a system)
     pub detail: String,
     pub mark: Mark,
     pub action: Action,
+    /// a separator line above the row (Settings, apart from the games)
+    pub separator: bool,
+}
+
+impl Entry {
+    fn new(label: impl Into<String>, detail: impl Into<String>, mark: Mark, action: Action) -> Entry {
+        Entry { label: label.into(), detail: detail.into(), mark, action, separator: false }
+    }
 }
 
 pub struct Page {
@@ -132,7 +152,6 @@ impl Library {
         match key {
             ListKey::Main => "main".into(),
             ListKey::Recents => "recents".into(),
-            ListKey::Tools => "tools".into(),
             ListKey::System(i) => {
                 format!("system:{}", self.systems.get(*i).map_or("", |s| s.folder.as_str()))
             }
@@ -148,24 +167,6 @@ impl Library {
         self.systems.iter().find(|s| s.folder == first)
     }
 
-    /// The Tools scripts, sorted
-    fn tools(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = fs::read_dir(&self.cfg.tools)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.is_file()
-                            && library::ext_lower(p).as_deref() == Some("sh")
-                            && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort_by(|a, b| library::natural_cmp(&library::game_label(a), &library::game_label(b)));
-        v
-    }
-
     /// Build a list (reads the card)
     pub fn page(&self, key: &ListKey) -> Page {
         let mut note = Vec::new();
@@ -175,26 +176,16 @@ impl Library {
             ListKey::Main => {
                 title = String::new();
                 if !self.recents.is_empty() {
-                    entries.push(Entry {
-                        label: "Recents".into(),
-                        detail: String::new(),
-                        mark: Mark::Folder,
-                        action: Action::Open(ListKey::Recents),
-                    });
+                    entries.push(Entry::new("Recently played", "", Mark::Folder, Action::Open(ListKey::Recents)));
                 }
-                let mut games = false;
                 for (i, s) in self.systems.iter().enumerate() {
-                    if library::has_games(&self.cfg.roms.join(&s.folder), s) {
-                        games = true;
-                        entries.push(Entry {
-                            label: s.short_name().to_string(),
-                            detail: String::new(),
-                            mark: Mark::Folder,
-                            action: Action::Open(ListKey::System(i)),
-                        });
+                    let n = library::count_games(&self.cfg.roms.join(&s.folder), s);
+                    if n > 0 {
+                        let open = Action::Open(ListKey::System(i));
+                        entries.push(Entry::new(s.short_name(), n.to_string(), Mark::Folder, open));
                     }
                 }
-                if !games {
+                if entries.is_empty() {
                     note = vec![
                         "No games found.".into(),
                         "Copy games to EASYROMS/<system>/, e.g.".into(),
@@ -202,44 +193,19 @@ impl Library {
                         "then restart.".into(),
                     ];
                 }
-                if !self.tools().is_empty() {
-                    entries.push(Entry {
-                        label: "Tools".into(),
-                        detail: String::new(),
-                        mark: Mark::Folder,
-                        action: Action::Open(ListKey::Tools),
-                    });
-                }
-                entries.push(Entry {
-                    label: "Advanced (RetroArch)".into(),
-                    detail: String::new(),
-                    mark: Mark::None,
-                    action: Action::Launch(Launch::RetroArch),
-                });
+                let mut settings = Entry::new("Settings", "", Mark::Folder, Action::Settings);
+                settings.separator = true;
+                entries.push(settings);
             }
             ListKey::Recents => {
-                title = "Recents".into();
+                title = "Recently played".into();
                 for r in &self.recents {
                     let detail = self
                         .system_of(&r.rom)
                         .map_or_else(|| r.core.clone(), |s| s.short_name().to_string());
-                    entries.push(Entry {
-                        label: library::game_label(&r.rom),
-                        detail,
-                        mark: if library::has_resume(&r.rom) { Mark::Resume } else { Mark::None },
-                        action: Action::Launch(Launch::Game { core: r.core.clone(), rom: r.rom.clone() }),
-                    });
-                }
-            }
-            ListKey::Tools => {
-                title = "Tools".into();
-                for t in self.tools() {
-                    entries.push(Entry {
-                        label: library::game_label(&t),
-                        detail: String::new(),
-                        mark: Mark::None,
-                        action: Action::Launch(Launch::Tool(t)),
-                    });
+                    let mark = if library::has_resume(&r.rom) { Mark::Resume } else { Mark::None };
+                    let l = Launch::Game { core: r.core.clone(), rom: r.rom.clone() };
+                    entries.push(Entry::new(library::game_label(&r.rom), detail, mark, Action::Launch(l)));
                 }
             }
             ListKey::System(sys) | ListKey::Dir { sys, .. } => {
@@ -253,20 +219,14 @@ impl Library {
                 if let Some(s) = self.systems.get(sys) {
                     let l = library::list_dir(&dir, s);
                     for d in l.dirs {
-                        entries.push(Entry {
-                            label: library::dir_label(&d),
-                            detail: String::new(),
-                            mark: Mark::Folder,
-                            action: Action::Open(ListKey::Dir { sys, path: d }),
-                        });
+                        let label = library::dir_label(&d);
+                        entries.push(Entry::new(label, "", Mark::Folder, Action::Open(ListKey::Dir { sys, path: d })));
                     }
                     for g in l.games {
-                        entries.push(Entry {
-                            label: library::game_label(&g),
-                            detail: String::new(),
-                            mark: if library::has_resume(&g) { Mark::Resume } else { Mark::None },
-                            action: Action::Launch(Launch::Game { core: s.core.clone(), rom: g }),
-                        });
+                        let mark = if library::has_resume(&g) { Mark::Resume } else { Mark::None };
+                        let label = library::game_label(&g);
+                        let l = Launch::Game { core: s.core.clone(), rom: g };
+                        entries.push(Entry::new(label, "", mark, Action::Launch(l)));
                     }
                 }
             }
@@ -334,8 +294,8 @@ impl Nav {
         }
     }
 
-    /// Act on a button; Some when something is to be launched
-    pub fn press(&mut self, lib: &Library, code: u16) -> Option<Launch> {
+    /// Act on a button; Some when Home has something to do beyond redrawing
+    pub fn press(&mut self, lib: &Library, code: u16) -> Option<Request> {
         let p = self.page_mut();
         let n = p.entries.len();
         let rows = p.rows();
@@ -364,7 +324,8 @@ impl Nav {
             }
             input::BTN_A => match p.selected().map(|e| e.action.clone()) {
                 Some(Action::Open(k)) => self.stack.push(lib.page(&k)),
-                Some(Action::Launch(l)) => return Some(l),
+                Some(Action::Launch(l)) => return Some(Request::Launch(l)),
+                Some(Action::Settings) => return Some(Request::Settings),
                 None => {}
             },
             input::BTN_B if self.stack.len() > 1 => {
@@ -379,6 +340,7 @@ impl Nav {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::Path;
 
     fn touch(p: &Path) {
@@ -401,11 +363,9 @@ mod tests {
         touch(&roms.join("gba/Sub/c.gba"));
         touch(&roms.join("gba/Empty/x.txt"));
         fs::create_dir_all(roms.join("nes")).unwrap();
-        touch(&t.join("tools/Power off.sh"));
         let cfg = || Config {
             roms: roms.clone(),
             systems: t.join("systems.list"),
-            tools: t.join("tools"),
             home_dir: t.join("home"),
             run: t.join("run"),
         };
@@ -413,7 +373,9 @@ mod tests {
         let lib = Library::load(cfg());
         let mut nav = Nav::new(&lib);
         let labels: Vec<&str> = nav.page().entries.iter().map(|e| e.label.as_str()).collect();
-        assert_eq!(labels, ["Game Boy Advance", "Tools", "Advanced (RetroArch)"]);
+        assert_eq!(labels, ["Game Boy Advance", "Settings"]);
+        assert_eq!(nav.page().entries[0].detail, "3");
+        assert!(nav.page().entries[1].separator);
         assert!(nav.press(&lib, input::BTN_A).is_none());
         let labels: Vec<&str> = nav.page().entries.iter().map(|e| e.label.as_str()).collect();
         assert_eq!(labels, ["Sub", "a", "B"]);
@@ -425,11 +387,17 @@ mod tests {
         let mut nav = Nav::new(&lib);
         nav.restore(&lib, &persist::load_positions(&cfg().state()));
         assert_eq!(nav.stack.len(), 2);
-        let l = nav.press(&lib, input::BTN_A).unwrap();
+        let Some(Request::Launch(l)) = nav.press(&lib, input::BTN_A) else { panic!("no launch") };
         assert_eq!(l, Launch::Game { core: "mgba".into(), rom: roms.join("gba/B.gba") });
         persist::write_launch(&cfg().run, &l).unwrap();
         let line = fs::read(t.join("run/launch")).unwrap();
         assert_eq!(line, format!("game\tmgba\t{}\n", roms.join("gba/B.gba").display()).into_bytes());
+
+        // the last row asks for Settings, Home launches nothing
+        let lib = Library::load(cfg());
+        let mut nav = Nav::new(&lib);
+        nav.press(&lib, input::BTN_UP);
+        assert_eq!(nav.press(&lib, input::BTN_A), Some(Request::Settings));
         let _ = fs::remove_dir_all(&t);
     }
 }

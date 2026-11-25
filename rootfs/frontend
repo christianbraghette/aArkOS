@@ -4,18 +4,25 @@
 # An empty file named "no-frontend" on the BOOT (FAT) partition gives the
 # console login back instead.
 #
-# The loop: Home (aarkos-home) shows the games and Tools, writes the choice
-# to /run/r36s/launch (one line) and exits; the choice runs here, then Home
+# The loop: Home (aarkos-home) shows the games, writes the choice to
+# /run/r36s/launch (one line) and exits; the choice runs here, then Home
 # starts again:
 #   game<TAB><core><TAB><rom>  RetroArch with the game (run-core); the game
 #                              goes to the top of the recents first
-#   tool<TAB><script>          a Tools script, on tty1
-#   retroarch                  RetroArch's own menu, no game ("Advanced")
+#   retroarch                  RetroArch's own menu, no game (Settings ›
+#                              Emulation › RetroArch settings: written by
+#                              r36s-sysmenu, which then makes Home exit)
 # No file: Home crashed; it starts again.
 # RetroArch's stdin is a FIFO (/run/r36s/retroarch.cmd, stdin_cmd_enable):
 # the system menu (r36s-sysmenu) sends it commands (QUIT, MENU_TOGGLE, ...).
 export HOME=/root
 [ -e /boot/no-frontend ] && exec /sbin/getty 38400 tty1
+# DRM lease experiment (src/lease/lease-test): an empty file named
+# "lease-test" on BOOT runs it once, before Home takes the display
+if [ -e /boot/lease-test ] && [ -x /usr/libexec/r36s/lease-test/lease-test ]; then
+	rm -f /boot/lease-test
+	/usr/libexec/r36s/lease-test/lease-test
+fi
 
 # Power off / restart in progress: show the splash on tty1 and wait for
 # init to stop us. Never a login prompt here: poweroff and reboot only
@@ -88,19 +95,10 @@ while :; do
 		stopping && going_down
 		$LOG frontend "game closed after $(($(uptime_s) - start)) s (exit code $rc)"
 		;;
-	tool)
-		$LOG frontend "running ${a##*/}"
-		case "$a" in
-		*.sh) sh "$a" </dev/tty1 >/dev/tty1 2>&1 ;;
-		*) "$a" </dev/tty1 >/dev/tty1 2>&1 ;;
-		esac
-		$LOG frontend "${a##*/} finished (exit code $?)"
-		clear_tty
-		;;
 	retroarch)
 		# RetroArch's menu: its "Quit RetroArch" entry (always shown, see
 		# retroarch-aarkos.cfg) comes back here
-		$LOG frontend "RetroArch menu (Advanced)"
+		$LOG frontend "RetroArch menu"
 		/usr/libexec/r36s/run-core <&3
 		rc=$?
 		stopping && going_down
