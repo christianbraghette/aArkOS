@@ -1,0 +1,10 @@
+# R36S display panels by controller id: "<panel_id> <panel overlay>"
+#
+# panel_id is read from the panel controller at every boot by the panel
+# driver (see "panel: id" in micro-log.txt): DCS ID1:ID2:ID3/display ID.
+# The micro kernel switches to the panel listed for the id it reads, and
+# adds a line here whenever a panel is confirmed with A (VOL+ and VOL- at
+# power on, or recovery menu -> Display panel).
+
+# R36S clone type1, panel 8 (ST7703), read on hardware 2026-11-24
+fe:52:02/fe0000 r36s-panel8

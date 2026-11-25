@@ -1,0 +1,14 @@
+# Build output (images, update zip)
+/out/
+*.img
+*.img.xz
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini

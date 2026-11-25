@@ -1,0 +1,316 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S initramfs init
+#
+#   p1 FAT   "BOOT"       firmware, kernel, initramfs, dtb, extlinux,
+#                         rootfs.squashfs, logs/
+#   p2 F2FS  "ROOT"       overlay upper layer: every change to the system
+#   p3 exFAT "EASYROMS"   games, BIOS files, saves (mounted at /roms by fstab)
+#
+#   /  = overlay( squashfs ro  +  ROOT/overlay/upper )
+#   /boot = FAT, /data = ROOT, /media/root-ro = squashfs
+#
+# ROOT and EASYROMS are only looked for on the card BOOT is on (a second
+# card in the other slot may use the same labels).
+#
+# The image only contains p1: p2 and p3 are created here at the first boot,
+# p2 with a fixed size and p3 with the rest of the card.
+#
+# Kernel command line options:
+#   r36s.splash     start the display in the initramfs and show the splash
+#                   (off by default: early display init is under suspicion)
+#   r36s.shell      drop to a shell (serial console) before switch_root
+#   r36s.nooverlay  keep changes in RAM only (data partition untouched)
+#
+# Wipe data (firmware recovery menu -> Wipe data, or by hand): empty files
+# on the BOOT partition, handled at the next boot:
+#   wipe-system   format ROOT: every change to the system is lost
+#   wipe-games    format EASYROMS: games, BIOS files, saves are lost
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+/bin/busybox --install -s
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+
+BOOT_LABEL=BOOT DATA_LABEL=ROOT ROMS_LABEL=EASYROMS
+DATA_SIZE_MB=2048		# ROOT size, set at the first boot
+SQUASHFS=rootfs.squashfs
+B=/media/boot D=/media/data RO=/media/root-ro NEW=/newroot
+LOG=/initlog.txt LOGS=logs	# log in RAM, appended to BOOT:/logs/boot.log
+mkdir -p $B $D $RO $NEW
+
+SPLASH=no SHELL_BEFORE=no OVERLAY=yes
+for opt in $(cat /proc/cmdline); do
+	case "$opt" in
+	r36s.splash) SPLASH=yes ;;
+	nosplash) SPLASH=no ;;
+	r36s.shell) SHELL_BEFORE=yes ;;
+	r36s.nooverlay) OVERLAY=no ;;
+	esac
+done
+
+# $LOG lines: "@<uptime> <event>", or output of a command (mkfs...)
+log() {
+	echo "@$(cut -d' ' -f1 /proc/uptime) $*" >> $LOG
+	echo "r36s-init: $*" > /dev/kmsg
+}
+
+# Append what is new in $LOG to BOOT:/logs/boot.log (once BOOT is mounted),
+# in its format: seconds since power on | stage | event. Started by the
+# firmware (r36s.firmware), this kernel started at the firmware's "kexec -e"
+# line; else this is the first stage of the boot that writes logs: the old
+# files go to logs/previous/ (as the firmware does) and times are seconds
+# since this kernel started.
+K="" SYNCED=0
+logsync() {
+	mountpoint -q $B || return 0
+	L=$B/$LOGS
+	mkdir -p $L/previous
+	if [ -z "$K" ]; then
+		if grep -qw r36s.firmware /proc/cmdline && [ -f $L/boot.log ]; then
+			K=$(awk '$2 == "firmware" && /kexec -e/ { k = $1 } END { print k + 0 }' $L/boot.log)
+		else
+			K=0
+			rm -f $L/previous/*
+			for f in boot.log system.log retroarch.log; do
+				[ -e $L/$f ] && mv -f $L/$f $L/previous/$f
+			done
+			{ printf '# aArkOS boot log, build %s (%s)\n' \
+				"$(sed -n 's/^id=//p' $B/build.txt 2>/dev/null)" \
+				"$(sed -n 's/^date=//p' $B/build.txt 2>/dev/null)"
+			  echo "# seconds since the kernel started (no firmware) | stage | event"; } > $L/boot.log
+		fi
+		printf '%9.3f  %-9s  %s\n' "$K" kernel "Alpine kernel started" >> $L/boot.log
+	fi
+	tail -n +$((SYNCED + 1)) $LOG | awk -v k="$K" '
+		/^@/ { t = substr($1, 2); $1 = ""; sub(/^ /, ""); printf "%9.3f  initramfs  %s\n", k + t, $0; next }
+		{ printf "%9s  initramfs    %s\n", "", $0 }' >> $L/boot.log
+	SYNCED=$(wc -l < $LOG)
+	sync
+}
+
+display_on() {
+	load pwm-rockchip pwm_bl phy-rockchip-inno-dsidphy panel-generic-dsi rockchipdrm
+	i=0
+	while [ ! -e /dev/fb0 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -e /dev/fb0 ]
+}
+
+fail() {
+	log "FAILED: $*"
+	if mountpoint -q $B; then
+		logsync
+		{ echo "=== initramfs: kernel messages (boot failed: $*)"; dmesg; } >> $B/$LOGS/system.log
+		sync
+	fi
+	# Nothing else will ever reach the user: bring the display up (only
+	# now) and show the error with the end of the kernel log.
+	[ -e /dev/fb0 ] || display_on
+	{
+		printf '\033[2J\033[H\033[?25hR36S BOOT FAILED: %s\n\n' "$*"
+		cat $LOG
+		echo "--- dmesg (tail)"
+		dmesg | tail -n 25 | cut -c1-79
+	} > /dev/tty1 2>/dev/null
+	echo "r36s-init: $*  -- starting a shell" > /dev/console
+	exec setsid cttyhack sh
+}
+
+load() {
+	for m in "$@"; do
+		modprobe -q "$m" || log "modprobe $m failed"
+	done
+}
+
+# find_part <prefix> <label>...: the first partition with one of the labels
+# (in this order) whose device name starts with <prefix> ("" = any disk)
+find_part() {
+	pfx=$1
+	shift
+	for l in "$@"; do
+		dev=$(blkid 2>/dev/null | while IFS=: read -r d rest; do
+			case "$d:$rest" in
+			"$pfx"*": LABEL=\"$l\""* | "$pfx"*" LABEL=\"$l\""*) echo "$d"; break ;;
+			esac
+		done)
+		[ -n "$dev" ] && { echo "$dev"; return 0; }
+	done
+	return 1
+}
+
+# wait_label <prefix> <label>...: find_part, waiting up to 20 s for the card
+wait_label() {
+	i=0
+	while [ $i -lt 200 ]; do
+		find_part "$@" && return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# disk_prefix <partition>: /dev/mmcblk0p1 -> /dev/mmcblk0p, /dev/vda1 -> /dev/vda
+disk_prefix() {
+	disk=$(basename "$(readlink -f /sys/class/block/${1#/dev/}/..)")
+	case "$disk" in
+	*[0-9]) echo /dev/${disk}p ;;
+	*) echo /dev/$disk ;;
+	esac
+}
+
+# First boot: create ROOT (F2FS, $DATA_SIZE_MB) and EASYROMS (exFAT, rest
+# of the card) after the FAT partition. Runs before anything on the card is
+# mounted, so that the kernel can re-read the partition table.
+first_boot() {
+	blk=${1#/dev/}
+	disk=$(basename "$(readlink -f /sys/class/block/$blk/..)")
+	case "$disk" in
+	*[0-9]) pfx=/dev/${disk}p ;;	# mmcblk0 -> mmcblk0p2
+	*) pfx=/dev/$disk ;;		# vda -> vda2 (QEMU)
+	esac
+	if [ "$(cat /sys/class/block/$blk/partition)" != 1 ] || [ -e ${pfx}2 ]; then
+		log "first boot: unexpected partitions on /dev/$disk, not touching them"
+		return 1
+	fi
+	# Explicit start sectors (1 MiB aligned) right after p1: the free space
+	# BEFORE p1 holds the bootloader and must never become a partition
+	p1_end=$(( $(cat /sys/class/block/$blk/start) + $(cat /sys/class/block/$blk/size) ))
+	p2_start=$(( (p1_end + 2047) / 2048 * 2048 ))
+	p2_size=$(( DATA_SIZE_MB * 2048 ))
+	p3_start=$(( p2_start + p2_size ))
+	total=$(cat /sys/class/block/$disk/size)
+	if [ $(( total - p3_start )) -lt $(( 256 * 2048 )) ]; then
+		log "first boot: card too small for $DATA_SIZE_MB MB of data + games"
+		return 1
+	fi
+	log "first boot: creating $DATA_LABEL ($DATA_SIZE_MB MB, F2FS) and $ROMS_LABEL (exFAT)"
+	logsync
+	printf 'start=%d, size=%d, type=83\nstart=%d, type=7\n' $p2_start $p2_size $p3_start |
+		sfdisk --append --quiet /dev/$disk >> $LOG 2>&1 ||
+		{ log "first boot: sfdisk failed"; return 1; }
+	i=0
+	while [ ! -e ${pfx}3 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	mkfs.f2fs -f -l $DATA_LABEL ${pfx}2 >> $LOG 2>&1 || { log "first boot: mkfs.f2fs failed"; return 1; }
+	mkfs.exfat -L $ROMS_LABEL ${pfx}3 >> $LOG 2>&1 || { log "first boot: mkfs.exfat failed"; return 1; }
+	log "first boot: partitions created"
+}
+
+log "start, cmdline: $(cat /proc/cmdline)"
+
+# 1. PMIC + regulators: both the SD controller and the display need them
+load i2c-rk3x rk8xx-i2c rk808-regulator clk-rk808 pinctrl-rk805 io-domain
+
+# 2. Display + splash, in the background while the storage comes up: the
+# screen is black from the kexec until this point, so start it as early as
+# possible. The splash is in the initramfs; a custom splash.ppm on the FAT
+# partition is shown later, once it is mounted. (Deferred fbcon keeps the
+# splash on screen until the login.)
+splash_job=""
+if [ "$SPLASH" = yes ]; then
+	log "r36s.splash: loading display drivers"
+	(
+		if display_on; then
+			fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 && log "splash shown"
+		else
+			log "no framebuffer after 5 s, skipping splash"
+		fi
+	) &
+	splash_job=$!
+fi
+
+# 3. Storage. mmc_block turns the detected card into /dev/mmcblkN
+load dw_mmc-rockchip mmc_block
+# Only for testing the image in QEMU (not in the normal initramfs)
+[ -d /lib/modules/$(uname -r)/kernel/drivers/virtio ] && load virtio_mmio virtio_blk
+load nls_cp437 nls_iso8859-1 nls_utf8 vfat loop squashfs f2fs overlay
+log "storage drivers loaded"
+
+bootdev=$(wait_label "" $BOOT_LABEL) || fail "partition LABEL=$BOOT_LABEL not found"
+card=$(disk_prefix "$bootdev")	# ROOT and EASYROMS: same card only
+find_part "$card" $DATA_LABEL >/dev/null || first_boot "$bootdev"
+mount -t vfat -o rw,noatime,shortname=mixed,errors=remount-ro "$bootdev" $B ||
+	fail "cannot mount $bootdev (FAT)"
+log "boot partition $bootdev mounted"
+logsync
+
+# Wipe games (firmware recovery menu -> Wipe data): format EASYROMS. The ROM
+# folders are created again by /etc/local.d/20-roms.start
+if [ -e $B/wipe-games ]; then
+	if romsdev=$(find_part "$card" $ROMS_LABEL) &&
+	   mkfs.exfat -L $ROMS_LABEL "$romsdev" >> $LOG 2>&1; then
+		log "wipe games: $ROMS_LABEL ($romsdev) formatted"
+	else
+		log "wipe games: $ROMS_LABEL not found or mkfs.exfat failed"
+	fi
+	rm -f $B/wipe-games
+	sync
+fi
+
+# Custom splash from the BOOT partition, if any
+if [ -n "$splash_job" ] && [ -f $B/splash.ppm ]; then
+	wait $splash_job
+	[ -e /dev/fb0 ] && fbsplash -s $B/splash.ppm -d /dev/fb0 && log "custom splash shown"
+fi
+
+# 4. Read-only system image
+[ -f $B/$SQUASHFS ] || fail "$SQUASHFS missing on the $BOOT_LABEL partition"
+mount -t squashfs -o loop,ro $B/$SQUASHFS $RO || fail "cannot mount $SQUASHFS"
+log "squashfs mounted"
+
+# 5. Writable layer
+upper=""
+if [ "$OVERLAY" = yes ] && datadev=$(wait_label "$card" $DATA_LABEL); then
+	if [ -e $B/wipe-system ]; then
+		if mkfs.f2fs -f -l $DATA_LABEL "$datadev" >> $LOG 2>&1; then
+			log "wipe system: $DATA_LABEL ($datadev) formatted"
+		else
+			log "wipe system: mkfs.f2fs $datadev failed"
+		fi
+		rm -f $B/wipe-system
+		sync
+	fi
+	if mount -t f2fs -o rw,noatime "$datadev" $D; then
+		log "data partition $datadev mounted"
+		mkdir -p $D/overlay/upper $D/overlay/work && upper=$D/overlay
+	else
+		log "cannot mount $datadev, changes will NOT be saved"
+	fi
+else
+	log "no data partition (or r36s.nooverlay), changes will NOT be saved"
+fi
+if [ -z "$upper" ]; then
+	mount -t tmpfs -o mode=0755 tmpfs $D
+	mkdir -p $D/overlay/upper $D/overlay/work
+	upper=$D/overlay
+fi
+
+mount -t overlay overlay \
+	-o lowerdir=$RO,upperdir=$upper/upper,workdir=$upper/work $NEW ||
+	fail "cannot mount the overlay"
+log "overlay root mounted"
+
+# 6. Hand over
+# The display job must be done: its modprobe reads modules from this
+# initramfs, which switch_root deletes
+[ -n "$splash_job" ] && wait $splash_job
+for m in boot data media/root-ro; do mkdir -p $NEW/$m; done
+mount --move $RO $NEW/media/root-ro
+mount --move $D $NEW/data
+mount --move $B $NEW/boot
+B=$NEW/boot
+
+[ -x $NEW/sbin/init ] || fail "/sbin/init missing in the new root"
+if [ "$SHELL_BEFORE" = yes ]; then
+	log "r36s.shell: shell requested, exit to continue booting"
+	logsync
+	setsid cttyhack sh
+fi
+
+log "switch_root"
+logsync
+mount --move /proc $NEW/proc
+mount --move /sys $NEW/sys
+mount --move /dev $NEW/dev
+exec switch_root $NEW /sbin/init

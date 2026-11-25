@@ -1,0 +1,17 @@
+--- a/common/bootstage.c	2026-11-24 22:11:13.851540446 +0100
++++ b/common/bootstage.c	2026-11-24 22:11:13.866640158 +0100
+@@ -278,6 +278,14 @@
+ 		return 0;
+ 
+ 	/*
++	 * image_setup_libfdt() has just shrunk the tree to its minimum size,
++	 * rounded up to 4 KiB, so only what happens to be left of that 4 KiB
++	 * is free: often room for just one or two records. The tree was
++	 * relocated with CONFIG_SYS_FDT_PAD bytes after it: use 4 KiB of them.
++	 */
++	fdt_set_totalsize(blob, fdt_totalsize(blob) + 0x1000);
++
++	/*
+ 	 * Create the node for bootstage.
+ 	 * The address of flat device tree is set up by the command bootm.
+ 	 */

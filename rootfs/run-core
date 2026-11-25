@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: start RetroArch (the frontend runs it without arguments: its menu),
+# or a game with a core.
+# Usage: run-core <core> <rom>   (core = /usr/lib/libretro/<core>_libretro.so)
+#        run-core                (RetroArch's menu, no game)
+# Its log: BOOT:/logs/retroarch.log, every run of this boot one after the
+# other (the boot before: logs/previous/retroarch.log)
+log=/boot/logs/retroarch.log
+# No X11/Wayland: if Qt still gets started, it must not abort RetroArch
+export QT_QPA_PLATFORM=offscreen
+mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
+echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"
+if [ $# -eq 0 ]; then
+	exec retroarch --verbose >>"$log" 2>&1
+fi
+core=$1
+shift
+exec retroarch --verbose -L "/usr/lib/libretro/${core}_libretro.so" "$@" >>"$log" 2>&1

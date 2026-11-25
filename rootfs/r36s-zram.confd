@@ -1,0 +1,5 @@
+# R36S zram swap (r36s-zram service). Same choice as ArchR for RK3326:
+# half of the 1 GB of RAM, lzo-rle (cheap on the Cortex-A35; zstd and lz4
+# are also built in: better ratio / faster, at more CPU cost).
+ZRAM_SIZE_MB=512
+ZRAM_ALGO=lzo-rle

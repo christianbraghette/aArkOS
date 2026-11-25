@@ -1,0 +1,759 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S firmware init
+#
+# U-Boot starts this kernel (/FIRMWARE on the FAT partition) directly; it is
+# the base/recovery system of the device.
+#
+#   normal boot : splash "R36S" -> kexec into the DEFAULT entry of
+#                 extlinux/extlinux.conf on the FAT partition
+#   charging    : powered on by plugging the charger (RK817 ON_SOURCE bit 6)
+#                 -> charge screen; power key boots, unplugging powers off
+#   boot menu   : VOLUME UP held during boot -> list of the extlinux entries
+#   recovery    : VOLUME DOWN held during boot -> menu
+#                 (boot menu, continue, display panel, wipe data, shell,
+#                 restart, power off)
+#
+# Kernel options: r36s.next=<label>  extlinux entry to chain-load
+#                                    (default: DEFAULT of extlinux.conf)
+#                 r36s.bootmenu      always show the boot menu
+#                 r36s.recovery      always show the recovery menu
+#                 r36s.charge        always enter the charge screen
+#                 r36s.shell         serial shell instead of kexec (debug)
+
+# Splash first: the framebuffer is usually ready before init runs, and
+# everything else here (busybox links, the log header) takes ~0.2 s
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+EARLY_SPLASH=no
+[ -e /dev/fb0 ] && /bin/busybox fbsplash -s /splash.ppm -d /dev/fb0 && EARLY_SPLASH=yes &&
+	EARLY_CLK=$(/bin/r36s-input clock)
+
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+
+B=/boot LOG=/firmware.log NEXT=""
+CONF=$B/extlinux/extlinux.conf
+FORCE_RECOVERY=no FORCE_BOOTMENU=no FORCE_CHARGE=no SHELL_ONLY=no PANEL_TRY="" PANEL_SCAN=""
+mkdir -p $B
+for opt in $(cat /proc/cmdline); do
+	case "$opt" in
+	r36s.next=*) NEXT="${opt#r36s.next=}" ;;
+	r36s.bootmenu) FORCE_BOOTMENU=yes ;;
+	r36s.recovery) FORCE_RECOVERY=yes ;;
+	r36s.charge) FORCE_CHARGE=yes ;;
+	r36s.shell) SHELL_ONLY=yes ;;
+	r36s.paneltry=*) PANEL_TRY="${opt#r36s.paneltry=}" ;;
+	r36s.panelscan=*) PANEL_SCAN="${opt#r36s.panelscan=}" ;;
+	esac
+done
+CMD_NEXT=$NEXT
+
+# Input codes (see r36s-input.c)
+K_VOLDOWN=114 K_VOLUP=115 K_POWER=116
+K_B=304 K_A=305 K_START=315 K_DUP=544 K_DDOWN=545
+K_UP=103 K_DOWN=108 K_ENTER=28 K_ESC=1 K_BACKSPACE=14
+
+# $LOG (in RAM) columns: seconds since power on | firmware uptime | event;
+# save_logs turns it into the start of BOOT:/logs/boot.log
+log() {
+	printf '%9s %8s  %s\n' "$(r36s-input clock 2>/dev/null || echo -)" \
+		"$(cut -d' ' -f1 /proc/uptime)" "$*" >> $LOG
+	echo "r36s-firmware: $*" > /dev/kmsg
+}
+
+# Header + what happened before this kernel: power on -> loader -> U-Boot
+# stages (from the /bootstage node U-Boot adds to the device tree) -> kernel
+log_timeline() {
+	now=$(r36s-input clock 2>/dev/null) up=$(cut -d' ' -f1 /proc/uptime)
+	{
+		echo "# R36S firmware log"
+		echo "# since power on (s) | firmware uptime (s) | event"
+		printf '%9s %8s  %s\n' 0.000 - "power on (timer start)"
+		bs=/proc/device-tree/bootstage
+		if [ -d $bs ]; then
+			for n in $bs/*; do
+				[ -e $n/mark ] || continue
+				us=$(printf '%d' 0x$(od -An -tx1 $n/mark | tr -d ' \n'))
+				echo "$us $(tr -d '\0' < $n/name)"
+			done | sort -n | awk '{ us = $1; $1 = ""; printf "%9.3f %8s  U-Boot:%s\n", us / 1e6, "-", $0 }'
+		else
+			printf '%9s %8s  %s\n' - - "(no U-Boot bootstage data)"
+		fi
+		[ -n "$now" ] && awk -v n="$now" -v u="$up" \
+			'BEGIN { printf "%9.3f %8s  firmware started\n", n - u, "0.00" }'
+	} > $LOG
+}
+
+tty1() { cat > /dev/tty1 2>/dev/null; }
+
+# Logs on BOOT (same layout for every stage of the boot):
+#   logs/boot.log       timeline: seconds since power on | stage | event
+#   logs/system.log     kernel messages, system state
+#   logs/retroarch.log  RetroArch
+#   logs/previous/      the same files of the boot before
+# The firmware is the first to write in a boot: it moves the old files to
+# previous/ and starts boot.log and system.log; Alpine appends to them.
+# Restarted by itself to try a display panel, it is the same boot: what
+# the first run wrote is kept.
+save_logs() {
+	mountpoint -q $B || mount_boot quiet || return
+	L=$B/logs
+	if [ ! -e /logs.base ]; then
+		mkdir -p $L/previous
+		if [ -n "$PANEL_TRY$PANEL_SCAN" ] && [ -f $L/boot.log ]; then
+			cp $L/boot.log /logs.base
+			cp $L/system.log /system.base 2>/dev/null || : > /system.base
+		else
+			rm -f $L/previous/*
+			for f in boot.log system.log retroarch.log; do
+				[ -e $L/$f ] && mv -f $L/$f $L/previous/$f
+			done
+			{ printf '# aArkOS boot log, build %s (%s)\n' \
+				"$(sed -n 's/^id=//p' $B/build.txt 2>/dev/null)" \
+				"$(sed -n 's/^date=//p' $B/build.txt 2>/dev/null)"
+			  echo "# seconds since power on | stage | event"; } > /logs.base
+			: > /system.base
+		fi
+	fi
+	{ cat /logs.base
+	  awk '/^#/ { next } {
+		t = $1; $1 = ""; $2 = ""; sub(/^ +/, "")
+		st = "firmware"
+		if (sub(/^U-Boot: /, "")) st = "u-boot"
+		printf "%9s  %-9s  %s\n", t, st, $0 }' $LOG; } > $L/boot.log
+	{ cat /system.base
+	  echo "=== firmware: kernel messages"
+	  dmesg; } > $L/system.log
+	sync
+}
+
+# off reboot|poweroff: logs, then BOOT unmounted before the forced reboot or
+# power off (a FAT left mounted stays "dirty", and Linux never clears that
+# flag by itself: every later mount complains)
+off() {
+	save_logs
+	mountpoint -q $B && umount $B
+	sync
+	"$1" -f
+}
+
+mount_boot() {
+	mountpoint -q $B && return 0
+	i=0
+	while ! dev=$(findfs LABEL=BOOT 2>/dev/null); do
+		[ $i -ge 100 ] && return 1
+		sleep 0.05
+		i=$((i + 1))
+	done
+	mount -t vfat -o rw,noatime "$dev" $B || return 1
+	[ "$1" = quiet ] || log "boot partition $dev mounted"
+}
+
+fail() {
+	log "FAILED: $*"
+	save_logs
+	{
+		printf '\033[2J\033[H\033[?25hR36S FIRMWARE FAILED: %s\n\n' "$*"
+		cat $LOG
+		echo "--- dmesg (tail)"
+		dmesg | tail -n 20 | cut -c1-79
+		echo
+		echo "Set DEFAULT alpine in extlinux/extlinux.conf to boot without it."
+	} | tty1
+	recovery_menu
+}
+
+wait_input() {
+	# input drivers are built in; wait until at least one device shows up
+	i=0
+	while [ ! -e /dev/input/event0 ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+}
+
+mkdir -p /tmp
+
+show() {	# show <image> : redraw a full-screen PPM
+	[ -e /dev/fb0 ] && fbsplash -s "$1" -d /dev/fb0
+}
+
+# --------------------------------------------------------------------------
+# extlinux.conf helpers (the file may have CRLF line ends: edited on Windows)
+
+default_label() {
+	awk '{ sub(/\r$/, "") } tolower($1) == "default" { print $2; exit }' "$CONF"
+}
+
+# One line per bootable entry: "<label><TAB><menu label>". Entries that
+# start /FIRMWARE (this firmware) are left out: kexec into itself loops.
+list_entries() {
+	awk '
+		function out() {
+			if (cur != "" && lin != "" && tolower(lin) !~ /firmware$/)
+				print cur "\t" (name != "" ? name : cur)
+		}
+		{ sub(/\r$/, ""); k = tolower($1) }
+		k == "label" { out(); cur = $2; name = ""; lin = ""; next }
+		k == "menu" && tolower($2) == "label" {
+			s = $0; sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", s); name = s; next
+		}
+		k == "linux" || k == "kernel" { lin = $2 }
+		END { out() }
+	' "$CONF"
+}
+
+# Value of <key> in entry $NEXT
+entry_get() {
+	awk -v want="$NEXT" -v key="$1" '
+		{ sub(/\r$/, ""); k = tolower($1) }
+		k == "label" { cur = $2; next }
+		cur == want && k == key { sub(/^[ \t]*[^ \t]+[ \t]*/, ""); print; exit }
+	' "$CONF"
+}
+
+# --------------------------------------------------------------------------
+# load_next: resolve the entry to boot and "kexec -l" it. On error prints
+# the reason on stdout and returns 1 (no menus: it may run in the background)
+load_next() {
+	mount_boot || { echo "partition LABEL=BOOT not found"; return 1; }
+	[ -f "$CONF" ] || { echo "$CONF not found"; return 1; }
+
+	# Entry: r36s.next= / boot menu choice, else DEFAULT, else the first one
+	[ -n "$NEXT" ] || NEXT=$(default_label)
+	if ! list_entries | cut -f1 | grep -qxF "$NEXT"; then
+		[ -n "$NEXT" ] && log "entry '$NEXT' not bootable, using the first one"
+		NEXT=$(list_entries | head -n 1 | cut -f1)
+	fi
+	[ -n "$NEXT" ] || { echo "no bootable entry in $CONF"; return 1; }
+
+	kernel=$(entry_get linux)
+	[ -n "$kernel" ] || kernel=$(entry_get kernel)
+	initrd=$(entry_get initrd) fdt=$(entry_get fdt) append=$(entry_get append)
+	log "next: $NEXT kernel=$kernel initrd=$initrd fdt=$fdt"
+
+	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
+	# r36s.firmware: tells Alpine it was started by us (its times in
+	# logs/boot.log continue from our "kexec -e")
+	set -- kexec --no-checks -l "$B$kernel" --append="$append r36s.firmware"
+	[ -n "$initrd" ] && set -- "$@" --initrd="$B$initrd"
+	# Device tree for the next kernel: the one U-Boot gave us. The .dtb file
+	# alone has no /memory node (U-Boot adds it), and a kernel started
+	# without it cannot find its RAM and hangs immediately.
+	if [ -r /sys/firmware/fdt ]; then
+		cp /sys/firmware/fdt /next.dtb
+		set -- "$@" --dtb=/next.dtb
+	elif [ -n "$fdt" ]; then
+		set -- "$@" --dtb="$B$fdt"
+	fi
+	t0=$(cut -d' ' -f1 /proc/uptime)
+	"$@" 2>> $LOG || { echo "kexec -l failed ($NEXT: $kernel)"; return 1; }
+	t1=$(cut -d' ' -f1 /proc/uptime)
+	log "kexec -l $kernel took $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }') s"
+	echo "$NEXT" > /next.label
+}
+
+# run_next: start the kernel loaded by load_next
+run_next() {
+	NEXT=$(cat /next.label 2>/dev/null)
+	log "kexec -e: starting $NEXT"
+	save_logs
+	umount $B
+
+	if [ "$SHELL_ONLY" = yes ]; then
+		echo "r36s.shell: run 'kexec -e' to continue" > /dev/console
+		exec setsid cttyhack sh
+	fi
+	# The blue LED stays on (on since U-Boot; the leds node of both
+	# kernels keeps the state it finds): r36s-led in Alpine turns it off
+	kexec -e
+	fail "kexec -e returned"
+}
+
+boot_next() {
+	mount_boot && [ -f $B/splash.ppm ] && show $B/splash.ppm
+	err=$(load_next) || fail "$err"
+	run_next
+}
+
+# Preloading: the default entry is loaded in the background while we look
+# at the volume keys (the SD card read takes seconds). Menus unload it.
+preload_start() {
+	( err=$(load_next) || { log "preload failed: $err"; exit 1; } ) &
+	PRELOAD=$!
+}
+preload_cancel() {
+	[ -n "$PRELOAD" ] || return 0
+	wait $PRELOAD
+	kexec -u 2>/dev/null
+	rm -f /next.label
+	PRELOAD=""
+}
+
+# --------------------------------------------------------------------------
+# menu <title> <hint> <item>... : draw a menu on tty1, print the number of
+# the chosen item (1..n), or 0 when B / Esc is pressed.
+menu() {
+	title=$1 hint=$2
+	shift 2
+	n=$# sel=1
+	while :; do
+		{
+			printf '\033[2J\033[H\033[?25l\n   %s\n\n' "$title"
+			i=1
+			for item in "$@"; do
+				if [ $i -eq $sel ]; then
+					printf '   \033[7m > %-50.50s \033[0m\n' "$item"
+				else
+					printf '     %-50.50s\n' "$item"
+				fi
+				i=$((i + 1))
+			done
+			printf '\n%b\n' "$hint"
+		} | tty1
+		key=$(r36s-input wait 0)
+		case "$key" in
+		$K_DUP | $K_VOLUP | $K_UP) [ $sel -gt 1 ] && sel=$((sel - 1)) ;;
+		$K_DDOWN | $K_VOLDOWN | $K_DOWN) [ $sel -lt $n ] && sel=$((sel + 1)) ;;
+		$K_A | $K_START | $K_POWER | $K_ENTER) echo $sel; return ;;
+		$K_B | $K_ESC | $K_BACKSPACE) echo 0; return ;;
+		esac
+	done
+}
+
+HINT='   Up/Down or Vol+/Vol-: move\n   A, Start or Power: select'
+
+# Boot menu: the entries of extlinux.conf. Returns 1 on "Back".
+boot_menu() {
+	log "boot menu"
+	mount_boot || fail "partition LABEL=BOOT not found"
+	[ -f "$CONF" ] || fail "$CONF not found"
+	def=$(default_label)
+	labels=""
+	set --
+	while IFS='	' read -r label name; do
+		[ -n "$label" ] || continue
+		[ "$label" = "$def" ] && name="$name (default)"
+		set -- "$@" "$name"
+		labels="$labels$label
+"
+	done <<-EOT
+	$(list_entries)
+	EOT
+	[ -n "$labels" ] || fail "no bootable entry in $CONF"
+	set -- "$@" "Back"
+	c=$(menu "R36S - BOOT MENU" "$HINT\n   B: back" "$@")
+	if [ "$c" = 0 ] || [ "$c" -eq $# ]; then
+		log "boot menu: back"
+		return 1
+	fi
+	NEXT=$(printf '%s' "$labels" | sed -n "${c}p")
+	log "boot menu: $NEXT"
+	printf '\033[2J\033[H' | tty1
+	boot_next
+}
+
+recovery_menu() {
+	log "recovery menu"
+	while :; do
+		c=$(menu "R36S - RECOVERY" "$HINT" \
+			"Boot menu" "Continue boot" "Display panel" "Wipe data" "Shell" "Restart" "Power off")
+		case $c in
+		1) boot_menu ;;
+		2) printf '\033[2J\033[H' | tty1; log "recovery: continue"
+		   NEXT=$CMD_NEXT; boot_next ;;
+		3) log "recovery: display panel"; panel_menu ;;
+		4) log "recovery: wipe data"; wipe_menu ;;
+		5) log "recovery: shell"
+		   printf '\033[2J\033[H\033[?25hShell (USB keyboard). Type "exit" to return to the menu.\n\n' | tty1
+		   sh </dev/tty1 >/dev/tty1 2>&1 ;;
+		6) log "recovery: restart"; off reboot ;;
+		7) log "recovery: power off"; off poweroff ;;
+		esac
+	done
+}
+
+# Wipe data: the system (ROOT: every change to the system, i.e. settings
+# and installed packages), the games (EASYROMS: games, BIOS files, saves)
+# or both. The firmware only leaves flag files on the BOOT partition and
+# boots: Alpine's initramfs formats the partitions (it has mkfs.f2fs and
+# mkfs.exfat for the first boot anyway):
+#   wipe-system   ROOT (F2FS)
+#   wipe-games    EASYROMS (exFAT)
+wipe_menu() {
+	c=$(menu "R36S - WIPE DATA" "$HINT\n   B: back" \
+		"Wipe system (settings, installed packages)" \
+		"Wipe games (EASYROMS: games, BIOS files, saves)" \
+		"Wipe both" "Back")
+	case $c in
+	1) what="the system" flags="wipe-system" ;;
+	2) what="the games" flags="wipe-games" ;;
+	3) what="the system and the games" flags="wipe-system wipe-games" ;;
+	*) return ;;
+	esac
+	c=$(menu "R36S - WIPE DATA: ERASE ${what#the }?" \
+		"   Everything in it is lost, this cannot be undone.\n\n$HINT\n   B: back" \
+		"No, go back" "Yes, erase $what")
+	[ "$c" = 2 ] || { log "wipe data: cancelled"; return; }
+	mount_boot || { log "wipe data: BOOT partition not found"; return; }
+	for f in $flags; do : > $B/$f; done
+	sync
+	log "wipe data: $what will be erased during this boot ($flags)"
+	printf '\033[2J\033[H\n   Erasing %s, then starting the system...\n' "$what" | tty1
+	NEXT=$CMD_NEXT; boot_next
+}
+
+# --------------------------------------------------------------------------
+# Display panel. The panel is a device tree overlay on the FAT partition:
+#   /boot/overlays/panels/<name>.dtbo   the known panels
+#   /boot/overlays/mipi-panel.dtbo      this device's panel (U-Boot applies it)
+# A candidate is tried by merging it into the running device tree and
+# kexec'ing this firmware again (about a second, no power cycle):
+#   r36s.paneltry=<name>       this boot shows panel <name>: A keeps it
+#   r36s.panelscan=<first>     blind search started at <first>: B or no key
+#                              tries the next panel; after a full round the
+#                              saved panel (mipi-panel.dtbo) comes back
+# Without panelscan, B or no key goes back to the saved panel.
+PANELS=$B/overlays/panels PANEL_SAVED=$B/overlays/mipi-panel.dtbo
+PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
+
+panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
+panel_list() { ls $PANELS/*.dtbo 2>/dev/null | sed 's|.*/||; s|\.dtbo$||' | sort; }
+panel_title() { tr -d '\0' < $PANEL_NODE/r36s,panel-name 2>/dev/null; }
+
+# Panel identification read by the panel driver right after reset, whatever
+# description is loaded (DCS ID1-3 + display ID; "none" = no answer)
+panel_hwid() { cat /sys/bus/mipi-dsi/devices/*/panel_id 2>/dev/null | head -n 1; }
+
+# config.txt on the FAT partition: "key=value" lines, edited from Windows
+# (CRLF), also read by U-Boot (panel=)
+CONFIG=$B/config.txt
+config_get() {	# config_get <key>
+	[ -f $CONFIG ] && tr -d '\r' < $CONFIG | awk -F= -v k="$1" '
+		/^[ \t]*#/ { next }
+		{ key = $1; gsub(/^[ \t]+|[ \t]+$/, "", key) }
+		key == k { v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }'
+}
+config_set() {	# config_set <key> <value>: replace the line, or add it
+	[ -f $CONFIG ] || : > $CONFIG
+	awk -v k="$1" -v v="$2" '
+		{ line = $0; sub(/\r$/, "", line); key = line; sub(/=.*/, "", key); gsub(/^[ \t]+|[ \t]+$/, "", key) }
+		line !~ /^[ \t]*#/ && key == k && !done { print k "=" v "\r"; done = 1; next }
+		{ print }
+		END { if (!done) print k "=" v "\r" }' $CONFIG > /tmp/config.txt &&
+		cp /tmp/config.txt $CONFIG && sync
+	log "config.txt: $1=$2"
+}
+
+# The panel= setting of config.txt: auto (default), search, or a panel name
+panel_config() { v=$(config_get panel); echo "${v:-auto}"; }
+panel_forced() { case "$(panel_config)" in auto|search) return 1 ;; esac; }
+
+# overlays/panel-ids.txt: "<panel_id> <panel>" lines, learnt when a panel is
+# confirmed with A (and shipped for the panels we know)
+PANEL_IDS=$B/overlays/panel-ids.txt
+panel_by_id() {
+	[ -f $PANEL_IDS ] && tr -d '\r' < $PANEL_IDS | awk -v id="$1" '$1 == id { print $2; exit }'
+}
+panel_learn() {	# panel_learn <id> <panel>
+	case "$1" in ""|none|unknown) return ;; esac
+	{
+		[ -f $PANEL_IDS ] && tr -d '\r' < $PANEL_IDS | awk -v id="$1" '$1 != id'
+		echo "$1 $2"
+	} > /tmp/panel-ids.txt
+	cp /tmp/panel-ids.txt $PANEL_IDS && sync
+	log "panel: learnt $1 = $2"
+}
+
+# Automatic detection: the panel id says which panel this is
+panel_auto() {
+	id=$(panel_hwid)
+	log "panel: id ${id:-unknown}, overlay $(panel_current)"
+	case "$id" in ""|none|unknown) return ;; esac
+	mount_boot || return
+	known=$(panel_by_id "$id")
+	if [ -z "$known" ]; then
+		log "panel: id $id not in panel-ids.txt (hold VOL+ and VOL- at power on to search)"
+		return
+	fi
+	[ "$known" = "$(panel_current)" ] && return
+	[ -f "$PANELS/$known.dtbo" ] || { log "panel: $known.dtbo missing"; return; }
+	log "panel: id $id is $known, switching to it"
+	cp "$PANELS/$known.dtbo" "$PANEL_SAVED" && sync
+	panel_kexec saved
+}
+
+# Our command line without the panel options (U-Boot passes none: the
+# kernel's built-in one is in /proc/cmdline)
+firmware_cmdline() { tr ' ' '\n' < /proc/cmdline | grep -v '^r36s\.panel' | grep -v '^$' | tr '\n' ' '; }
+
+# panel_kexec <name|saved> [scan-start]: restart this firmware with a panel
+panel_kexec() {
+	mount_boot || return 1
+	ovl=$PANELS/$1.dtbo
+	[ "$1" = saved ] && ovl=$PANEL_SAVED
+	# a panel forced in config.txt is what U-Boot applies: go back to that one
+	if [ "$1" = saved ] && panel_forced && [ -f "$PANELS/$(panel_config).dtbo" ]; then
+		ovl=$PANELS/$(panel_config).dtbo
+	fi
+	[ -f "$ovl" ] || { log "panel: $ovl not found"; return 1; }
+	fdtoverlay -i /sys/firmware/fdt -o /panel.dtb "$ovl" 2>> $LOG ||
+		{ log "panel: cannot apply $ovl"; return 1; }
+	args=$(firmware_cmdline)
+	[ "$1" = saved ] || args="$args r36s.paneltry=$1"
+	[ -n "$2" ] && [ "$1" != saved ] && args="$args r36s.panelscan=$2"
+	log "panel: restarting the firmware with panel $1${2:+ (search from $2)}"
+	preload_cancel
+	# -c: kexec_load; kexec_file_load (tried first) does not take uImage
+	kexec -c --no-checks -l $B/FIRMWARE --dtb=/panel.dtb --append="$args" 2>> $LOG ||
+		{ log "panel: kexec -l failed"; return 1; }
+	save_logs
+	umount $B
+	kexec -e
+	log "panel: kexec -e returned"
+	return 1
+}
+
+# The next panel of the search after <name>, or "saved" after a full round
+panel_next() {
+	list=$(panel_list)
+	n=$(echo "$list" | grep -nxF "$1" | cut -d: -f1)
+	next=$(echo "$list" | sed -n "$(( ${n:-0} % $(echo "$list" | wc -l) + 1 ))p")
+	if [ "$next" = "$PANEL_SCAN" ]; then echo saved; else echo "$next"; fi
+}
+
+# Search: try the panel after <name>; after a full round, back to the saved
+# one (a panel=search in config.txt is then over)
+panel_scan_next() {
+	nxt=$(panel_next "$1")
+	[ "$nxt" = saved ] && [ "$(panel_config)" = search ] && config_set panel auto
+	panel_kexec "$nxt" "$PANEL_SCAN"
+}
+
+# This boot shows a candidate panel: keep it, or move on
+panel_try() {
+	mount_boot || return
+	name=$PANEL_TRY
+	list=$(panel_list)
+	i=$(echo "$list" | grep -nxF "$name" | cut -d: -f1)
+	total=$(echo "$list" | wc -l)
+	log "panel: trying $name ($i/$total)${PANEL_SCAN:+, search}"
+	wait_input
+	if [ ! -e /dev/fb0 ]; then
+		# this description did not even give a framebuffer: next one
+		[ -n "$PANEL_SCAN" ] && panel_scan_next "$name"
+		panel_kexec saved
+		return
+	fi
+	t=10
+	while [ $t -gt 0 ]; do
+		{
+			printf '\033[2J\033[H\033[?25l\n   R36S - DISPLAY PANEL\n\n'
+			printf '   %s\n   panel %s of %s\n\n' "$(panel_title)" "$i" "$total"
+			printf '   A: keep this panel\n'
+			if [ -n "$PANEL_SCAN" ]; then
+				printf '   B: try the next panel\n\n   Next panel in %s s\n' $t
+			else
+				printf '   B: back to the previous panel\n\n   Going back in %s s\n' $t
+			fi
+		} | tty1
+		key=$(r36s-input wait 1000)
+		case "$key" in
+		$K_A | $K_START | $K_ENTER)
+			cp "$PANELS/$name.dtbo" "$PANEL_SAVED" && sync
+			panel_learn "$(panel_hwid)" "$name"
+			# config.txt: a forced panel follows the choice, a search is over
+			if panel_forced; then config_set panel "$name"
+			elif [ "$(panel_config)" = search ]; then config_set panel auto
+			fi
+			log "panel: $name kept (saved as mipi-panel.dtbo)"
+			printf '\033[2J\033[H' | tty1
+			[ -f $B/splash.ppm ] && show $B/splash.ppm || show /splash.ppm
+			return ;;
+		$K_B | $K_ESC) break ;;
+		timeout) t=$((t - 1)) ;;
+		esac
+	done
+	if [ -n "$PANEL_SCAN" ]; then
+		panel_scan_next "$name"
+	fi
+	panel_kexec saved
+}
+
+# Blind search from the first panel of the library
+panel_scan() {
+	mount_boot || return
+	first=$(panel_list | head -n 1)
+	[ -n "$first" ] || { log "panel: no panel overlays in $PANELS"; return; }
+	panel_kexec "$first" "$first"
+}
+
+# Recovery menu: choose a panel from the list, then confirm it
+panel_menu() {
+	mount_boot || return
+	set --
+	for p in $(panel_list); do set -- "$@" "$p"; done
+	[ $# -gt 0 ] || { log "panel: no panel overlays in $PANELS"; return; }
+	set -- "$@" "Back"
+	c=$(menu "R36S - DISPLAY PANEL (now: $(panel_current), id $(panel_hwid))" "$HINT\n   B: back" "$@")
+	[ "$c" = 0 ] || [ "$c" -eq $# ] && return
+	panel_kexec "$(panel_list | sed -n "${c}p")"
+}
+
+# --------------------------------------------------------------------------
+charge_screen() {
+	# Power key: short press = screen off/on (on again restarts the
+	#            animation), long press (~1.5 s) = boot.
+	# Screen turns off by itself after 30 s; unplugging powers off.
+	log "charge screen"
+	bat=$(ls -d /sys/class/power_supply/*battery* 2>/dev/null | head -1)
+	chg=$(ls -d /sys/class/power_supply/*charger* 2>/dev/null | head -1)
+	bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -1)
+	screen=on idle=0 blink=0 bg=""
+	wait_input
+
+	while :; do
+		cap=$(cat $bat/capacity 2>/dev/null || echo 0)
+		status=$(cat $bat/status 2>/dev/null)
+		online=$(cat $chg/online 2>/dev/null || echo 1)
+		if [ "$online" = 0 ]; then
+			log "charger unplugged: power off"
+			off poweroff
+		fi
+
+		if [ $screen = on ]; then
+			want=/charge.ppm full=no
+			if [ "$status" = Full ] || [ "$cap" -ge 100 ]; then
+				want=/charge-full.ppm full=yes
+			fi
+			if [ "$want" != "$bg" ]; then
+				show $want
+				bg=$want blink=0
+			fi
+			# while charging the next segment blinks (one step per second)
+			if [ $full = yes ]; then blink=0; else blink=$((1 - blink)); fi
+			r36s-input battery "$cap" $blink $bg
+		fi
+
+		key=$(r36s-input wait 1000)
+		case "$key" in
+		timeout)
+			if [ $screen = on ]; then
+				idle=$((idle + 1))
+				if [ $idle -ge 30 ]; then
+					[ -n "$bl" ] && echo 4 > $bl/bl_power
+					screen=off
+				fi
+			fi ;;
+		$K_POWER)
+			i=0
+			while r36s-input pressed $K_POWER && [ $i -lt 15 ]; do
+				sleep 0.1
+				i=$((i + 1))
+			done
+			if [ $i -ge 15 ]; then
+				log "power key held: boot"
+				[ -n "$bl" ] && echo 0 > $bl/bl_power
+				show /splash.ppm
+				return
+			fi
+			if [ $screen = on ]; then
+				[ -n "$bl" ] && echo 4 > $bl/bl_power
+				screen=off
+			else
+				[ -n "$bl" ] && echo 0 > $bl/bl_power
+				screen=on idle=0 bg=""
+			fi ;;
+		*)
+			if [ $screen = off ]; then
+				[ -n "$bl" ] && echo 0 > $bl/bl_power
+				screen=on bg=""
+			fi
+			idle=0 ;;
+		esac
+	done
+}
+
+# --------------------------------------------------------------------------
+log_timeline
+log "init started"
+
+# Splash: already shown at the top if the framebuffer was there; otherwise
+# as soon as the (built-in) display driver creates it
+if [ $EARLY_SPLASH = yes ]; then
+	log "splash shown at init start (${EARLY_CLK:-?} s since power on)"
+else
+	i=0
+	while [ ! -e /dev/fb0 ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i + 1)); done
+	if [ -e /dev/fb0 ]; then
+		fbsplash -s /splash.ppm -d /dev/fb0 && log "splash shown"
+	else
+		log "no framebuffer after 3 s"
+		log "deferred: $(tr '\n' ';' < /sys/kernel/debug/devices_deferred 2>/dev/null)"
+	fi
+fi
+
+# Why are we on? RK817 ON_SOURCE: bit 7 power key, bit 6 charger plugged in
+onsrc=$(r36s-input onsource)
+log "on source: $onsrc"
+case "$onsrc" in
+0x*) [ $((onsrc & 0x40)) -ne 0 ] && [ $((onsrc & 0x80)) -eq 0 ] && FORCE_CHARGE=yes ;;
+esac
+[ "$FORCE_CHARGE" = yes ] && charge_screen
+
+# Display panel: a candidate panel being tried (r36s.paneltry), or no panel
+# in the device tree at all (no mipi-panel.dtbo): search the library
+mount_boot quiet
+if [ -n "$PANEL_TRY" ]; then
+	panel_try
+elif [ -d /proc/device-tree/dsi@ff450000 ] && [ -z "$(panel_current)" ]; then
+	log "panel: no panel in the device tree, searching the library"
+	panel_scan
+elif [ "$(panel_config)" = search ]; then
+	log "panel: config.txt says panel=search"
+	panel_scan
+elif panel_forced; then
+	# config.txt names the panel (U-Boot applied it): no automatic change
+	log "panel: $(panel_config) forced by config.txt (id $(panel_hwid), overlay $(panel_current))"
+elif [ -e /dev/fb0 ]; then
+	# the panel id read by the driver picks the right panel by itself
+	panel_auto
+fi
+
+# Recovery asked for by Alpine (Tools -> Reboot to recovery): an empty file
+# "recovery" on the BOOT partition, used once
+if [ -e $B/recovery ]; then
+	rm -f $B/recovery
+	sync
+	log "recovery menu requested (BOOT:/recovery)"
+	FORCE_RECOVERY=yes
+fi
+
+# Start loading the default entry now, unless a menu was asked for on the
+# command line: reading it from the SD card overlaps with the key check
+PRELOAD=""
+[ "$FORCE_RECOVERY$FORCE_BOOTMENU" = nono ] && preload_start
+
+# Boot menu / recovery: VOLUME UP / VOLUME DOWN held
+# (adc-keys polls every 100 ms: give it a moment)
+wait_input
+sleep 0.25
+# VOLUME UP + VOLUME DOWN held: blind panel search (wrong panel, black screen)
+if r36s-input pressed $K_VOLUP && r36s-input pressed $K_VOLDOWN; then
+	log "panel: VOL UP + VOL DOWN held, searching the library"
+	panel_scan
+fi
+r36s-input pressed $K_VOLUP && FORCE_BOOTMENU=yes
+r36s-input pressed $K_VOLDOWN && FORCE_RECOVERY=yes
+if [ "$FORCE_RECOVERY" = yes ] || [ "$FORCE_BOOTMENU" = yes ]; then
+	preload_cancel
+	[ "$FORCE_RECOVERY" = yes ] && recovery_menu
+	boot_menu || recovery_menu
+fi
+
+if [ -n "$PRELOAD" ] && wait $PRELOAD; then
+	[ -f $B/splash.ppm ] && show $B/splash.ppm
+	run_next
+fi
+boot_next

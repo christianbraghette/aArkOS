@@ -1,0 +1,4 @@
+# Swap is zram (RAM, compressed): using it is cheap, so swap out idle
+# pages readily, and one page at a time (no readahead: no disk seek to save)
+vm.swappiness = 100
+vm.page-cluster = 0

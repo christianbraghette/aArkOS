@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S: suspend to RAM (power key short press, "Sleep" in the system menu).
+# The power key press that wakes the device up reaches the power key daemon
+# only after the resume: it ignores presses until the uptime written to
+# /run/r36s-resumed.
+logger -t r36s "suspend"
+sync
+echo mem > /sys/power/state
+awk '{ print $1 + 1.5 }' /proc/uptime > /run/r36s-resumed
+logger -t r36s "resumed"

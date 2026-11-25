@@ -1,0 +1,123 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: RetroArch playlists from the ROM folders, run by the frontend
+# before RetroArch starts. One playlist per system with games (systems.list:
+# folder, name, thumbnail database, extensions, core), every file with a
+# known extension in /roms/<folder> and its subfolders, plus "Tools" (the
+# scripts in /usr/share/r36s/tools, started through the launcher core).
+# Disc images: the files a .m3u (discs of a game), a .cue or a .gdi (tracks)
+# refers to are not listed on their own, nor the .img/.sub of a .ccd.
+# Playlists of systems without games are removed (only the ones written
+# here: their names are kept in .aarkos-playlists).
+SYSTEMS=/usr/share/r36s/systems.list
+TOOLS=/usr/share/r36s/tools
+INFO=/usr/share/libretro/info
+CORES=/usr/lib/libretro
+PL=${PLAYLISTS:-/root/.config/retroarch/playlists}
+ROMS=${ROMS:-/roms}
+
+mkdir -p "$PL" || exit 1
+{
+	find "$ROMS" -mindepth 2 -type f ! -path '*/.*' 2>/dev/null | LC_ALL=C sort -f
+	for t in "$TOOLS"/*.sh; do [ -f "$t" ] && echo "TOOL $t"; done
+} | awk -v systems="$SYSTEMS" -v info="$INFO" -v cores="$CORES" -v pl="$PL" -v roms="$ROMS" '
+function esc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
+function corename(c,   f, l, n) {
+	if (c in cname) return cname[c]
+	f = info "/" c "_libretro.info"; n = c
+	while ((getline l < f) > 0)
+		if (l ~ /^display_name *=/) { sub(/^[^"]*"/, "", l); sub(/".*$/, "", l); n = l; break }
+	close(f)
+	return cname[c] = n
+}
+function base(p) { sub(/^.*\//, "", p); return p }
+function dir(p) { sub(/\/[^\/]*$/, "", p); return p }
+function label(p) { p = base(p); sub(/\.[^.]*$/, "", p); return p }
+function ext(p) { p = base(p); if (p !~ /\./) return ""; sub(/^.*\./, "", p); return tolower(p) }
+BEGIN {
+	FS = "|"
+	while ((getline l < systems) > 0) {
+		if (l ~ /^#/ || l == "") continue
+		split(l, f, "|")
+		folder[f[1]] = 1; name[f[1]] = f[2]; db[f[1]] = f[3]; core[f[1]] = f[5]
+		n = split(f[4], e, " ")
+		for (i = 1; i <= n; i++) okext[f[1], e[i]] = 1
+	}
+	FS = "\n"
+	n = 0
+}
+/^TOOL / { tools[++nt] = substr($0, 6); next }
+{
+	p = $0
+	rel = substr(p, length(roms) + 2)          # <folder>/...
+	fo = rel; sub(/\/.*$/, "", fo)
+	x = ext(p)
+	if (!(fo in folder) || !((fo, x) in okext)) next
+	items[++n] = p; ifo[n] = fo; iext[n] = x
+	if (x == "m3u" || x == "cue" || x == "gdi") refs(p, x)
+	if (x == "ccd") { b = p; sub(/\.[^.\/]*$/, "", b); skip[b ".img"] = skip[b ".sub"] = 1 }
+}
+# Mark the files a playlist/cue sheet refers to (relative to its folder)
+function refs(p, x,   d, l, f, t) {
+	d = dir(p)
+	while ((getline l < p) > 0) {
+		sub(/\r$/, "", l)
+		if (x == "m3u") {
+			if (l ~ /^#/ || l ~ /^[ \t]*$/) continue
+			f = l
+		} else if (x == "cue") {
+			if (l !~ /^[ \t]*FILE[ \t]/) continue
+			if (match(l, /"[^"]*"/)) f = substr(l, RSTART + 1, RLENGTH - 2)
+			else { split(l, t, /[ \t]+/); f = (t[1] == "") ? t[3] : t[2] }
+		} else {			# gdi: <track> <lba> <type> <size> <file> <offset>
+			if (match(l, /"[^"]*"/)) f = substr(l, RSTART + 1, RLENGTH - 2)
+			else { split(l, t, /[ \t]+/); f = (t[1] == "") ? t[6] : t[5] }
+			if (f == "") continue
+		}
+		skip[(f ~ /^\//) ? f : d "/" f] = 1
+	}
+	close(p)
+}
+function write(file, cpath, cname_, dbn, cnt, list,   i, k, out, sep) {
+	out = pl "/" file ".tmp"
+	printf "{\n  \"version\": \"1.5\",\n  \"default_core_path\": \"%s\",\n  \"default_core_name\": \"%s\",\n", esc(cpath), esc(cname_) > out
+	printf "  \"label_display_mode\": 0,\n  \"right_thumbnail_mode\": 0,\n  \"left_thumbnail_mode\": 0,\n  \"sort_mode\": 0,\n  \"items\": [" > out
+	sep = "\n"
+	for (k = 1; k <= cnt; k++) {
+		i = list[k]
+		printf "%s    {\n      \"path\": \"%s\",\n      \"label\": \"%s\",\n      \"core_path\": \"%s\",\n      \"core_name\": \"%s\",\n      \"crc32\": \"DETECT\",\n      \"db_name\": \"%s.lpl\"\n    }", sep, esc(path_[i]), esc(label_[i]), esc(cpath), esc(cname_), esc(dbn) > out
+		sep = ",\n"
+	}
+	printf "\n  ]\n}\n" > out
+	close(out)
+	system("mv \"" out "\" \"" pl "/" file "\"")
+	made[file] = 1
+}
+END {
+	for (i = 1; i <= n; i++) {
+		fo = ifo[i]
+		if (items[i] in skip) continue
+		k = ++cnt[fo]; sel[fo, k] = i
+		path_[i] = items[i]; label_[i] = label(items[i])
+	}
+	for (fo in cnt) {
+		delete list
+		for (k = 1; k <= cnt[fo]; k++) list[k] = sel[fo, k]
+		c = cores "/" core[fo] "_libretro.so"
+		write(name[fo] ".lpl", c, corename(core[fo]), db[fo], cnt[fo], list)
+		games += cnt[fo]; nsys++
+	}
+	# Tools: scripts run through the launcher core (aarkos_launcher)
+	delete list
+	for (k = 1; k <= nt; k++) { i = n + k; path_[i] = tools[k]; label_[i] = label(tools[k]); list[k] = i }
+	if (nt) write("Tools.lpl", cores "/aarkos_launcher_libretro.so", "aArkOS launcher", "Tools", nt, list)
+	# remove the playlists written last time that have no games now
+	mark = pl "/.aarkos-playlists"
+	while ((getline f < mark) > 0)
+		if (!(f in made)) system("rm -f \"" pl "/" f "\"")
+	close(mark)
+	printf "" > mark
+	for (f in made) print f > mark
+	close(mark)
+	printf "make-playlists: %d games in %d systems, %d tools\n", games, nsys, nt
+}'

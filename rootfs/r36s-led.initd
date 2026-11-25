@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S: the blue LED (between SELECT and START) is on from U-Boot through
+# the firmware and the boot of Alpine; this turns it off once every other
+# service of the boot has started.
+description="R36S: blue LED off at the end of the boot"
+
+depend() {
+	after *
+}
+
+start() {
+	local l
+	for l in /sys/class/leds/blue:*/brightness; do
+		[ -e "$l" ] && echo 0 > "$l"
+	done
+	return 0
+}

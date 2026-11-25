@@ -1,0 +1,9 @@
+# Everything here runs on Linux: keep LF line endings, also on Windows
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.ppm binary
+*.dtb binary
+*.dtbo binary
+*.bin binary

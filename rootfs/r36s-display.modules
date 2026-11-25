@@ -1,0 +1,6 @@
+kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko*
+kernel/drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi.ko*
+kernel/drivers/phy/rockchip/phy-rockchip-inno-dsidphy.ko*
+kernel/drivers/pwm/pwm-rockchip.ko*
+kernel/drivers/video/backlight/pwm_bl.ko*
+extra/panel-generic-dsi.ko

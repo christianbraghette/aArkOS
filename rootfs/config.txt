@@ -1,0 +1,18 @@
+# R36S configuration. Edit it from Windows, save, put the card back.
+# One "name=value" per line; lines starting with # are comments.
+
+# panel: the display panel
+#
+#   auto     (default) the panel is recognised by its controller id
+#            (overlays/panel-ids.txt) or chosen with the panel search;
+#            the choice is kept in overlays/mipi-panel.dtbo
+#   search   at the next power on, try the known panels one after the other:
+#            press A when the picture is right (B = next panel). Afterwards
+#            this goes back to "auto" by itself.
+#   <name>   always use this panel, already from the first frame: the name
+#            of a file in overlays/panels/ without ".dtbo", for example
+#            panel=r36s-panel4
+#
+# Black screen and no way to edit this file? Hold VOLUME UP + VOLUME DOWN
+# while powering on: that starts the panel search too.
+panel=auto

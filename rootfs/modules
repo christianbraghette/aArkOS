@@ -1,0 +1,16 @@
+# R36S drivers. Most of them are loaded by udev anyway; listing them
+# keeps display and controls coming up even if hotplug misses an event.
+# DMA controller (AMBA/primecell device: hotplug does not load it by itself).
+# The I2S audio interface cannot start without it.
+pl330
+rockchipdrm
+panel-generic-dsi
+pwm_bl
+gpio_keys
+adc_keys
+mux-gpio
+iio-mux
+adc-joystick
+pwm-vibra
+# merged gamepad (r36s-gamepad)
+uinput

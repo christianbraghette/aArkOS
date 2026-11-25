@@ -1,0 +1,91 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS frontend on tty1, started by /etc/inittab (respawned when it exits):
+# RetroArch is the whole user interface. An empty file named "no-frontend"
+# on the BOOT (FAT) partition gives the console login back instead.
+#
+#  - before RetroArch starts, make-playlists writes a playlist per system
+#    with games (from /roms) plus "Tools";
+#  - RetroArch's stdin is a FIFO (/run/r36s/retroarch.cmd, stdin_cmd_enable):
+#    the system menu (r36s-sysmenu) quits a game there with CLOSE_CONTENT;
+#  - the launcher core (Tools, programs that are not cores) writes the
+#    program to /run/r36s/launch and makes RetroArch quit: it runs here, on
+#    tty1, then RetroArch starts again.
+export HOME=/root
+[ -e /boot/no-frontend ] && exec /sbin/getty 38400 tty1
+
+# Power off / restart in progress: show the splash on tty1 and wait for
+# init to stop us. Never a login prompt here: poweroff and reboot only
+# signal init and return at once, and the power key (held) can stop the
+# system while RetroArch is running (OpenRC kills it).
+LOG=/usr/libexec/r36s/log	# BOOT:/logs/boot.log
+going_down() {
+	$LOG frontend "system going down ($(cat /run/openrc/softlevel 2>/dev/null))"
+	printf '\033[2J\033[H\033[?25l' > /dev/tty1
+	fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 2>/dev/null
+	exec sleep 600
+}
+stopping() {
+	case "$(cat /run/openrc/softlevel 2>/dev/null)" in
+	shutdown|reboot) return 0 ;;
+	esac
+	return 1
+}
+stopping && going_down
+
+# Default settings, copied only once: later changes stay in the overlay
+mkdir -p "$HOME/.config/retroarch"
+[ -f "$HOME/.config/retroarch/retroarch.cfg" ] ||
+	cp /usr/share/r36s/retroarch.cfg "$HOME/.config/retroarch/retroarch.cfg"
+
+RUN=/run/r36s
+CMD=$RUN/retroarch.cmd
+LAUNCH=$RUN/launch
+mkdir -p $RUN
+[ -p $CMD ] || { rm -f $CMD; mkfifo -m 600 $CMD; }
+# Held open read-write: RetroArch never sees the end of its input, and a
+# writer never blocks
+exec 3<>$CMD
+
+cd "$HOME"
+quick=0
+while :; do
+	stopping && going_down
+	$LOG frontend "$(/usr/libexec/r36s/make-playlists 2>&1 | tail -n 3 | tr '\n' ' ')"
+	rm -f $LAUNCH
+	start=$(cut -d. -f1 /proc/uptime)
+	$LOG frontend "RetroArch started"
+	/usr/libexec/r36s/run-core <&3
+	rc=$?
+	stopping && going_down
+
+	if [ -s $LAUNCH ]; then
+		prog=$(cat $LAUNCH)
+		rm -f $LAUNCH
+		quick=0
+		$LOG frontend "running ${prog##*/}"
+		case "$prog" in
+		*.sh) sh "$prog" </dev/tty1 >/dev/tty1 2>&1 ;;
+		*) "$prog" </dev/tty1 >/dev/tty1 2>&1 ;;
+		esac
+		$LOG frontend "${prog##*/} finished (exit code $?)"
+		printf '\033[2J\033[H\033[?25l' > /dev/tty1
+		continue
+	fi
+	$LOG frontend "RetroArch quit (exit code $rc)"
+
+	# RetroArch quit by itself (its Quit entry is hidden; a core asked to
+	# shut down; a crash): start it again, unless it keeps failing right
+	# away (a broken retroarch.cfg?): then the console login, to fix it
+	if [ $(($(cut -d. -f1 /proc/uptime) - start)) -lt 5 ]; then
+		quick=$((quick + 1))
+	else
+		quick=0
+	fi
+	if [ $quick -ge 3 ]; then
+		$LOG frontend "RetroArch keeps quitting: console login instead"
+		echo "RetroArch keeps quitting: see BOOT:/logs/retroarch.log" > /dev/tty1
+		exec /sbin/getty 38400 tty1
+	fi
+	sleep 1
+done

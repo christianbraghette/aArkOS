@@ -1,0 +1,9 @@
+# Out-of-tree modules for the R36S that Alpine's linux-stable does not ship.
+# The in-tree sources are fetched by build.sh for the exact kernel version.
+obj-m += panel-generic-dsi.o	# ArchR/ROCKNIX generic MIPI-DSI panel driver
+obj-m += gpio_keys.o		# CONFIG_KEYBOARD_GPIO
+obj-m += adc-joystick.o		# CONFIG_JOYSTICK_ADC
+obj-m += iio-mux.o		# CONFIG_IIO_MUX
+obj-m += mux-gpio.o		# CONFIG_MUX_GPIO
+mux-gpio-y := gpio.o
+obj-m += pwm-vibra.o		# CONFIG_INPUT_PWM_VIBRA

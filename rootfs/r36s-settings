@@ -1,0 +1,147 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S system settings, shared by the system menu (r36s-sysmenu), the volume
+# keys and the boot (r36s-settings service).
+#
+#   r36s-settings list                 every setting, "key=value" lines
+#   r36s-settings get <key>            print one setting
+#   r36s-settings set <key> <value>    apply and save it, print the new value
+#   r36s-settings step <key> <+n|-n>   volume, brightness: change by n
+#   r36s-settings restore              apply the saved settings (boot)
+#
+# Settings:
+#   volume      0-100     ALSA "Master" (rk817 DAC), perceptual scale
+#   brightness  5-100     backlight, percent of a gamma 2 curve
+#   profile     powersave | balanced | performance   CPU and GPU governors
+#
+# Saved in /var/lib/r36s/settings (ROOT partition: survives reboots,
+# cleared by "Wipe data" in the recovery menu).
+
+STATE=/var/lib/r36s/settings
+DEF_VOLUME=60
+DEF_PROFILE=balanced
+BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
+
+die() { echo "r36s-settings: $*" >&2; exit 1; }
+
+saved() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" | tail -n 1; }
+
+save() {
+	mkdir -p "${STATE%/*}"
+	{ [ -f "$STATE" ] && grep -v "^$1=" "$STATE"; echo "$1=$2"; } > "$STATE.new"
+	mv "$STATE.new" "$STATE"
+}
+
+number() {
+	case "${1#-}" in
+	''|*[!0-9]*) die "not a number: $1" ;;
+	esac
+}
+
+clamp() {
+	v=$1
+	[ "$v" -lt "$2" ] && v=$2
+	[ "$v" -gt "$3" ] && v=$3
+	echo "$v"
+}
+
+# --- volume ---------------------------------------------------------------
+get_volume() {
+	amixer -M sget Master 2>/dev/null | sed -n 's/.*\[\([0-9]*\)%\].*/\1/p' | head -n 1
+}
+apply_volume() { amixer -q -M sset Master "$1%"; }
+
+# --- brightness -------------------------------------------------------------
+get_brightness() {
+	b=$(saved brightness)
+	if [ -z "$b" ] && [ -n "$BL" ]; then
+		b=$(awk -v r="$(cat "$BL/brightness")" -v m="$(cat "$BL/max_brightness")" \
+			'BEGIN { printf "%d", sqrt(r * 10000 / m) + 0.5 }')
+	fi
+	echo "$b"
+}
+apply_brightness() {
+	[ -n "$BL" ] || die "no backlight"
+	max=$(cat "$BL/max_brightness")
+	raw=$(( (max * $1 * $1 + 5000) / 10000 ))
+	[ "$raw" -lt 1 ] && raw=1
+	echo "$raw" > "$BL/brightness"
+}
+
+# --- performance profile ------------------------------------------------------
+get_profile() { p=$(saved profile); echo "${p:-$DEF_PROFILE}"; }
+apply_profile() {
+	case "$1" in
+	powersave)   cpu=powersave   gpu=powersave ;;
+	balanced)    cpu=schedutil   gpu=simple_ondemand ;;
+	performance) cpu=performance gpu=performance ;;
+	*) die "unknown profile: $1 (powersave, balanced, performance)" ;;
+	esac
+	# Writing a governor's name loads its module when needed
+	for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+		[ -e "$f" ] && echo "$cpu" > "$f"
+	done
+	for d in /sys/class/devfreq/*.gpu; do
+		[ -e "$d/governor" ] && grep -qw "$gpu" "$d/available_governors" &&
+			echo "$gpu" > "$d/governor"
+	done
+	return 0
+}
+
+# --------------------------------------------------------------------------
+get() {
+	case "$1" in
+	volume) get_volume ;;
+	brightness) get_brightness ;;
+	profile) get_profile ;;
+	*) die "unknown setting: $1" ;;
+	esac
+}
+
+set_value() {
+	case "$1" in
+	volume)     number "$2"; v=$(clamp "$2" 0 100); apply_volume "$v" ;;
+	brightness) number "$2"; v=$(clamp "$2" 5 100); apply_brightness "$v" ;;
+	profile)    v=$2; apply_profile "$v" ;;
+	*) die "unknown setting: $1" ;;
+	esac || exit 1
+	save "$1" "$v"
+	echo "$v"
+}
+
+case "$1" in
+list)
+	for k in volume brightness profile; do
+		echo "$k=$(get $k)"
+	done ;;
+get)
+	[ -n "$2" ] || die "usage: get <key>"
+	get "$2" ;;
+set)
+	[ -n "$3" ] || die "usage: set <key> <value>"
+	set_value "$2" "$3" ;;
+step)
+	case "$2" in
+	volume|brightness) ;;
+	*) die "step: volume or brightness" ;;
+	esac
+	cur=$(get "$2")
+	n=${3#+}
+	number "$n"
+	set_value "$2" $(( ${cur:-0} + n )) ;;
+restore)
+	# The sound card and the backlight are modules: give them a moment
+	i=0
+	while [ ! -e /proc/asound/card0 ] && [ $i -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	v=$(saved volume)
+	apply_volume "${v:-$DEF_VOLUME}"
+	b=$(saved brightness)
+	[ -n "$b" ] && apply_brightness "$b"
+	apply_profile "$(get_profile)" ;;
+*)
+	sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2
+	exit 1 ;;
+esac

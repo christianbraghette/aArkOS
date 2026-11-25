@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+description="R36S gamepad: buttons + analog sticks as one controller"
+command=/usr/bin/r36s-gamepad
+supervisor=supervise-daemon
+
+depend() {
+	after udev-settle modules
+	before local
+}

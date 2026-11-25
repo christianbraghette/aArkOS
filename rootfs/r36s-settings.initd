@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+description="R36S settings: volume, brightness and performance profile saved by r36s-settings"
+
+depend() {
+	after udev-settle modules
+	before local
+}
+
+start() {
+	ebegin "Restoring R36S settings"
+	/usr/bin/r36s-settings restore
+	eend $?
+}
