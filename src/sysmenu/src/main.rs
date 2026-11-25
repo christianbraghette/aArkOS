@@ -27,9 +27,15 @@
 //!                                 entry number <entry> selected (default 1,
 //!                                 Save state) and slot <slot> chosen
 
+#[allow(dead_code)]
+mod clock;
+#[allow(dead_code)]
+mod idle;
 mod menu;
 mod procs;
 mod retroarch;
+#[allow(dead_code)]
+mod settings_ui;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
