@@ -1,0 +1,185 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenario: the frontend loop (agent C, contract C2 in
+# docs/plan-home-ui.md). The real /usr/libexec/r36s/frontend runs as on the
+# device: busybox init (this script execs it as PID 1) with
+#   tty1::respawn:/usr/libexec/r36s/frontend
+# (session leader, tty1 its controlling terminal), the real run-core and
+# rootfs/retroarch.cfg, fakera as RetroArch, r36s-sysmenu.
+# SKIP while the frontend does not start aarkos-home.
+#
+# Home is /usr/bin/aarkos-home (also linked from /usr/libexec/r36s/): here a
+# wrapper that runs either /test/home-stub (C2 on orders from this script:
+# the loop is tested without agent A's Home) or, in the last part, the real
+# aarkos-home (moved to /usr/lib/aarkos-test/aarkos-home; that part is
+# SKIPped when it is not built).
+#
+# Checks (stub Home):
+#   start: the frontend starts Home
+#   game: "game<TAB>mgba<TAB>/roms/gba/Alpha Quest.gba" -> retroarch -L
+#     /usr/lib/libretro/mgba_libretro.so "/roms/gba/Alpha Quest.gba", on
+#     tty1, stdin = /run/r36s/retroarch.cmd; recents has the game on top
+#   quit: Quit game in the system menu -> retroarch exits (auto state
+#     written) and Home runs again. If it does not exit, QUIT is sent
+#     straight to the FIFO (twice) so the rest can go on.
+#   recents: most recent first, no duplicates, at most 20 lines
+#   advanced: "retroarch" -> retroarch without -L; QUIT -> Home again
+#   tool: "tool<TAB>/tmp/Test tool.sh" -> run on tty1, then Home again
+#   crash: Home exits 1 without a launch file -> Home starts again
+# Checks (real Home): started by the frontend; A, A (Recents, first entry)
+#   starts the most recent game; Quit game -> the real Home again.
+# Frames: frontend-advanced, frontend-home, frontend-game-menu,
+#   frontend-home-again.
+#
+# ASSUMPTIONS (adjust when merging):
+#   - the frontend runs /usr/bin/aarkos-home or /usr/libexec/r36s/aarkos-home
+#     (any path whose text contains "aarkos-home");
+#   - Quit game in the system menu: DOWN x3, A, A (as in init-game-menu);
+#   - the real Home shows Recents as its first row when recents exist.
+GO_QUIT="545 545 545"
+DO_QUIT="305 305"
+
+. /test/lib.sh
+TAB=$(printf '\t')
+REAL=/usr/lib/aarkos-test/aarkos-home
+RECENTS=/root/.config/aarkos/recents
+ROM1="/roms/gba/Alpha Quest.gba"
+ROM2="/roms/nes/Gamma Land.nes"
+ROM3="/roms/nes/Delta Force.nes"
+
+# --- PID 1: prepare, then become busybox init
+if [ "$1" != body ]; then
+	setup
+	grep -q aarkos-home /usr/libexec/r36s/frontend ||
+		skip "the frontend does not start aarkos-home yet (agent C): frontend checks skipped"
+	mkdir -p /usr/lib/aarkos-test
+	[ -x /usr/bin/aarkos-home ] && mv /usr/bin/aarkos-home $REAL
+	cat > /usr/bin/aarkos-home <<-'EOF'
+	#!/bin/sh
+	# test wrapper (init-frontend): the stub or the real Home
+	[ "$(cat /tmp/home-mode 2>/dev/null)" = real ] && exec /usr/lib/aarkos-test/aarkos-home "$@"
+	exec /test/home-stub "$@"
+	EOF
+	chmod 755 /usr/bin/aarkos-home
+	ln -sf /usr/bin/aarkos-home /usr/libexec/r36s/aarkos-home
+	cat > /etc/inittab <<-'EOF'
+	::once:/init body
+	tty1::respawn:/usr/libexec/r36s/frontend
+	EOF
+	exec /bin/busybox init
+fi
+
+# --- the test, started by init ("once")
+order() { printf '%s\n' "$1" > /tmp/home-order.tmp && mv /tmp/home-order.tmp /tmp/home-order; }
+runs() { nlines /tmp/home-runs; }
+# wait until Home has been started $1 times
+home_runs() { wait_for "[ \$(runs) -ge $1 ]" 15; }
+ra() { pidof retroarch; }
+last_start() { grep " start " /tmp/ra-events | tail -n 1; }
+# QUIT straight to RetroArch's FIFO (twice: quit_press_twice may be on),
+# after closing the system menu if it is still open
+quit_direct() {
+	recover "$(ra)"
+	echo QUIT > $RACMD
+	sleep 0.4
+	ra > /dev/null && echo QUIT > $RACMD
+	wait_for '! ra > /dev/null' 10
+}
+# a game for at least 5 s (the frontend may count quick exits as failures)
+play() { sleep 5; }
+game() { order "game$TAB$1$TAB$2"; wait_for 'ra > /dev/null' 10; }
+
+start_sysmenu
+check "start: the frontend starts Home" 'home_runs 1'
+echo "INFO Home's stdin: $(head -n 1 /tmp/home-runs | cut -d' ' -f3)"
+
+# --- a game, quit from the system menu
+game mgba "$ROM1"
+RA=$(ra)
+check "game: retroarch started" '[ -n "$RA" ]'
+check "game: retroarch -L <core> <rom>" 'last_start | grep -qF -- "-L /usr/lib/libretro/mgba_libretro.so $ROM1"'
+check "game: retroarch on tty1" '[ "$(ptty $RA)" = 1025 ]'
+check "game: stdin is $RACMD" '[ "$(readlink /proc/$RA/fd/0)" = $RACMD ]'
+check "recents: the game on top" '[ "$(head -n 1 $RECENTS 2>/dev/null)" = "mgba$TAB$ROM1" ]'
+play
+keys $FN; sleep 1.5
+grab game-menu
+keys $GO_QUIT $DO_QUIT
+if wait_for '! ra > /dev/null' 10; then
+	echo "PASS quit: retroarch exits after Quit game"
+else
+	echo "FAIL quit: retroarch exits after Quit game"
+	echo "INFO RetroArch's commands: $(cut -d' ' -f3- /tmp/ra-cmds | tr '\n' ' ')"
+	quit_direct
+fi
+check "quit: back to Home" 'home_runs 2'
+check "quit: auto state written" '[ -e "/roms/gba/Alpha Quest.state.auto" ]'
+
+# --- recents order: Gamma Land, then Alpha Quest again
+game nestopia "$ROM2"; play; quit_direct; home_runs 3
+game mgba "$ROM1"; play; quit_direct; home_runs 4
+check "recents: most recent first, no duplicates" \
+	'[ "$(cat $RECENTS | tr "\n" "|")" = "mgba$TAB$ROM1|nestopia$TAB$ROM2|" ]'
+
+# --- at most 20
+i=1
+while [ $i -le 25 ]; do printf 'nestopia\t/roms/nes/Old %02d.nes\n' $i; i=$((i + 1)); done > $RECENTS
+game nestopia "$ROM3"
+check "recents: at most 20, the new game on top" \
+	'[ "$(wc -l < $RECENTS)" = 20 ] && [ "$(head -n 1 $RECENTS)" = "nestopia$TAB$ROM3" ]'
+play; quit_direct; home_runs 5
+
+# --- advanced: RetroArch without a game
+order retroarch
+wait_for 'ra > /dev/null' 10
+check "advanced: retroarch started" 'ra > /dev/null'
+check "advanced: no core, no game" 'last_start | grep -q " start" && ! last_start | grep -q -- " -L"'
+sleep 2
+grab advanced
+play; quit_direct
+check "advanced: back to Home" 'home_runs 6'
+
+# --- a tool
+cat > "/tmp/Test tool.sh" <<-'EOF'
+	#!/bin/sh
+	echo "$(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/1)" > /tmp/tool-ran
+EOF
+chmod 755 "/tmp/Test tool.sh"
+order "tool$TAB/tmp/Test tool.sh"
+wait_for '[ -s /tmp/tool-ran ]' 10
+check "tool: ran" '[ -s /tmp/tool-ran ]'
+check "tool: on tty1" '[ "$(cat /tmp/tool-ran)" = "/dev/tty1 /dev/tty1" ]'
+check "tool: back to Home" 'home_runs 7'
+
+# --- Home crashes
+order crash
+check "crash: Home started again" 'home_runs 8'
+
+# --- the real Home
+if [ -x $REAL ]; then
+	TOP=$(head -n 1 $RECENTS)
+	echo real > /tmp/home-mode
+	order crash
+	wait_for 'pid_of aarkos-home $REAL > /dev/null' 15
+	check "real Home: started by the frontend" 'pid_of aarkos-home $REAL > /dev/null'
+	sleep 2
+	grab home
+	keys $A; sleep 1; keys $A
+	wait_for 'ra > /dev/null' 10
+	check "real Home: Recents starts the most recent game" \
+		'last_start | grep -qF -- "-L /usr/lib/libretro/$(echo "$TOP" | cut -f1)_libretro.so $(echo "$TOP" | cut -f2-)"'
+	play
+	keys $FN; sleep 1.5
+	keys $GO_QUIT $DO_QUIT
+	check "real Home: Quit game exits retroarch" "wait_for '! ra > /dev/null' 10"
+	ra > /dev/null && quit_direct
+	wait_for 'pid_of aarkos-home $REAL > /dev/null' 15
+	check "real Home: back after Quit game" 'pid_of aarkos-home $REAL > /dev/null'
+	sleep 2
+	grab home-again
+else
+	echo "SKIP real Home part: aarkos-home not built yet"
+fi
+
+dump /tmp/home-runs $RECENTS /tmp/ra-cmds /tmp/ra-events /boot/logs/boot.log /boot/logs/retroarch.log
+finish

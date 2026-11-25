@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* test: DRM master on tty1 animating a bar (stands in for ES/RetroArch) */
+/* test: DRM master on tty1 animating a bar (a program that is not a game) */
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
