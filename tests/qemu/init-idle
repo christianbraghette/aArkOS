@@ -1,0 +1,80 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenario: power saving (agent C's idle::Idle, wired in by agent B):
+# dim, screen off, the swallowed waking press, sleep.
+# Short timeouts: the daemon runs with AARKOS_IDLE_SCALE=1 (seconds per
+# "minute" of screen_off / sleep_after; the 15 s dim lead scales to
+# max(15 * scale / 60, 1) s). Settings file written before the daemon
+# starts: screen_off=5, dim=1, sleep_after=10 -> dim at ~4 s, screen off at
+# ~5 s, suspend at ~10 s from the last press.
+# QEMU has no backlight in sysfs, so the daemon's own boot.log lines are
+# checked (stage "sysmenu", any wording containing these):
+#   "idle: dim", "idle: screen off", "idle: wake", "idle: sleep"
+# and the suspend helper stub (run.sh: /tmp/suspend).
+# drmapp is the app on tty1; /evlog logs what a plain reader of
+# "R36S Gamepad" gets (/tmp/pad-events), as a game would.
+#
+# Checks:
+#   dim: logged 3-6.5 s after the daemon started; screen off 4-7.5 s,
+#     after the dim; no suspend yet
+#   wake: A while the screen is off -> "idle: wake" logged, and the A press
+#     never reaches the reader (the gamepad is grabbed); X 1.5 s later
+#     reaches it
+#   sleep: the suspend helper runs 8-13 s after the X press, once
+#   settings: dim and screen off do not change the saved brightness
+. /test/lib.sh
+setup
+mkdir -p /var/lib/r36s
+printf 'screen_off=5\ndim=1\nsleep_after=10\n' > $SETTINGS
+/drmapp > /tmp/drmapp.log 2>&1 &
+/evlog "R36S Gamepad" /tmp/pad-events &
+sleep 2
+APP=$(pidof drmapp)
+# first time ms of a boot.log line matching the ERE $1 after uptime ms $2
+logged_at() {
+	awk -v re="$1" -v after="$2" '$0 ~ re && $1 * 1000 >= after { printf "%d\n", $1 * 1000; exit }' /boot/logs/boot.log 2>/dev/null
+}
+# delta <t> <t0>: t - t0, or a huge number when t is missing
+delta() { if [ -n "$1" ]; then echo $(($1 - $2)); else echo 999999; fi; }
+in_range() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+
+export AARKOS_IDLE_SCALE=1
+T0=$(ms)
+start_sysmenu
+
+# --- dim, screen off
+wait_for '[ -n "$(logged_at "idle:? screen off" $T0)" ]' 10
+dim=$(delta "$(logged_at "idle:? dim" $T0)" $T0)
+off=$(delta "$(logged_at "idle:? screen off" $T0)" $T0)
+echo "INFO idle: dim after $dim ms, screen off after $off ms (expected ~4000 / ~5000)"
+check "dim: logged 3-6.5 s after start" 'in_range $dim 3000 6500'
+check "off: screen off logged 4-7.5 s after start" 'in_range $off 4000 7500'
+check "off: dim came first" '[ $dim -lt $off ]'
+check "off: no suspend yet" '[ ! -s /tmp/suspend ]'
+
+# --- wake: the press is swallowed
+sleep 1
+Tw=$(ms)
+keys $A; sleep 1
+check "wake: logged" '[ -n "$(logged_at "idle:? wake" $Tw)" ]'
+check "wake: the waking A does not reach the game" '! grep -q "^[0-9]* 305 1$" /tmp/pad-events'
+sleep 0.5
+keys $X
+TX=$(ms)
+sleep 0.5
+check "wake: the next press (X) reaches the game" 'grep -q "^[0-9]* 307 1$" /tmp/pad-events'
+
+# --- sleep, counted from the last press
+wait_for '[ -s /tmp/suspend ]' 15
+first=$(awk '{ print $1; exit }' /tmp/suspend 2>/dev/null)
+slept=$(delta "$first" $TX)
+echo "INFO idle: suspend $slept ms after the last press (expected ~10000)"
+check "sleep: suspend helper ran 8-13 s after the last press" 'in_range $slept 8000 13000'
+check "sleep: logged" '[ -n "$(logged_at "idle:? sleep" $TX)" ]'
+sleep 2
+check "sleep: once" '[ "$(nlines /tmp/suspend)" = 1 ]'
+check "settings: brightness not changed by dim / screen off" '[ -z "$(setting brightness)" ] || [ "$(setting brightness)" = 80 ]'
+close_menus $APP
+
+dump $SETTINGS /tmp/pad-events /tmp/suspend /boot/logs/boot.log /tmp/sysmenu.log
+finish

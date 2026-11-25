@@ -1,0 +1,142 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenario: the power key and the power menu (mockup 05), handled by
+# the daemon (rootfs/powerkey is gone). The key is fakepad's "rk805 pwrkey"
+# (KEY_POWER); /usr/libexec/r36s/suspend is run.sh's stub (/tmp/suspend).
+# drmapp is the app on tty1.
+#
+# Checks:
+#   device: "rk805 pwrkey" is in /proc/bus/input/devices
+#   short: a short press runs the suspend helper once, opens no menu,
+#     leaves the app running
+#   long: held 1.5 s -> the power menu opens (app paused, a timing line,
+#     shown in < 300 ms), no suspend; Cancel closes it, nothing else happens
+#   b: long press again, B closes it
+#   sleep: long press, Sleep -> the suspend helper runs, the app runs again
+#   quick: FN, Power (DOWN x3), A -> the power menu: Sleep -> suspend
+#   c7: "power" on /run/r36s/sysmenu.cmd opens the power menu; B closes
+#   power_key=menu: the daemon restarted with power_key=menu in the
+#     settings file: a short press opens the power menu, no suspend
+# Reboot and Power off are not pressed (they would end the boot).
+# Frames: power-menu, power-quick, power-c7.
+#
+# ASSUMPTIONS (adjust the variables below when merging):
+#   - power menu rows: Sleep, Reboot, Power off, Cancel; it opens on Sleep
+#     and wraps (UP from Sleep = Cancel); A acts, B closes;
+#   - the menu opens while POWER is still held (after 1 s); the release
+#     does nothing more;
+#   - quick menu: Power is the 4th row (DOWN x3 from Brightness).
+. /test/lib.sh
+GO_CANCEL="$UP"
+QUICK_GO_POWER="$(repeat 3 $DOWN)"
+suspends() { nlines /tmp/suspend; }
+
+setup
+/drmapp > /tmp/drmapp.log 2>&1 &
+sleep 2
+APP=$(pidof drmapp)
+check "device: rk805 pwrkey exists" 'grep -q "Name=\"rk805 pwrkey\"" /proc/bus/input/devices'
+echo "INFO power key node: $(input_node "rk805 pwrkey")"
+# the harness itself, before the daemon runs: a tap and a 1.5 s hold
+/evlog "rk805 pwrkey" /tmp/pwr-events &
+EV=$!
+sleep 0.5
+power_short
+power_long
+sleep 0.3
+kill $EV
+held=$(awk '$2 == 116 && $3 == 1 { d = $1 } $2 == 116 && $3 == 0 { print $1 - d }' /tmp/pwr-events 2>/dev/null | tr '\n' ' ')
+echo "INFO power key presses seen by a reader, held ms: $held"
+check "device: short and long presses (KEY_POWER)" \
+	'[ "$(echo $held | wc -w)" = 2 ] && [ $(echo $held | cut -d" " -f1) -lt 500 ] && [ $(echo $held | cut -d" " -f2) -ge 1400 ]'
+start_sysmenu
+
+# --- short press: suspend
+s=$(suspends); n=$(timings)
+power_short
+wait_for '[ $(suspends) -gt $s ]' 5
+sleep 2 # past the 1.5 s /run/r36s-resumed window
+check "short: suspend helper ran once" '[ $(suspends) -eq $((s + 1)) ]'
+check "short: no menu opened" '! opened_since $n'
+check "short: the app runs" '! paused $APP'
+close_menus $APP
+
+# --- long press: power menu, Cancel
+s=$(suspends); n=$(timings)
+power_long; sleep 1
+if expect_menu "long: the power menu pauses the app" $APP; then
+	check "long: a timing line" 'opened_since $n'
+	check_timing "long"
+	check "long: no suspend" '[ $(suspends) -eq $s ]'
+	grab menu
+	keys $GO_CANCEL $A; sleep 1.5
+	check "long: Cancel closes it, the app runs" '! paused $APP'
+	check "long: Cancel does not suspend" '[ $(suspends) -eq $s ]'
+fi
+close_menus $APP
+
+# --- long press, B
+power_long; sleep 1
+if expect_menu "b: the power menu opens again" $APP; then
+	keys $B; sleep 1.5
+	check "b: B closes it" '! paused $APP'
+fi
+close_menus $APP
+
+# --- long press, Sleep
+s=$(suspends)
+power_long; sleep 1
+if expect_menu "sleep: the power menu opens" $APP; then
+	keys $A
+	wait_for '[ $(suspends) -gt $s ]' 5
+	sleep 2 # past the 1.5 s /run/r36s-resumed window
+	check "sleep: Sleep runs the suspend helper" '[ $(suspends) -eq $((s + 1)) ]'
+	check "sleep: the app runs again" '! paused $APP'
+fi
+close_menus $APP
+
+# --- quick menu > Power
+s=$(suspends)
+keys $FN; sleep 1.5
+if expect_menu "quick: menu open" $APP; then
+	keys $QUICK_GO_POWER $A; sleep 1.5
+	grab quick
+	keys $A
+	wait_for '[ $(suspends) -gt $s ]' 5
+	sleep 2 # past the 1.5 s /run/r36s-resumed window
+	check "quick: Power > Sleep runs the suspend helper" '[ $(suspends) -eq $((s + 1)) ]'
+fi
+close_menus $APP
+
+# --- C7 "power"
+if sysmenu_cmd power; then
+	sleep 1.5
+	if expect_menu "c7: \"power\" opens the power menu" $APP; then
+		grab c7
+		keys $B; sleep 1.5
+		check "c7: B closes it" '! paused $APP'
+	fi
+	close_menus $APP
+else
+	echo "FAIL c7: \"power\" could not be written to $SYSCMD (daemon FIFO missing or not read)"
+fi
+
+# --- power_key=menu (the daemon reads the file at start)
+kill $SYSMENU
+wait_for '! alive $SYSMENU' 5 || kill -9 $SYSMENU
+mkdir -p /var/lib/r36s
+if [ -f $SETTINGS ]; then sed -i '/^power_key=/d' $SETTINGS; fi
+echo power_key=menu >> $SETTINGS
+: > /tmp/syslog
+start_sysmenu
+s=$(suspends)
+power_short; sleep 1.5
+if expect_menu "power_key=menu: a short press opens the power menu" $APP; then
+	check "power_key=menu: no suspend" '[ $(suspends) -eq $s ]'
+	keys $B; sleep 1.5
+fi
+close_menus $APP
+check "power_key=menu: the app runs at the end" '! paused $APP'
+
+dump /tmp/suspend $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log
+finish

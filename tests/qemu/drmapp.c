@@ -1,18 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* test: DRM master on tty1 animating a bar (a program that is not a game) */
+/*
+ * test: DRM master on tty1 animating a bar (a program that is not a game).
+ * Run under a name containing "aarkos-home" (a scenario copies it to
+ * /usr/bin/aarkos-home) it is also a Home stand-in for contracts C8/C9 in
+ * docs/plan-phase2.md: it appends "<ms> usr1" / "<ms> usr2" to
+ * /tmp/home-signals (ms: CLOCK_BOOTTIME); SIGUSR1 (fonts changed) is only
+ * logged, SIGUSR2 (RetroArch requested) logs and exits 0, as Home does.
+ */
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_fourcc.h>
-int main(void)
+
+static volatile sig_atomic_t got_usr1, got_usr2;
+
+static void on_signal(int s)
+{
+	if (s == SIGUSR1) got_usr1++;
+	else got_usr2 = 1;
+}
+
+static void note(const char *what)
+{
+	struct timespec t;
+	FILE *f = fopen("/tmp/home-signals", "a");
+	clock_gettime(CLOCK_BOOTTIME, &t);
+	if (f) {
+		fprintf(f, "%lld %s\n", (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000, what);
+		fclose(f);
+	}
+}
+
+/* Home stand-in: log the signals that arrived (called once per frame) */
+static void signals(void)
+{
+	for (; got_usr1 > 0; got_usr1--) note("usr1");
+	if (got_usr2) {
+		note("usr2");
+		exit(0);
+	}
+}
+
+int main(int argc, char **argv)
 {
 	uint32_t conns[8], crtcs[8], fbid[2]; uint32_t *px[2];
+	int home = argc > 0 && strstr(argv[0], "aarkos-home");
+	if (home) {
+		struct sigaction sa = { .sa_handler = on_signal };
+		sigaction(SIGUSR1, &sa, NULL);
+		sigaction(SIGUSR2, &sa, NULL);
+	}
 	struct drm_mode_card_res res = {0}; struct drm_mode_get_connector c = {0};
 	struct drm_mode_modeinfo modes[32]; int fd, i, f, w, h, pitch;
 	setsid(); open("/dev/tty1", O_RDWR);
@@ -49,5 +95,6 @@ int main(void)
 		if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &cr)) perror("setcrtc");
 		if (f % 30 == 0) { printf("drmapp: frame %d\n", f); fflush(stdout); }
 		usleep(33000);
+		if (home) signals();
 	}
 }
