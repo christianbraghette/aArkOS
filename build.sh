@@ -302,7 +302,7 @@ stage_rootfs() {
 
 	# The frontend on tty1 instead of the login prompt (see rootfs/frontend):
 	# Home (aarkos-home, installed with the Rust programs below), then the
-	# game in RetroArch (run-core), a tool or RetroArch's menu, then Home
+	# game in RetroArch (run-core) or RetroArch's menu, then Home
 	# again. Home lists the systems of rootfs/systems.list that have games.
 	sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/libexec/r36s/frontend|' "$R/etc/inittab"
 	mkdir -p "$R/usr/libexec/r36s" "$R/usr/share/r36s" "$R/usr/share/libretro/autoconfig/udev"
@@ -323,20 +323,17 @@ stage_rootfs() {
 	${CROSS}strip "$R/usr/bin/r36s-gamepad"
 	install -m 0755 "$HERE/rootfs/r36s-gamepad.initd" "$R/etc/init.d/r36s-gamepad"
 	install -m 0755 "$HERE/rootfs/roms.start" "$R/etc/local.d/20-roms.start"
-	# Power key (short press = suspend, hold = power off); restart and power
-	# off are also in the system menu and in Tools. r36s-input is the same
-	# helper as in the firmware.
-	${CROSS}gcc -static -Os -Wall -o "$R/usr/bin/r36s-input" "$HERE/src/input/r36s-input.c"
-	${CROSS}strip "$R/usr/bin/r36s-input"
+	# Suspend helper, used by the system menu (power key, power menu, sleep
+	# after N minutes)
 	mkdir -p "$R/usr/libexec/r36s"
-	install -m 0755 "$HERE/rootfs/powerkey" "$HERE/rootfs/suspend" "$R/usr/libexec/r36s/"
-	install -m 0755 "$HERE/rootfs/r36s-powerkey.initd" "$R/etc/init.d/r36s-powerkey"
-	# Home (the launcher, run by the frontend) and the system menu: FN opens
-	# it over whatever is on screen (game paused); VOLUME keys = volume,
-	# FN + VOLUME = brightness. Settings (volume, brightness, performance
-	# profile) go through r36s-settings, which saves them and restores them
-	# at boot. The UI programs are Rust (src/), with the DejaVu fonts of the
-	# build host (fonts-dejavu-core).
+	install -m 0755 "$HERE/rootfs/suspend" "$R/usr/libexec/r36s/"
+	# Home (the launcher, run by the frontend) and the system menu daemon:
+	# FN menus over whatever is on screen (game paused), Settings, the power
+	# key (short press: sleep or the power menu; held: the power menu), the
+	# volume pop-up, dim / screen off / sleep timers. It keeps the settings
+	# in memory and saves them; r36s-settings restores them at boot. The UI
+	# programs are Rust (src/), with the DejaVu fonts of the build host
+	# (fonts-dejavu-core).
 	build_rust
 	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
@@ -352,11 +349,6 @@ stage_rootfs() {
 	install -m 0644 "$HERE/rootfs/r36s-zram.sysctl" "$R/etc/sysctl.d/r36s-zram.conf"
 	# Blue LED: on since U-Boot, off when the boot is over
 	install -m 0755 "$HERE/rootfs/r36s-led.initd" "$R/etc/init.d/r36s-led"
-	# Tools: scripts listed by Home, run by the frontend on tty1
-	rm -rf "$R/usr/share/r36s/tools"
-	mkdir -p "$R/usr/share/r36s/tools"
-	install -m 0755 "$HERE"/rootfs/tools/*.sh "$R/usr/share/r36s/tools/"
-	install -m 0644 "$HERE/rootfs/tools-lib" "$R/usr/libexec/r36s/tools-lib"
 
 	in_chroot "
 		# udev, not mdev: RetroArch's udev input/joypad drivers need its
@@ -365,7 +357,6 @@ stage_rootfs() {
 		rc-update add udev-postmount default
 		for s in localmount modules sysctl hostname bootmisc syslog hwclock seedrng networking; do rc-update add \$s boot; done
 		rc-update add local default
-		rc-update add r36s-powerkey default
 		rc-update add r36s-gamepad default
 		rc-update add r36s-settings default
 		rc-update add r36s-sysmenu default
@@ -512,26 +503,26 @@ stage_image() {
 	no-frontend              create an empty file with this name to get the
 	                         console login instead of Home
 	recovery                 create an empty file with this name to open the
-	                         recovery menu at the next boot (used once;
-	                         also Home: Tools -> Reboot to recovery)
+	                         recovery menu at the next boot (used once)
 
-	Home is the first screen: Recents (the last games played; a game resumes
-	where it was left), then the systems that have games, then Tools (System
-	info, Reset RetroArch settings, Restart, Power off, Reboot to recovery)
-	and Advanced (RetroArch's own menu; Quit RetroArch goes back to Home).
+	Home is the first screen: Recently played (a game resumes where it was
+	left), then the systems that have games, then Settings.
 	Copy the games in EASYROMS/<system> (the folders are created at
 	the first boot); Home lists them at every start. Games run in RetroArch,
 	without its menu. Hold SELECT in a game: + START quit the game (back to
 	Home), + R1/L1 save/load state, + R2 fast forward.
 
-	System menu: press FN, anywhere (games too: the game pauses while it is
-	open). In a game: continue, save and load state (slots with a picture),
-	quit game, advanced (RetroArch's menu). Always: volume, brightness,
-	performance profile, screenshot (saved in EASYROMS/screenshots), sleep,
-	restart, power off, reboot to recovery. A game is saved when it is quit
-	and before sleep, restart or power off, and resumes from there.
-	VOLUME UP/DOWN change the volume at any time, FN + VOLUME UP/DOWN the
-	brightness.
+	FN, anywhere: brightness, volume, Settings and Power. In a game also
+	continue, save and load state (slots with a picture), options (RetroArch's
+	menu) and quit game; the game pauses while the menu is open.
+	Settings: display (brightness, screen off after, dim, font), sound,
+	system (performance, sleep after, power key, date and time), emulation
+	(RetroArch's settings, reset them), about.
+	POWER: a short press sleeps (or opens the power menu: Settings > System >
+	Power key); held 1 s, the power menu (sleep, reboot, power off).
+	A game is saved when it is quit and before sleep, reboot or power off,
+	and resumes from there. VOLUME UP/DOWN change the volume at any time,
+	FN + VOLUME UP/DOWN the brightness.
 
 	Partitions (the 2nd and 3rd are created at the first boot):
 	  BOOT       FAT    this partition
@@ -577,7 +568,7 @@ stage_image() {
 	mcopy -i "$FAT" -s ::/overlays/panels "$U/overlays/"
 	# build.txt: SHA-256 of every build file; the build id is the start of
 	# the SHA-256 of that list, so any changed file gives another id. Shown
-	# in the logs and in Tools -> System info; on BOOT and in the update.
+	# in the logs and in Settings > About; on BOOT and in the update.
 	( cd "$U" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum ) > "$W/build.sums"
 	{ echo "# aArkOS build: SHA-256 of the build files (id = start of the SHA-256 of this list)"
 	  echo "id=$(sha256sum < "$W/build.sums" | cut -c1-12)"
