@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where Home finds the games, the systems, the tools and its own files.
-//! Every path can be moved with an environment variable, for tests and
-//! previews on a PC.
+//! Where Home finds the games, the systems and its own files. Every path
+//! can be moved with an environment variable, for tests and previews on a
+//! PC.
 
 use std::path::PathBuf;
 
@@ -10,11 +10,9 @@ pub struct Config {
     pub roms: PathBuf,
     /// the list of systems (AARKOS_SYSTEMS)
     pub systems: PathBuf,
-    /// the Tools scripts, *.sh (AARKOS_TOOLS)
-    pub tools: PathBuf,
     /// recents (read) and home.state (read and written) (AARKOS_HOME_DIR)
     pub home_dir: PathBuf,
-    /// where the launch request goes (AARKOS_RUN)
+    /// the launch request (C2) and the system menu's FIFO (C7) (AARKOS_RUN)
     pub run: PathBuf,
 }
 
@@ -27,7 +25,6 @@ impl Config {
         Config {
             roms: env_path("AARKOS_ROMS", "/roms"),
             systems: env_path("AARKOS_SYSTEMS", "/usr/share/r36s/systems.list"),
-            tools: env_path("AARKOS_TOOLS", "/usr/share/r36s/tools"),
             home_dir: env_path("AARKOS_HOME_DIR", "/root/.config/aarkos"),
             run: env_path("AARKOS_RUN", "/run/r36s"),
         }
@@ -41,5 +38,10 @@ impl Config {
     /// The position in the lists, written at each launch
     pub fn state(&self) -> PathBuf {
         self.home_dir.join("home.state")
+    }
+
+    /// The system menu daemon's command FIFO (contract C7)
+    pub fn sysmenu_cmd(&self) -> PathBuf {
+        self.run.join("sysmenu.cmd")
     }
 }

@@ -104,11 +104,23 @@ fn is_file(e: &fs::DirEntry) -> bool {
     }
 }
 
-/// `dir` or one of its folders (up to MAX_DEPTH) has a game of `sys`
-pub fn has_games(dir: &Path, sys: &System) -> bool {
-    has_games_at(dir, sys, 0)
+/// The games of `sys` in `dir` and its folders (up to MAX_DEPTH), counted
+/// as the lists show them (a playlist counts once)
+pub fn count_games(dir: &Path, sys: &System) -> usize {
+    count_games_at(dir, sys, 0)
 }
 
+fn count_games_at(dir: &Path, sys: &System, depth: usize) -> usize {
+    let l = list_dir(dir, sys);
+    let below: usize = if depth < MAX_DEPTH {
+        l.dirs.iter().map(|d| count_games_at(d, sys, depth + 1)).sum()
+    } else {
+        0
+    };
+    l.games.len() + below
+}
+
+/// `dir` or one of its folders (up to MAX_DEPTH) has a game of `sys`
 fn has_games_at(dir: &Path, sys: &System, depth: usize) -> bool {
     let Ok(rd) = fs::read_dir(dir) else { return false };
     let mut dirs = Vec::new();
