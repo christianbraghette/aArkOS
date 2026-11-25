@@ -11,4 +11,3 @@ path = "src/main.rs"
 
 [dependencies]
 ui = { path = "../ui" }
-libc.workspace = true

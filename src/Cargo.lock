@@ -101,7 +101,6 @@ dependencies = [
 name = "home"
 version = "0.1.0"
 dependencies = [
- "libc",
  "ui",
 ]
 
