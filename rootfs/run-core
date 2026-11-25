@@ -1,19 +1,23 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# aArkOS: start RetroArch (the frontend runs it without arguments: its menu),
-# or a game with a core.
+# aArkOS: start RetroArch with a game and its core, or without a game (its
+# own menu: Home -> Advanced). The frontend runs it, stdin = command FIFO.
 # Usage: run-core <core> <rom>   (core = /usr/lib/libretro/<core>_libretro.so)
 #        run-core                (RetroArch's menu, no game)
+#
+# Settings: ~/.config/retroarch/retroarch.cfg (the aArkOS defaults are
+# copied there when it is missing: first start, Tools -> Reset RetroArch
+# settings; RetroArch saves it on quit), then retroarch-aarkos.cfg on top
+# at every start: what aArkOS needs (hidden menu, auto save, commands on
+# stdin), whatever the saved settings say.
 # Its log: BOOT:/logs/retroarch.log, every run of this boot one after the
 # other (the boot before: logs/previous/retroarch.log)
 log=/boot/logs/retroarch.log
+cfg=${HOME:-/root}/.config/retroarch/retroarch.cfg
 # No X11/Wayland: if Qt still gets started, it must not abort RetroArch
 export QT_QPA_PLATFORM=offscreen
 mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
+[ -f "$cfg" ] || { mkdir -p "${cfg%/*}" && cp /usr/share/r36s/retroarch.cfg "$cfg"; }
 echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"
-if [ $# -eq 0 ]; then
-	exec retroarch --verbose >>"$log" 2>&1
-fi
-core=$1
-shift
-exec retroarch --verbose -L "/usr/lib/libretro/${core}_libretro.so" "$@" >>"$log" 2>&1
+[ $# -gt 0 ] && set -- -L "/usr/lib/libretro/${1}_libretro.so" "$2"
+exec retroarch --verbose --appendconfig /usr/share/r36s/retroarch-aarkos.cfg "$@" >>"$log" 2>&1
