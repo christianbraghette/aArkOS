@@ -48,8 +48,13 @@ Esperienza ispirata a MinUI, ma **nessun codice di MinUI/MyMinUI/NextUI**
 prendono le idee, il codice lo scriviamo noi.
 
 Regole del progetto che valgono per tutti: testi sul dispositivo in inglese;
-niente codice di retrocompatibilità o migrazione (build alpha); binari C
-statici senza dipendenze (come `r36s-sysmenu`, `r36s-gamepad`).
+niente codice di retrocompatibilità o migrazione (build alpha); binari
+statici. **Linguaggio (decisione dell'utente, 2026-11-25): la UI è in Rust**,
+cargo workspace in `src/` (crate `ui` libreria, binari `home` e `sysmenu`),
+target `aarch64-unknown-linux-musl`, binari statici, `unsafe` solo per
+ioctl/mmap ben delimitati. Restano in C i pezzi piccoli e stabili:
+`r36s-gamepad`, `r36s-input` (anche nel firmware), il core `aarkos_launcher`
+(da togliere).
 
 ## Architettura
 
@@ -65,20 +70,37 @@ r36s-sysmenu (servizio) ── FN: pausa tty1, disegna nel framebuffer,
 
 ### Contratti (da fissare nella Fase 0, poi non si cambiano senza accordo)
 
-**C1. Libreria UI condivisa** `src/ui/` (estratta da `r36s-sysmenu.c`):
+**C1. Crate `ui`** (`src/ui/`, FATTO in Fase 0; leggere `src/ui/src/lib.rs`
+e i moduli, che sono documentati). API pubblica:
 
-- `ui-draw`: canvas XRGB8888, `fill`, `rrect`, testo (`text`, `text_width`,
-  `text_right`, `text_centre`), font generati da `tools/make-font.py`, palette
-  (`C_PANEL`, `C_TEXT`, `C_ACCENT`... con i colori aArkOS indicati sopra). Più tardi: immagini PNG
-  (decoder vendorizzato con licenza compatibile, es. `stb_image`, public
-  domain/MIT) per anteprime e copertine.
-- `ui-input`: apertura dei dispositivi per nome ("R36S Gamepad",
-  "adc-keys"), `next_key` con repeat, FN come modificatore, attesa rilascio.
-- `ui-kms`: (nuovo, per Home) output da DRM master: dumb buffer doppio,
-  modeset, page flip; `present(canvas)`.
-- `ui-status`: batteria, ora, RAM/zram, temperatura (oggi in sysmenu).
-- Il menu di sistema continua a usare il suo "framebuffer preso in prestito"
-  (GETFB2 + map) e la pausa di tty1, che restano in `src/sysmenu/`.
+- `draw::Canvas { w, h, px: Vec<u32> }` XRGB8888: `new`, `clear`, `fill`,
+  `rrect`, `text`/`text_right`/`text_centre` (con `&mut Font`),
+  `Canvas::dimmed`, `write_ppm` (preview); `draw::blend`.
+- `font::Font`: `Font::open(REGULAR|BOLD, px)` o `Font::new(&bytes, px)`,
+  `width`, `height`, `ascent`; file da `/usr/share/aarkos/fonts`
+  (`AARKOS_FONTS` per il preview su PC).
+- `palette`: `PANEL`, `BORDER`, `RULE`, `TEXT`, `DIM`, `TITLE`, `ACCENT`,
+  `SEL`, `TRACK`, `WARN`, `BAD` (colori aArkOS).
+- `input::Input`: `open()`, `next(timeout_ms) -> Event::{Press(code), FnUp,
+  Timeout, Gone}`, `fn_held`, `fn_used`, `grab`, `wait_released`; costanti
+  `BTN_A/B/X/Y/L1/R1/L2/R2/SELECT/START/FN/UP/DOWN/LEFT/RIGHT`,
+  `KEY_VOLUMEUP/DOWN`. Repeat su d-pad e volume.
+- `kms::Output` (DRM master, per Home): `open()`, `w`, `h`,
+  `present(&Canvas)` con page flip. `kms::Borrowed` (per sysmenu): `open()`,
+  `read() -> Canvas`, `write(&Canvas)`.
+- `status`: `battery() -> Option<Battery{percent, charging}>`, `clock()`,
+  `timestamp()`, `line()`.
+- `settings`: `list() -> Values{volume, brightness, profile}`, `step`, `set`,
+  `PROFILES`. `log::log(stage, msg)`: syslog + `BOOT:/logs/boot.log`.
+  `bmp::write`.
+- Le immagini PNG (anteprime degli stati, copertine) non ci sono ancora: chi
+  ne ha bisogno lo chiede, e verranno aggiunte in `ui` con il crate `png`.
+
+Build: `build.sh` (funzione `build_rust`) installa rustup per root se manca,
+poi la stable con il target musl e compila `src/` con `cargo --locked`
+(link statico via `aarch64-linux-gnu-gcc`, `src/.cargo/config.toml`; cargo va
+lanciato DA `src/`). Dipendenze: solo crate diffusi con licenza compatibile
+con GPLv3 (MIT/Apache/Zlib); `Cargo.lock` nel repo.
 
 **C2. Home ↔ frontend** (`/run/r36s/launch`, una riga, poi Home esce con 0):
 
@@ -94,27 +116,42 @@ r36s-sysmenu (servizio) ── FN: pausa tty1, disegna nel framebuffer,
   `<core><TAB><rom>`, il più recente in cima, massimo 20). Recenti li scrive
   il frontend prima di avviare un gioco: un solo scrittore.
 
-**C3. Menu di sistema ↔ RetroArch** (FIFO `/run/r36s/retroarch.cmd`, comandi
-stdin di RetroArch). I comandi scritti mentre RetroArch è in pausa
-(SIGSTOP) restano nella FIFO e vengono eseguiti alla ripresa: le azioni sul
-gioco chiudono il menu e poi agiscono.
+**C3. Menu di sistema ↔ RetroArch** (FIFO `/run/r36s/retroarch.cmd`, stdin
+di RetroArch 1.22.2). FISSATO dalle note di Fase 0:
+[docs/retroarch-notes.md](retroarch-notes.md), sezione "Recommendations",
+che è parte del contratto. In breve:
 
-- Salva / Carica: comando di salvataggio/caricamento nello slot scelto
-  (verificare in Fase 0 quali comandi esistono in RetroArch 1.22, per esempio
-  `SAVE_STATE_SLOT n` / `LOAD_STATE_SLOT n`, altrimenti `STATE_SLOT_PLUS/MINUS`
-  + `SAVE_STATE`).
-- Esci dal gioco: `QUIT` (RetroArch esce, il frontend torna a Home; con il
-  salvataggio automatico all'uscita).
-- Impostazioni avanzate: `MENU_TOGGLE`.
-- Power off / Restart / Sleep: prima il salvataggio dello stato, poi
-  l'azione.
-- Anteprima degli slot: la PNG che RetroArch salva accanto allo stato
-  (`savestate_thumbnail_enable`).
+- I comandi stdin valgono come la pressione di un tasto per un frame: tutto
+  ciò che arriva durante il SIGSTOP viene letto in una volta sola alla
+  ripresa, e i duplicati si fondono in uno. Quindi i comandi si mandano DOPO
+  SIGCONT, uno per riga, a ~100 ms l'uno dall'altro quando si ripetono.
+- Carica slot n: `LOAD_STATE_SLOT n` (assoluto).
+- Salva in slot n: non esiste `SAVE_STATE_SLOT` in 1.22.2. Il menu tiene lo
+  slot corrente `cur` (0 a ogni avvio di gioco), manda `|n-cur|` righe
+  `STATE_SLOT_PLUS`/`MINUS` (mai sotto 0) e poi `SAVE_STATE`; `cur = n`.
+  Slot offerti: 0..3 più "Resume" (lo stato automatico).
+- Anteprime: `<rom>.state.png`, `<rom>.stateN.png`, `<rom>.state.auto.png`
+  accanto alla ROM (con `sort_savestates_enable = "false"`).
+- Esci dal gioco: `QUIT` (salvataggio automatico sincrono, poi RetroArch
+  esce e il frontend torna a Home). Mai `SAVE_STATE` nella stessa scrittura.
+  Sostituisce `CLOSE_CONTENT`.
+- Impostazioni avanzate: `MENU_TOGGLE` (funziona anche con tutti i tasti del
+  menu disattivati).
+- Power off / Restart / Sleep durante un gioco: `QUIT`, attesa che RetroArch
+  esca (timeout 10 s), poi l'azione. Al risveglio/riaccensione Home offre
+  "Resume" in Recenti.
 
-**C4. Configurazione RetroArch** (`rootfs/retroarch.cfg`): menu nascosto
-durante il gioco (nessun tasto apre RGUI), `savestate_auto_save` e
-`savestate_auto_load`, `savestate_thumbnail_enable`, `stdin_cmd_enable`,
-hotkey SELECT+... che restano (vedi la configurazione attuale).
+**C4. Configurazione RetroArch** (`rootfs/retroarch.cfg`): il blocco "C4" di
+[docs/retroarch-notes.md](retroarch-notes.md) (`quit_press_twice = "false"`,
+`quit_on_close_content = "1"`, salvataggi automatici, anteprime, niente
+sottocartelle per core, nessun tasto apre il menu, hotkey degli slot
+disattivate perché lo slot lo gestisce il menu di sistema). SELECT+R1/L1
+(salva/carica nello slot corrente) e SELECT+R2 (avanti veloce) restano.
+
+**Bug già presente** (build attuale, non ancora provato sul dispositivo):
+"Quit game" manda un solo `CLOSE_CONTENT`, che con `quit_press_twice` di
+default (true) mostra solo "premi di nuovo". Lo correggono B (`QUIT`) e C
+(`quit_press_twice = "false"`).
 
 ## Fasi e lavoro in parallelo
 
@@ -125,9 +162,12 @@ hotkey SELECT+... che restano (vedi la configurazione attuale).
    unire. Si esclude `out/`.
 2. Lettura dell'handover di `aarkos-3f`: cosa è verificato, cosa no, stato
    della build.
-3. Estrazione di `ui/` da `r36s-sysmenu.c` (C1) senza cambiare il
-   comportamento; sysmenu ricompilato e ritestato in QEMU.
-4. Ricerca su RetroArch 1.22 (agente di sola lettura, in parallelo ai punti
+3. FATTO: workspace Rust in `src/` (`ui`, `sysmenu`, scheletro `home`),
+   `r36s-sysmenu` portato in Rust con la palette aArkOS, build.sh aggiornato,
+   harness in `tests/qemu/` (tutti i controlli PASS); rimossi
+   `r36s-sysmenu.c` e `tools/make-font.py`.
+4. FATTO (`docs/retroarch-notes.md`, RetroArch 1.22.2 letto dal sorgente).
+   Ricerca su RetroArch 1.22 (agente di sola lettura, in parallelo ai punti
    1-3): elenco esatto dei comandi stdin, nomi dei file stato/anteprima,
    opzioni per nascondere il menu, comportamento di `QUIT` con
    `savestate_auto_save`, nomi esatti di `input_close_content_btn` /
@@ -138,10 +178,10 @@ hotkey SELECT+... che restano (vedi la configurazione attuale).
 
 | Agente | Possiede | Compito |
 |---|---|---|
-| **A: Home** | `src/home/` | `aarkos-home`: `ui-kms`, liste (Recenti, sistemi da `systems.list` con giochi presenti, giochi con filtro estensioni), navigazione stile MinUI (L1/R1 pagina, lettera iniziale), Tools, "Advanced (RetroArch)"; scrive C2; `--preview <ppm>` per schermate di test |
+| **A: Home** | `src/home/` (crate già nella workspace, scheletro) | `aarkos-home`: `kms::Output`, liste (Recenti, sistemi da `systems.list` con giochi presenti, giochi con filtro estensioni), navigazione stile MinUI (L1/R1 pagina, lettera iniziale), Tools, "Advanced (RetroArch)"; scrive C2; `--preview <ppm>` per schermate di test |
 | **B: Menu in gioco** | `src/sysmenu/` | sezione gioco: Continue, Save, Load con slot e anteprima PNG, Quit game via `QUIT`, Advanced via `MENU_TOGGLE`; salvataggio prima di Sleep/Power off/Restart (C3) |
 | **C: Integrazione** | `rootfs/frontend`, `rootfs/retroarch.cfg`, `rootfs/run-core`, `build.sh`, `src/launcher/`, `rootfs/make-playlists` | ciclo frontend Home → gioco → Home (C2), scrittura di Recenti, configurazione RetroArch (C4), compilazione e installazione di Home, rimozione del core `aarkos_launcher` e di `make-playlists` se non servono più, README della partizione BOOT |
-| **D: Test** | `tests/` | harness QEMU nel repo (oggi è nello scratchpad): bochs-display, gamepad e adc-keys finti, `fbgrab`, una "RetroArch finta" che legge la FIFO e registra i comandi; scenari: FN apre/chiude, salva/carica, quit → Home, recenti; screenshot PNG per la revisione |
+| **D: Test** | `tests/` | l'harness esiste già (`tests/qemu/run.sh` + `init-sysmenu`, PASS/FAIL e frame PNG): aggiungere una "RetroArch finta" (processo chiamato `retroarch` che mappa un finto `/usr/lib/libretro/x_libretro.so`, legge la FIFO e registra i comandi), scenari per salva/carica/quit, per Home (avvio, navigazione, scrittura di `/run/r36s/launch`) e per il ciclo frontend |
 
 Regole per gli agenti: leggere prima questo piano e la sezione "Stato
 all'handover"; log solo con `/usr/libexec/r36s/log`; modificare solo i file che possiedono; `ui/` è in sola

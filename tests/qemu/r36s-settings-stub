@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# QEMU scenario: the system menu over a DRM app (see run.sh)
+case $1 in list) echo volume=60; echo brightness=80; echo profile=balanced ;; step) echo "step $2 $3" >> /tmp/steps; echo 65 ;; set) echo "set $2 $3" >> /tmp/steps; echo $3 ;; esac

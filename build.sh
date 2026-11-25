@@ -78,6 +78,24 @@ in_chroot() {
 		HOME=/root TERM=dumb /bin/sh -euc "$1"
 }
 
+# Rust UI programs (src/: r36s-sysmenu...) as static aarch64 musl binaries.
+# The toolchain comes from rustup (installed for root when missing); the
+# crates are pinned by src/Cargo.lock.
+RUST_TARGET=aarch64-unknown-linux-musl
+RUST_OUT="$W/rust/$RUST_TARGET/release"
+build_rust() {
+	log "Rust programs"
+	if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+		curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+	fi
+	# shellcheck disable=SC1091
+	. "$HOME/.cargo/env"
+	rustup toolchain install stable --profile minimal --target "$RUST_TARGET" >/dev/null
+	# from src/: cargo reads src/.cargo/config.toml (cross linker) by directory
+	(cd "$HERE/src" && CARGO_TARGET_DIR="$W/rust" cargo build --release --locked --target "$RUST_TARGET")
+	ls -l "$RUST_OUT/r36s-sysmenu"
+}
+
 # --------------------------------------------------------------------------
 stage_uboot() {
 	log "U-Boot $UBOOT_VER (ArchR recipe: rkbin DDR TPL + miniloader + BL31)"
@@ -303,10 +321,13 @@ stage_rootfs() {
 	# System menu: FN opens it over whatever is on screen (game paused);
 	# VOLUME keys = volume, FN + VOLUME = brightness. Settings (volume,
 	# brightness, performance profile) go through r36s-settings, which saves
-	# them and restores them at boot.
-	python3 "$HERE/tools/make-font.py" "$W/sysmenu-font.h"
-	${CROSS}gcc -static -Os -Wall -I "$W" -o "$R/usr/bin/r36s-sysmenu" "$HERE/src/sysmenu/r36s-sysmenu.c"
-	${CROSS}strip "$R/usr/bin/r36s-sysmenu"
+	# them and restores them at boot. The UI programs are Rust (src/), with
+	# the DejaVu fonts of the build host (fonts-dejavu-core).
+	build_rust
+	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
+	install -D -m 0644 -t "$R/usr/share/aarkos/fonts" \
+		/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+		/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-sysmenu.initd" "$R/etc/init.d/r36s-sysmenu"

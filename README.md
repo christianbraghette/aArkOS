@@ -40,8 +40,9 @@ so the kernel, the cores and the rest of the system update with `apk`.
 | `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `Kbuild`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
-| `src/` | aArkOS programs in C: `gamepad/` (merged controller), `input/` (keys/PMIC helper), `sysmenu/` (system menu), `launcher/` (Tools launcher core) |
-| `tools/` | build helpers: fonts, splash, panel overlay import |
+| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `sysmenu/` (system menu). C: `gamepad/` (merged controller), `input/` (keys/PMIC helper, also in the firmware), `launcher/` (Tools launcher core) |
+| `tools/` | build helpers: splash, panel overlay import |
+| `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
 | `reference/` | reference device trees: the factory DTS (`original.dts`, the authoritative hardware description), earlier hand-made trees |
 | `docs/` | plans and notes |
@@ -68,6 +69,9 @@ support (the Alpine root filesystem is prepared in an aarch64 chroot),
 `device-tree-compiler`, `cpp`, bison, flex, bc, `libssl-dev` (U-Boot and the
 firmware kernel), python3 with `python3-pil` and `fonts-dejavu-core`,
 `squashfs-tools`, `dosfstools`, `mtools`, `fdisk` (sfdisk), cpio, xz-utils.
+Rust: `build.sh` installs rustup for root when missing, then the stable
+toolchain with the `aarch64-unknown-linux-musl` target; crates are pinned by
+`src/Cargo.lock`.
 
 Do not edit `build.sh` while a build is running: bash reads it while it runs.
 
@@ -104,8 +108,9 @@ stated in their `SPDX-License-Identifier` header or below:
 | `reference/` | vendor (decompiled DTBs; the Rockchip BSP trees they come from are GPL-2.0) | factory device tree and earlier trees, kept for reference only, not used by the build |
 
 The kernel module is built as a separate module for the Linux kernel (GPL-2.0)
-and is not combined with the GPLv3 programs. The system menu embeds glyphs
-rendered from the DejaVu fonts (Bitstream Vera / DejaVu license). The OS
+and is not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
+license) for the system menu; the Rust programs use crates under MIT/Apache-2.0
+licenses (see `src/Cargo.lock`). The OS
 images also contain Alpine Linux packages, each under its own license.
 
 ## Acknowledgements

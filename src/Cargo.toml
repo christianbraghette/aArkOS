@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS user interface programs (Rust). Built by build.sh for
+# aarch64-unknown-linux-musl as static binaries.
+#
+#   ui       shared library: drawing, fonts, input, KMS, system status
+#   sysmenu  the system menu (FN), r36s-sysmenu
+#   home     the home screen (launcher), aarkos-home
+[workspace]
+resolver = "2"
+members = ["ui", "sysmenu", "home"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+libc = "0.2"
+fontdue = "0.9"
+png = "0.17"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

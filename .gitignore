@@ -3,6 +3,9 @@
 *.img
 *.img.xz
 
+# Rust build output (cargo, rust-analyzer)
+/src/target/
+
 # Python
 __pycache__/
 *.pyc
@@ -12,3 +15,4 @@ __pycache__/
 *.swp
 Thumbs.db
 desktop.ini
+/tests/qemu/out/

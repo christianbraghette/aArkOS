@@ -1,0 +1,14 @@
+[package]
+name = "sysmenu"
+description = "aArkOS system menu (FN), drawn over whatever is on screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "r36s-sysmenu"
+path = "src/main.rs"
+
+[dependencies]
+ui = { path = "../ui" }
+libc.workspace = true

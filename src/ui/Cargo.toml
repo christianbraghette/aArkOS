@@ -1,0 +1,11 @@
+[package]
+name = "ui"
+description = "aArkOS shared user interface library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+fontdue.workspace = true
+png.workspace = true
