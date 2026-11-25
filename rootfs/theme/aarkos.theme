@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS theme: the one place the colours are defined.
+#
+# The palette of the boot splash (tools/make-splash.py): night sky over the
+# Monte Rosa at sunset. Used by
+#   - the Rust programs (Home, the system menu): src/ui/build.rs turns the
+#     colour lines into the ui::theme constants;
+#   - RetroArch's menu (RGUI): build.sh turns the rgui_* lines into the
+#     RGUI theme preset /usr/share/r36s/rgui/aarkos.cfg.
+#
+# Colour lines:  NAME = 0xRRGGBB
+# RGUI lines:    rgui_<key> = NAME   (RetroArch theme preset key, colour name)
+
+# --- colours ---------------------------------------------------------------
+# background of panels; the wallpaper is pulled toward it (make-splash.py)
+NIGHT = 0x0a1432
+# text on the selected (pink) row, slider tracks on it
+INDIGO = 0x281e64
+# rules under the header and above the footer, panel borders
+PURPLE = 0x783296
+# separators inside panels, slider tracks
+LAKE = 0x161b50
+# normal text
+SNOW = 0xfae6fa
+# secondary text: values, details, counts
+LAVENDER = 0xaa96dc
+# the selected row, slider fill, the current slot
+PINK = 0xff96dc
+# titles
+PEACH = 0xffbe96
+# confirmations, warnings
+GOLD = 0xffca64
+# errors, low battery
+SUNSET = 0xf06ea0
+# text shadow
+SHADOW = 0x1e0032
+
+# --- RetroArch's menu (RGUI) -------------------------------------------------
+rgui_entry_normal_color = SNOW
+rgui_entry_hover_color = PINK
+rgui_title_color = PEACH
+rgui_bg_dark_color = NIGHT
+rgui_bg_light_color = INDIGO
+rgui_border_dark_color = LAKE
+rgui_border_light_color = PURPLE
+rgui_shadow_color = SHADOW
+rgui_particle_color = SNOW

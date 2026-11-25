@@ -7,12 +7,15 @@
 //! - [`font`]: anti-aliased text with the DejaVu fonts (fontdue);
 //! - [`pixelfont`]: RetroArch's RGUI pixel font, and [`pixelfont::Typeface`]
 //!   for code that works with either font;
-//! - [`palette`]: the aArkOS colours (splash S5 / RetroArch theme M1);
+//! - [`theme`]: the aArkOS colours, from rootfs/theme/aarkos.theme (also
+//!   RetroArch's menu colours); [`palette`]: Phase 1 names for them;
+//! - [`style`]: the typefaces chosen by the "font" setting;
+//! - [`widgets`]: header, rows, footer, panels, as in docs/mockups;
 //! - [`input`]: the R36S buttons (gamepad + volume keys) with key repeat;
 //! - [`kms`]: the display: own it ([`kms::Output`], DRM master) or borrow
 //!   the frame being shown by another program ([`kms::Borrowed`]);
 //! - [`status`]: battery, clock, memory, temperature;
-//! - [`settings`]: volume, brightness and profile through `r36s-settings`;
+//! - [`settings`]: the system settings: saved, kept in memory, applied;
 //! - [`log`]: syslog and the boot timeline (BOOT:/logs/boot.log);
 //! - [`image`]: PNG files (thumbnails, box art) and scaled drawing;
 //! - [`bmp`]: screenshots.
@@ -32,4 +35,7 @@ pub mod pixelfont;
 mod pixelfont_data;
 pub mod settings;
 pub mod status;
+pub mod style;
 mod sys;
+pub mod theme;
+pub mod widgets;

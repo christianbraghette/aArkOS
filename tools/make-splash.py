@@ -26,7 +26,8 @@ GLYPHS = {
     "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
 }
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
-SKY = [(10, 20, 50), (40, 30, 100), (120, 50, 150), (240, 110, 160), (255, 190, 150)]
+NIGHT = (10, 20, 50)   # NIGHT of rootfs/theme/aarkos.theme
+SKY = [NIGHT, (40, 30, 100), (120, 50, 150), (240, 110, 160), (255, 190, 150)]
 CHROME = [(120, 255, 255), (230, 255, 255), (255, 255, 255), (255, 160, 230), (220, 60, 200)]
 # Monte Rosa from the Italian side: Lyskamm's twin tops, the 4000ers,
 # Dufourspitze (highest), Nordend. (relative x, relative height)
@@ -136,15 +137,16 @@ for y in range(hz, H):
 ImageDraw.Draw(img).line((0, hz, W, hz), fill=(255, 150, 220))
 
 # RetroArch's menu (RGUI) wallpaper: the same scene without the title,
-# darkened so that the menu text reads well on it. RGUI draws at 320x240
-# and does not scale wallpapers.
+# pulled toward the theme's night blue (NIGHT in rootfs/theme/aarkos.theme)
+# so that the menu text reads well on it and the menu colours match it.
+# RGUI draws at 320x240 and does not scale wallpapers.
 if len(sys.argv) > 2:
     wall = img.copy()
     q = wall.load()
     for y in range(H):
-        k = 0.24 if y < 96 else 0.30
+        k = 0.30 if y < 96 else 0.38    # share of the scene kept
         for x in range(W):
-            q[x, y] = tuple(int(v * k) for v in q[x, y])
+            q[x, y] = tuple(int(v * k + n * (1 - k)) for v, n in zip(q[x, y], NIGHT))
     wall.save(sys.argv[2])
     print(f"wrote {sys.argv[2]}")
 

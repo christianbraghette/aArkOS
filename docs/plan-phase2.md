@@ -63,12 +63,12 @@ like C1–C4 in Phase 1.
 `screen_off` (minutes, 0 = never), `dim` (0/1), `font` (pixel/smooth),
 `sleep_after` (minutes, 0 = never) and `power_key` (sleep/menu).
 - The daemon (r36s-sysmenu) reads the file once at start and keeps the
-  values in memory.
-- It applies volume, brightness and profile itself, with no shell in the
-  path. That means `amixer` through the ALSA ioctl, or one cached process,
-  and the backlight through sysfs.
-- It writes the file again after each change.
-- `ui::settings` becomes a small Rust module: parse, save, apply.
+  values in memory (`ui::settings::Store`).
+- It applies the changes on a background thread (`Applier`): brightness,
+  backlight on/off and profile through sysfs, volume through `amixer`. When
+  values pile up (a held key), only the last one is applied.
+- It writes the file again after each change, and reads it again when
+  someone else changed it (mtime), each time a menu opens.
 
 **C6: theme.** `rootfs/theme/aarkos.theme` holds `name = 0xRRGGBB` lines,
 using the names from the mockups: NIGHT, INDIGO, PURPLE, LAKE, SNOW,
@@ -121,6 +121,36 @@ the daemon sends SIGUSR1 to Home, and Home reloads its fonts and redraws.
 4. Settings store in Rust (C5), with unit tests.
 5. Write C7–C9 into this file, with the exact signals and paths.
 
+### 2.0 Done
+
+- **Timing:** each opening logs `menu timing (ms): pause …, open …, read …,
+  game …, settings …, shown …`. Under QEMU it's about 120 ms; 50–80 ms of
+  that is `pause`, which includes a deliberate 40 ms wait for the last page
+  flip. The device numbers are still to measure.
+- **Settings:** the shell call (`r36s-settings list`) is gone from the
+  opening. The system menu uses `Store`, and `init-sysmenu` checks the
+  settings file. `r36s-settings` knows the new keys.
+- **Theme:**
+  - `rootfs/theme/aarkos.theme` is the one source;
+  - `ui::theme` is generated from it, and so is the RGUI preset (build.sh
+    `rgui_theme`; `rootfs/rgui/aarkos.cfg` is removed);
+  - the RGUI theme lines are forced in `retroarch-aarkos.cfg`;
+  - the wallpaper is tinted toward NIGHT (`tools/make-splash.py`,
+    regenerated).
+- **Drawing:**
+  - `ui::style::Style::load(FontStyle)` builds the typefaces and pre-renders
+    the ASCII glyphs;
+  - `ui::widgets` has `header`/`header_with`, `footer`, `hint`/`hints`/
+    `hints_c`, `row` (with `Value::{None, Text, Arrow, TextArrow, Slider,
+    Level}`), `choice`, `slider`, `panel`, `separator`, `osd`, `title`,
+    `text`/`text_r`/`text_c`, `fit`/`fit_left`, `veil`, `background` and
+    `load_wallpaper`;
+  - the mockups are drawn with these widgets, so the mockups and the real
+    screens can't drift apart.
+- **Old colours:** `ui::palette` is only aliases of `ui::theme` now, so the
+  Phase 1 screens still build. A and B stop using it; the integration step
+  deletes it.
+
 ### 2.1 Four agents in parallel (one worktree each, separate files)
 
 **A: Home** (`src/home/`)
@@ -149,6 +179,8 @@ the daemon sends SIGUSR1 to Home, and Home reloads its fonts and redraws.
 - Date and time setting, including `hwclock -w`.
 - Reset RetroArch settings: copy `/usr/share/r36s/retroarch.cfg` over the
   user's `retroarch.cfg`.
+- Help lines under a list (System, Emulation) are wrapped to the screen
+  width. The mockup's Emulation line is too long for the pixel font.
 
 **D: Tests** (`tests/qemu/`)
 - `fakepad` also creates a power key device, with short and long presses.
@@ -161,7 +193,10 @@ the daemon sends SIGUSR1 to Home, and Home reloads its fonts and redraws.
     and the font change sends SIGUSR1 to Home;
   - `init-idle`: with short timeouts, dim, screen off, wake (the press is
     swallowed) and sleep;
-- Update `init-game-menu` for the new entry order.
+- Update `init-game-menu` for the new entry order. Its check "one command
+  per read, >= 80 ms apart" failed once from QEMU jitter (66 ms between the
+  first two commands, just after SIGCONT): make it tolerant, for example
+  ≥ 50 ms.
 - A timing check: from FN release to the first `write`, read from the
   logs, must be under 300 ms under QEMU (just a guard; the device target is
   150 ms).

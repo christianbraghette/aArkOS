@@ -13,6 +13,16 @@
 #   volume      0-100     ALSA "Master" (rk817 DAC), perceptual scale
 #   brightness  5-100     backlight, percent of a gamma 2 curve
 #   profile     powersave | balanced | performance   CPU and GPU governors
+#   screen_off  minutes without a button press before the backlight goes
+#               off, 0 = never                        (r36s-sysmenu)
+#   dim         1 | 0     dim 15 s before the screen goes off (r36s-sysmenu)
+#   font        pixel | smooth    font of Home and the menus
+#   sleep_after minutes without a button press before suspending, 0 = never
+#   power_key   sleep | menu      short press of POWER  (r36s-sysmenu)
+#
+# The system menu daemon (r36s-sysmenu) keeps the settings in memory and
+# writes this file itself (ui::settings); this script is for the boot and
+# for scripts. The defaults are those of ui::settings.
 #
 # Saved in /var/lib/r36s/settings (ROOT partition: survives reboots,
 # cleared by "Wipe data" in the recovery menu).
@@ -20,6 +30,9 @@
 STATE=/var/lib/r36s/settings
 DEF_VOLUME=60
 DEF_PROFILE=balanced
+# the settings that only r36s-sysmenu and Home use: key, default, values
+# (a list, or "number")
+PLAIN="screen_off:5:number dim:1:0|1 font:pixel:pixel|smooth sleep_after:10:number power_key:sleep:sleep|menu"
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 
 die() { echo "r36s-settings: $*" >&2; exit 1; }
@@ -89,12 +102,37 @@ apply_profile() {
 }
 
 # --------------------------------------------------------------------------
+# --- settings with nothing to apply here -------------------------------------
+plain() {
+	for p in $PLAIN; do
+		[ "${p%%:*}" = "$1" ] && { echo "$p"; return 0; }
+	done
+	return 1
+}
+get_plain() {
+	p=$(plain "$1") || die "unknown setting: $1"
+	d=${p#*:}
+	v=$(saved "$1")
+	echo "${v:-${d%%:*}}"
+}
+check_plain() {
+	vals=${1##*:}
+	if [ "$vals" = number ]; then
+		number "$2"
+	else
+		case "|$vals|" in
+		*"|$2|"*) ;;
+		*) die "${1%%:*}: one of ${vals}" ;;
+		esac
+	fi
+}
+
 get() {
 	case "$1" in
 	volume) get_volume ;;
 	brightness) get_brightness ;;
 	profile) get_profile ;;
-	*) die "unknown setting: $1" ;;
+	*) get_plain "$1" ;;
 	esac
 }
 
@@ -103,7 +141,7 @@ set_value() {
 	volume)     number "$2"; v=$(clamp "$2" 0 100); apply_volume "$v" ;;
 	brightness) number "$2"; v=$(clamp "$2" 5 100); apply_brightness "$v" ;;
 	profile)    v=$2; apply_profile "$v" ;;
-	*) die "unknown setting: $1" ;;
+	*) p=$(plain "$1") || die "unknown setting: $1"; check_plain "$p" "$2"; v=$2 ;;
 	esac || exit 1
 	save "$1" "$v"
 	echo "$v"
@@ -111,7 +149,7 @@ set_value() {
 
 case "$1" in
 list)
-	for k in volume brightness profile; do
+	for k in volume brightness profile screen_off dim font sleep_after power_key; do
 		echo "$k=$(get $k)"
 	done ;;
 get)

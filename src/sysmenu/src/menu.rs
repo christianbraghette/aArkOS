@@ -202,7 +202,7 @@ pub fn slot_name(n: i32) -> String {
 pub struct Menu {
     pub items: Vec<Item>,
     pub sel: usize,
-    pub values: settings::Values,
+    pub values: settings::Settings,
     /// item waiting for a second A
     pub confirm: Option<Item>,
     /// message in the footer, with its colour
@@ -211,7 +211,7 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub fn new(values: settings::Values, game: Option<GameView>) -> Menu {
+    pub fn new(values: settings::Settings, game: Option<GameView>) -> Menu {
         let first: &[Item] = if game.is_some() { &GAME_ITEMS } else { &GAME_ITEMS[..1] };
         Menu {
             items: first.iter().chain(SYSTEM_ITEMS.iter()).copied().collect(),
@@ -403,9 +403,9 @@ pub fn draw(c: &mut Canvas, bg: &Canvas, m: &Menu, f: &mut Fonts) {
         };
         match it {
             _ if confirming => c.text_right(font, rx, ty, pal::WARN, "Press A again"),
-            Item::Volume => slider(c, font, lx + l.slider_x, ty, rx, m.values.volume),
-            Item::Brightness => slider(c, font, lx + l.slider_x, ty, rx, m.values.brightness),
-            Item::Profile => chooser(c, font, PROFILE_NAMES[m.values.profile.min(2)]),
+            Item::Volume => slider(c, font, lx + l.slider_x, ty, rx, Some(m.values.volume)),
+            Item::Brightness => slider(c, font, lx + l.slider_x, ty, rx, Some(m.values.brightness)),
+            Item::Profile => chooser(c, font, PROFILE_NAMES[m.values.profile as usize]),
             Item::SaveState => chooser(c, font, &slot_name(m.game.as_ref().map_or(0, |g| g.save))),
             Item::LoadState => chooser(c, font, &slot_name(m.game.as_ref().map_or(0, |g| g.load))),
             _ => {}
