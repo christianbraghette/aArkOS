@@ -1,3 +1,4 @@
 /sbin/sfdisk
 /usr/sbin/mkfs.f2fs
 /usr/sbin/mkfs.exfat
+/usr/sbin/fsck.f2fs
