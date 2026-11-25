@@ -35,7 +35,7 @@
 #       (aarkos-home is left out while it is the skeleton: the Home parts
 #       print "SKIP"; /usr/libexec/r36s/aarkos-home links to it)
 #   /usr/libexec/r36s/{frontend,run-core,log,make-playlists}, systems.list,
-#   retroarch.cfg, tools/*.sh                   from rootfs/, at the paths
+#   retroarch.cfg                               from rootfs/, at the paths
 #                                               build.sh installs them to
 #   /usr/libexec/r36s/suspend                   stub: "<ms> suspend" lines in
 #                                               /tmp/suspend, writes
@@ -121,7 +121,7 @@ K="$(cat "$B/kver")"
 # --- the base initramfs (shared by every scenario)
 rm -rf "$W"
 IR="$W/ir"
-mkdir -p "$IR"/{bin,sbin,usr/sbin,lib,usr/bin,usr/lib/libretro,usr/libexec/r36s,usr/share/r36s/tools} \
+mkdir -p "$IR"/{bin,sbin,usr/sbin,lib,usr/bin,usr/lib/libretro,usr/libexec/r36s,usr/share/r36s} \
 	"$IR"/{usr/share/aarkos/fonts,dev,proc,sys,test,etc} "$OUT"
 cp "$R/boot/SYSTEM" "$W/Image"
 cp "$R/bin/busybox" "$IR/bin/"
@@ -183,7 +183,6 @@ logger -t r36s "resumed (stub)"
 EOF
 chmod 755 "$IR/usr/libexec/r36s/suspend"
 install -m 644 "$ROOTFS/systems.list" "$ROOTFS/retroarch.cfg" "$ROOTFS/retroarch-aarkos.cfg" "$IR/usr/share/r36s/"
-for f in "$ROOTFS"/tools/*.sh; do [ -f "$f" ] && install -m 755 "$f" "$IR/usr/share/r36s/tools/"; done
 # a fake core for every core of systems.list (mapped by fakera)
 grep -v '^#' "$ROOTFS/systems.list" | cut -d'|' -f5 | sort -u | while read -r c; do
 	[ -n "$c" ] && echo "fake core $c" > "$IR/usr/lib/libretro/${c}_libretro.so"

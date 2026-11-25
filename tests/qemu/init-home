@@ -5,7 +5,7 @@
 # leaves out the skeleton).
 # Environment given to Home (its defaults should be the same paths):
 #   AARKOS_ROMS=/roms  AARKOS_SYSTEMS=/usr/share/r36s/systems.list
-#   AARKOS_TOOLS=/usr/share/r36s/tools  AARKOS_HOME_DIR=/root/.config/aarkos
+#    AARKOS_HOME_DIR=/root/.config/aarkos
 #   AARKOS_RUN=/run/r36s
 # ROM tree (run.sh): gba "Alpha Quest", "Beta Racer", notes.txt (not a
 # game); nes "Delta Force", "Gamma Land"; snes empty (must not be listed).
@@ -30,7 +30,7 @@
 setup
 [ -x /usr/bin/aarkos-home ] || skip "aarkos-home not built yet (skeleton): Home checks skipped"
 
-export AARKOS_ROMS=/roms AARKOS_SYSTEMS=/usr/share/r36s/systems.list AARKOS_TOOLS=/usr/share/r36s/tools
+export AARKOS_ROMS=/roms AARKOS_SYSTEMS=/usr/share/r36s/systems.list
 export AARKOS_HOME_DIR=/root/.config/aarkos AARKOS_RUN=/run/r36s
 LAUNCH=/run/r36s/launch
 TAB=$(printf '\t')

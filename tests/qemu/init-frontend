@@ -24,7 +24,6 @@
 #     straight to the FIFO (twice) so the rest can go on.
 #   recents: most recent first, no duplicates, at most 20 lines
 #   advanced: "retroarch" -> retroarch without -L; QUIT -> Home again
-#   tool: "tool<TAB>/tmp/Test tool.sh" -> run on tty1, then Home again
 #   crash: Home exits 1 without a launch file -> Home starts again
 # Checks (real Home): started by the frontend; A, A (Recents, first entry)
 #   starts the most recent game; Quit game -> the real Home again.
@@ -140,21 +139,9 @@ grab advanced
 play; quit_direct
 check "advanced: back to Home" 'home_runs 6'
 
-# --- a tool
-cat > "/tmp/Test tool.sh" <<-'EOF'
-	#!/bin/sh
-	echo "$(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/1)" > /tmp/tool-ran
-EOF
-chmod 755 "/tmp/Test tool.sh"
-order "tool$TAB/tmp/Test tool.sh"
-wait_for '[ -s /tmp/tool-ran ]' 10
-check "tool: ran" '[ -s /tmp/tool-ran ]'
-check "tool: on tty1" '[ "$(cat /tmp/tool-ran)" = "/dev/tty1 /dev/tty1" ]'
-check "tool: back to Home" 'home_runs 7'
-
 # --- Home crashes
 order crash
-check "crash: Home started again" 'home_runs 8'
+check "crash: Home started again" 'home_runs 7'
 
 # --- the real Home
 if [ -x $REAL ]; then

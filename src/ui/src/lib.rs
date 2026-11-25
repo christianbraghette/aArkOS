@@ -8,7 +8,7 @@
 //! - [`pixelfont`]: RetroArch's RGUI pixel font, and [`pixelfont::Typeface`]
 //!   for code that works with either font;
 //! - [`theme`]: the aArkOS colours, from rootfs/theme/aarkos.theme (also
-//!   RetroArch's menu colours); [`palette`]: Phase 1 names for them;
+//!   RetroArch's menu colours);
 //! - [`style`]: the typefaces chosen by the "font" setting;
 //! - [`widgets`]: header, rows, footer, panels, as in docs/mockups;
 //! - [`input`]: the R36S buttons (gamepad + volume keys) with key repeat;
@@ -30,7 +30,6 @@ pub mod image;
 pub mod input;
 pub mod kms;
 pub mod log;
-pub mod palette;
 pub mod pixelfont;
 mod pixelfont_data;
 pub mod settings;
