@@ -30,12 +30,14 @@ fi
 # system while a game is running (OpenRC kills it).
 LOG=/usr/libexec/r36s/log	# BOOT:/logs/boot.log
 going_down() {
-	$LOG frontend "system going down ($(cat /run/openrc/softlevel 2>/dev/null))"
+	$LOG frontend "system going down ($(cat /run/r36s/going-down /run/openrc/softlevel 2>/dev/null | tr '\n' ' '))"
 	printf '\033[2J\033[H\033[?25l' > /dev/tty1
 	fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 2>/dev/null
 	exec sleep 600
 }
 stopping() {
+	# r36s-sysmenu writes going-down before it runs reboot / poweroff
+	[ -e /run/r36s/going-down ] && return 0
 	case "$(cat /run/openrc/softlevel 2>/dev/null)" in
 	shutdown|reboot) return 0 ;;
 	esac

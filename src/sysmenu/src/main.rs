@@ -58,6 +58,11 @@ use retroarch::{Game, SlotTracker, AUTO, SLOTS};
 pub const STAGE: &str = "sysmenu";
 const SUSPEND: &str = "/usr/libexec/r36s/suspend";
 const LAUNCH: &str = "/run/r36s/launch";
+/// Written before reboot / power off: the frontend then shows the splash
+/// instead of starting Home again (a game quits first, to save its state)
+const GOING_DOWN: &str = "/run/r36s/going-down";
+/// The boot splash (640x480 PPM, installed by build.sh)
+const SPLASH: &str = "/usr/share/r36s/splash.ppm";
 /// volume / brightness step, percent
 pub const STEP: i32 = 5;
 /// how often to look for a power key device that was not there
@@ -386,6 +391,13 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
         }
         (After::Run(cmd), game) => {
             log::log(STAGE, &format!("menu closed: {cmd}"));
+            // the frontend shows the splash instead of starting Home again
+            if let Err(e) = std::fs::write(GOING_DOWN, cmd) {
+                log::log(STAGE, &format!("{GOING_DOWN}: {e}"));
+            }
+            if game.is_none() {
+                show_splash();
+            }
             if let Some(p) = game {
                 // RetroArch writes the auto save state, the game resumes from it
                 log::log(STAGE, "quit game first");
@@ -403,6 +415,55 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
         // game entries exist only with a game
         (_, None) => log::log(STAGE, "menu closed"),
     }
+}
+
+/// A binary PPM (P6, 8 bits) as a canvas
+fn load_ppm(path: &str) -> Option<Canvas> {
+    let data = std::fs::read(path).ok()?;
+    // header: "P6", width, height, maxval, each after whitespace (no comments
+    // in ours), then one whitespace byte and the pixels
+    let mut fields = Vec::new();
+    let mut i = 0;
+    while fields.len() < 4 {
+        while data.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while !data.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        fields.push(std::str::from_utf8(&data[start..i]).ok()?.to_string());
+    }
+    i += 1;
+    let (w, h): (i32, i32) = (fields[1].parse().ok()?, fields[2].parse().ok()?);
+    if fields[0] != "P6" || fields[3] != "255" || data.len() < i + (w * h * 3) as usize {
+        return None;
+    }
+    let mut c = Canvas::new(w, h);
+    for (p, rgb) in c.px.iter_mut().zip(data[i..].chunks_exact(3)) {
+        *p = (rgb[0] as u32) << 16 | (rgb[1] as u32) << 8 | rgb[2] as u32;
+    }
+    Some(c)
+}
+
+/// Reboot / power off without a game: show the splash at once and keep
+/// tty1 paused, so Home doesn't sit frozen on screen while OpenRC stops
+/// the services. Nothing is resumed or restored: the system is going down.
+fn show_splash() {
+    procs::pause_tty1();
+    let mut screen = match ui::kms::Borrowed::open() {
+        Ok(s) => s,
+        Err(e) => {
+            log::log(STAGE, &format!("splash: no screen to draw on: {e}"));
+            return;
+        }
+    };
+    let mut c = Canvas::new(screen.w, screen.h);
+    match load_ppm(SPLASH) {
+        Some(img) => c.blit_scaled(&img, 0, 0, screen.w, screen.h),
+        None => c.clear(ui::theme::NIGHT),
+    }
+    screen.write(&c);
 }
 
 // --- previews on a PC ----------------------------------------------------------
@@ -619,5 +680,22 @@ fn main() {
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_ppm;
+
+    #[test]
+    fn ppm_whose_first_pixel_byte_is_whitespace() {
+        // NIGHT starts with 10 = '\n': only one whitespace byte follows maxval
+        let path = std::env::temp_dir().join("aarkos-test.ppm");
+        let mut data = b"P6\n2 1\n255\n".to_vec();
+        data.extend_from_slice(&[10, 20, 50, 255, 0, 128]);
+        std::fs::write(&path, data).unwrap();
+        let c = load_ppm(path.to_str().unwrap()).unwrap();
+        assert_eq!((c.w, c.h), (2, 1));
+        assert_eq!(c.px, vec![0x0a1432, 0xff0080]);
     }
 }
