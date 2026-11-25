@@ -343,6 +343,19 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-sysmenu.initd" "$R/etc/init.d/r36s-sysmenu"
+	# DRM lease experiment (src/lease, docs/drm-lease.md): the test tools,
+	# run once at boot when BOOT has a file named "lease-test". Built with
+	# Alpine's own compiler (musl, as RetroArch), removed again afterwards.
+	rm -rf "$R/tmp/lease" && mkdir -p "$R/tmp/lease"
+	cp "$HERE"/src/lease/*.c "$HERE/src/lease/Makefile" "$R/tmp/lease/"
+	in_chroot "
+		apk add --no-cache --virtual .lease-build build-base libdrm-dev linux-headers >/dev/null
+		make -s -C /tmp/lease
+		apk del --no-cache .lease-build >/dev/null
+	"
+	install -D -m 0755 -t "$R/usr/libexec/r36s/lease-test" 		"$R/tmp/lease/lease-demo" "$R/tmp/lease/lease-client" "$HERE/src/lease/lease-test"
+	install -m 0644 "$R/tmp/lease/libaarkos-lease.so" "$R/usr/libexec/r36s/lease-test/"
+	rm -rf "$R/tmp/lease"
 	# Compressed swap in RAM (only 1 GB of RAM)
 	install -m 0755 "$HERE/rootfs/r36s-zram.initd" "$R/etc/init.d/r36s-zram"
 	install -m 0644 "$HERE/rootfs/r36s-zram.confd" "$R/etc/conf.d/r36s-zram"

@@ -17,6 +17,12 @@
 # the system menu (r36s-sysmenu) sends it commands (QUIT, MENU_TOGGLE, ...).
 export HOME=/root
 [ -e /boot/no-frontend ] && exec /sbin/getty 38400 tty1
+# DRM lease experiment (src/lease/lease-test): an empty file named
+# "lease-test" on BOOT runs it once, before Home takes the display
+if [ -e /boot/lease-test ] && [ -x /usr/libexec/r36s/lease-test/lease-test ]; then
+	rm -f /boot/lease-test
+	/usr/libexec/r36s/lease-test/lease-test
+fi
 
 # Power off / restart in progress: show the splash on tty1 and wait for
 # init to stop us. Never a login prompt here: poweroff and reboot only
