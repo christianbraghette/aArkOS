@@ -14,21 +14,33 @@
 //! is open the gamepad is grabbed: the paused programs never see the buttons
 //! used in it.
 //!
+//! While a game runs the menu starts with the game entries (save and load
+//! states, quit, RetroArch's own menu), sent to RetroArch as stdin commands
+//! once it runs again (see retroarch.rs).
+//!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm>  draw the menu over a test pattern into a
+//!   r36s-sysmenu --preview <ppm> [game [<entry> [<slot>]]]
+//!                                 draw the menu over a test pattern into a
 //!                                 640x480 PPM file (no device needed;
-//!                                 AARKOS_FONTS = folder of the DejaVu fonts)
+//!                                 AARKOS_FONTS = folder of the DejaVu
+//!                                 fonts); "game": with a made-up game,
+//!                                 entry number <entry> selected (default 1,
+//!                                 Save state) and slot <slot> chosen
 
+mod menu;
 mod procs;
+mod retroarch;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ui::draw::Canvas;
-use ui::font::{Font, BOLD, REGULAR};
 use ui::input::{self, Event, Input};
 use ui::kms::Borrowed;
 use ui::{bmp, log, palette as pal, settings, status};
+
+use menu::{Fonts, GameView, Item, Menu, Slot};
+use retroarch::{Game, SlotTracker, AUTO, SLOTS};
 
 const STAGE: &str = "sysmenu";
 const SUSPEND: &str = "/usr/libexec/r36s/suspend";
@@ -40,183 +52,6 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 
 fn quitting() -> bool {
     QUIT.load(Ordering::Relaxed)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Item {
-    Resume,
-    Volume,
-    Brightness,
-    Profile,
-    Screenshot,
-    QuitGame,
-    Sleep,
-    Restart,
-    PowerOff,
-    Recovery,
-}
-
-const ITEMS: [Item; 10] = [
-    Item::Resume,
-    Item::Volume,
-    Item::Brightness,
-    Item::Profile,
-    Item::Screenshot,
-    Item::QuitGame,
-    Item::Sleep,
-    Item::Restart,
-    Item::PowerOff,
-    Item::Recovery,
-];
-
-impl Item {
-    fn label(self) -> &'static str {
-        match self {
-            Item::Resume => "Resume",
-            Item::Volume => "Volume",
-            Item::Brightness => "Brightness",
-            Item::Profile => "Performance",
-            Item::Screenshot => "Screenshot",
-            Item::QuitGame => "Quit game",
-            Item::Sleep => "Sleep",
-            Item::Restart => "Restart",
-            Item::PowerOff => "Power off",
-            Item::Recovery => "Reboot to recovery",
-        }
-    }
-
-    /// Asks for a second A before acting
-    fn confirms(self) -> bool {
-        matches!(self, Item::QuitGame | Item::Restart | Item::PowerOff | Item::Recovery)
-    }
-}
-
-const PROFILE_NAMES: [&str; 3] = ["Power saving", "Balanced", "Performance"];
-
-struct Fonts {
-    title: Font,
-    item: Font,
-    small: Font,
-}
-
-impl Fonts {
-    fn load() -> std::io::Result<Fonts> {
-        let regular = ui::font::load_file(REGULAR)?;
-        let bold = ui::font::load_file(BOLD)?;
-        Ok(Fonts {
-            title: Font::new(&bold, 24.0)?,
-            item: Font::new(&regular, 20.0)?,
-            small: Font::new(&regular, 15.0)?,
-        })
-    }
-}
-
-struct Menu {
-    items: Vec<Item>,
-    sel: usize,
-    values: settings::Values,
-    /// item waiting for a second A
-    confirm: Option<Item>,
-    /// message in the footer, with its colour
-    note: Option<(String, u32)>,
-}
-
-impl Menu {
-    fn new(game: bool) -> Menu {
-        Menu {
-            items: ITEMS.iter().copied().filter(|&i| i != Item::QuitGame || game).collect(),
-            sel: 0,
-            values: settings::list(),
-            confirm: None,
-            note: None,
-        }
-    }
-}
-
-fn slider(c: &mut Canvas, f: &mut Font, x: i32, y: i32, w: i32, pct: Option<i32>) {
-    c.rrect(x, y + 9, w, 8, 4, pal::TRACK);
-    if let Some(p) = pct.filter(|&p| p > 0) {
-        c.rrect(x, y + 9, w * p.min(100) / 100, 8, 4, pal::ACCENT);
-    }
-    let v = pct.map_or("--".to_string(), |p| format!("{p}%"));
-    c.text_right(f, x + w + 62, y, pal::TEXT, &v);
-}
-
-fn draw(c: &mut Canvas, bg: &Canvas, m: &Menu, f: &mut Fonts) {
-    const PW: i32 = 480;
-    const ROW: i32 = 31;
-    let ph = 58 + m.items.len() as i32 * ROW + 56;
-    let (px, py) = ((c.w - PW) / 2, (c.h - ph) / 2);
-
-    c.px.copy_from_slice(&bg.px);
-    c.rrect(px - 1, py - 1, PW + 2, ph + 2, 13, pal::BORDER);
-    c.rrect(px, py, PW, ph, 12, pal::PANEL);
-
-    // header: title, battery, clock
-    c.text(&mut f.title, px + 20, py + 14, pal::TITLE, "aArkOS");
-    let clock = status::clock();
-    let mut x = px + PW - 20;
-    c.text_right(&mut f.item, x, py + 17, pal::TEXT, &clock);
-    x -= f.item.width(&clock) + 20;
-    if let Some(b) = status::battery() {
-        let pct = format!("{}%", b.percent);
-        let low = b.percent <= 15 && !b.charging;
-        c.text_right(&mut f.item, x, py + 17, if low { pal::BAD } else { pal::TEXT }, &pct);
-        let bx = x - f.item.width(&pct) - 38;
-        c.rrect(bx, py + 21, 28, 15, 3, pal::DIM);
-        c.rrect(bx + 2, py + 23, 24, 11, 2, pal::PANEL);
-        c.fill(bx + 28, py + 25, 3, 7, pal::DIM);
-        if b.percent > 0 {
-            let col = if b.charging { pal::TITLE } else if low { pal::BAD } else { pal::TEXT };
-            c.fill(bx + 3, py + 24, 22 * b.percent.min(100) / 100, 9, col);
-        }
-    }
-    c.fill(px + 16, py + 50, PW - 32, 1, pal::RULE);
-
-    // items
-    let mut y = py + 58;
-    for (i, &it) in m.items.iter().enumerate() {
-        let selected = i == m.sel;
-        if selected {
-            c.rrect(px + 10, y, PW - 20, ROW - 2, 7, pal::SEL);
-        }
-        let (label, col) = if selected && m.confirm == Some(it) {
-            (format!("{}? Press A again", it.label()), pal::WARN)
-        } else {
-            (it.label().to_string(), pal::TEXT)
-        };
-        c.text(&mut f.item, px + 24, y + 3, col, &label);
-        match it {
-            Item::Volume => slider(c, &mut f.item, px + PW - 262, y + 2, 170, m.values.volume),
-            Item::Brightness => {
-                slider(c, &mut f.item, px + PW - 262, y + 2, 170, m.values.brightness)
-            }
-            Item::Profile => {
-                let v = format!("<  {}  >", PROFILE_NAMES[m.values.profile]);
-                c.text_right(&mut f.item, px + PW - 30, y + 3, if selected { pal::TEXT } else { pal::DIM }, &v);
-            }
-            _ => {}
-        }
-        if selected {
-            c.fill(px + 10, y + 6, 3, ROW - 14, pal::ACCENT);
-        }
-        y += ROW;
-    }
-
-    // footer: status or message, buttons
-    c.fill(px + 16, py + ph - 52, PW - 32, 1, pal::RULE);
-    let (text, col) = match &m.note {
-        Some((t, col)) => (t.clone(), *col),
-        None => (status::line(), pal::DIM),
-    };
-    c.text_centre(&mut f.small, px + PW / 2, py + ph - 45, col, &text);
-    c.text_centre(
-        &mut f.small,
-        px + PW / 2,
-        py + ph - 25,
-        pal::DIM,
-        "A: select    B / FN: close    Left / Right: change",
-    );
 }
 
 /// Same helper as the power key: it keeps the waking press from suspending again
@@ -236,17 +71,28 @@ fn screenshot(c: &Canvas) -> std::io::Result<String> {
 /// What to do once the menu is closed and the programs continue
 enum After {
     Nothing,
+    SaveState(i32),
+    LoadState(i32),
     QuitGame,
+    Advanced,
+    /// a shell command (power off, restart...): the game quits first
     Run(&'static str),
 }
 
-fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
+/// Log a failed command to RetroArch
+fn log_send(what: &str, r: std::io::Result<()>) {
+    if let Err(e) = r {
+        log::log(STAGE, &format!("{}: cannot send {what}: {e}", retroarch::FIFO));
+    }
+}
+
+fn run_menu(inp: &mut Input, fonts: &mut Fonts, tracker: &mut SlotTracker) {
     let paused = procs::pause_tty1();
     let mut screen = match Borrowed::open() {
         Ok(s) => s,
         Err(e) => {
             log::log(STAGE, &format!("no screen to draw on: {e}"));
-            procs::resume(&paused);
+            procs::resume_tty1(&paused);
             return;
         }
     };
@@ -254,18 +100,33 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
     let bg = Canvas::dimmed(&orig);
     let mut canvas = Canvas::new(screen.w, screen.h);
     inp.grab(true);
-    let game = procs::find_game(&paused);
-    let mut m = Menu::new(!game.is_empty());
-    log::log(STAGE, &format!("menu open ({} paused, {} game)", paused.len(), game.len()));
+    let game = procs::find_game(&paused).map(Game::new);
+    let view = game.as_ref().map(|g| GameView::new(g, tracker.current(g.proc), &orig));
+    let mut m = Menu::new(settings::list(), view);
+    log::log(
+        STAGE,
+        &format!(
+            "menu open ({} paused, {})",
+            paused.len(),
+            match &game {
+                Some(g) => format!(
+                    "game {} pid {}, slot {}",
+                    g.name().as_deref().unwrap_or("?"),
+                    g.proc.pid,
+                    tracker.current(g.proc)
+                ),
+                None => "no game".to_string(),
+            }
+        ),
+    );
 
     let mut after = After::Nothing;
     let mut done = false;
     while !done && !quitting() {
-        draw(&mut canvas, &bg, &m, fonts);
+        menu::draw(&mut canvas, &bg, &m, fonts);
         screen.write(&canvas);
         // refresh the clock and the status line now and then
-        let ev = inp.next(5000);
-        let key = match ev {
+        let key = match inp.next(5000) {
             Event::Gone => break,
             Event::Timeout => continue,
             Event::FnUp => {
@@ -275,7 +136,7 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
             }
             Event::Press(k) => k,
         };
-        let it = m.items[m.sel];
+        let it = m.item();
         if key != input::BTN_A {
             m.confirm = None;
         }
@@ -303,6 +164,16 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
                             m.values.profile = p as usize;
                         }
                     }
+                    Item::SaveState => {
+                        if let Some(g) = m.game.as_mut() {
+                            g.save = (g.save + d).clamp(0, SLOTS - 1);
+                        }
+                    }
+                    Item::LoadState => {
+                        if let Some(g) = m.game.as_mut() {
+                            g.load = (g.load + d).clamp(g.load_min(), SLOTS - 1);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -312,18 +183,39 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
                     continue;
                 }
                 match it {
-                    Item::Resume => done = true,
+                    Item::Continue => done = true,
+                    Item::SaveState => {
+                        if let Some(g) = &m.game {
+                            after = After::SaveState(g.save);
+                            done = true;
+                        }
+                    }
+                    Item::LoadState => {
+                        if let Some(g) = &m.game {
+                            if g.known && g.slot(g.load).saved.is_none() {
+                                m.note = Some((format!("{} is empty", menu::slot_name(g.load)), pal::BAD));
+                            } else {
+                                after = After::LoadState(g.load);
+                                done = true;
+                            }
+                        }
+                    }
+                    Item::QuitGame => {
+                        after = After::QuitGame;
+                        done = true;
+                    }
+                    Item::Advanced => {
+                        after = After::Advanced;
+                        done = true;
+                    }
                     Item::Screenshot => {
                         m.note = Some(match screenshot(&orig) {
                             Ok(name) => (format!("Saved screenshots/{name}"), pal::ACCENT),
                             Err(_) => ("Screenshot failed (is the games card mounted?)".into(), pal::BAD),
                         })
                     }
+                    // the game stays paused in memory
                     Item::Sleep => suspend_now(),
-                    Item::QuitGame => {
-                        after = After::QuitGame;
-                        done = true;
-                    }
                     Item::Restart => {
                         after = After::Run("reboot");
                         done = true;
@@ -343,44 +235,109 @@ fn run_menu(inp: &mut Input, fonts: &mut Fonts) {
         }
     }
 
-    // the game sees the screen as it left it, then continues (or quits)
+    // the game sees the screen as it left it, then continues; commands to
+    // RetroArch only from here on, while it runs
     inp.wait_released();
     inp.grab(false);
     screen.write(&orig);
     drop(screen);
-    procs::resume(&paused);
-    match after {
-        After::Nothing => log::log(STAGE, "menu closed"),
-        After::QuitGame => {
-            log::log(STAGE, "menu closed: quit game");
-            procs::quit_game(&game);
+    procs::resume_tty1(&paused);
+    let game = game.map(|g| g.proc);
+    match (after, game) {
+        (After::Nothing, _) => log::log(STAGE, "menu closed"),
+        (After::SaveState(n), Some(p)) => {
+            log::log(STAGE, &format!("menu closed: save state slot {n}"));
+            log_send("the save", tracker.save(p, n));
         }
-        After::Run(cmd) => {
+        (After::LoadState(n), Some(_)) => {
+            let what = if n == AUTO { "resume (auto state)".to_string() } else { format!("slot {n}") };
+            log::log(STAGE, &format!("menu closed: load state {what}"));
+            log_send("LOAD_STATE_SLOT", retroarch::load(n));
+        }
+        (After::QuitGame, Some(p)) => {
+            log::log(STAGE, "menu closed: quit game");
+            retroarch::quit(p);
+        }
+        (After::Advanced, Some(_)) => {
+            log::log(STAGE, "menu closed: RetroArch menu");
+            log_send("MENU_TOGGLE", retroarch::send("MENU_TOGGLE"));
+        }
+        (After::Run(cmd), game) => {
             log::log(STAGE, &format!("menu closed: {cmd}"));
+            if let Some(p) = game {
+                // RetroArch writes the auto save state, the game resumes from it
+                log::log(STAGE, "quit game first");
+                if retroarch::quit_and_wait(p) {
+                    log::log(STAGE, "game quit");
+                } else {
+                    log::log(
+                        STAGE,
+                        &format!("RetroArch did not quit within {} s", retroarch::QUIT_TIMEOUT.as_secs()),
+                    );
+                }
+            }
             let _ = Command::new("/bin/sh").arg("-c").arg(cmd).spawn();
         }
+        // game entries exist only with a game
+        (_, None) => log::log(STAGE, "menu closed"),
     }
 }
 
-fn preview(path: &str) -> std::io::Result<()> {
+/// A made-up save state thumbnail (256x224, like SNES): sky, hills, ground
+fn fake_thumb(hue: u32) -> Canvas {
+    let mut c = Canvas::new(256, 224);
+    for y in 0..224 {
+        let sky = 0x203060 + ((y as u32 * 0x60 / 224) << 8) + (y as u32 * 0x80 / 224) + hue;
+        c.fill(0, y, 256, 1, sky & 0xffffff);
+    }
+    for x in 0..256 {
+        let h = 150 - ((x as f32 / 20.0).sin() * 18.0) as i32;
+        c.fill(x, h, 1, 224 - h, 0x30a040);
+    }
+    c.fill(0, 192, 256, 32, 0x905020);
+    for x in (0..256).step_by(16) {
+        c.fill(x, 192, 1, 32, 0x603010);
+    }
+    c.fill(118, 160, 16, 32, 0xe03030);
+    c
+}
+
+fn preview(path: &str, game: bool, entry: Option<usize>, slot: Option<i32>) -> std::io::Result<()> {
     let mut fonts = Fonts::load()?;
-    let mut bg = Canvas::new(640, 480);
+    let mut screen = Canvas::new(640, 480);
     for y in 0..480 {
         for x in 0..640 {
-            bg.px[(y * 640 + x) as usize] = if (x / 40 + y / 40) % 2 == 1 { 0x406080 } else { 0xc08040 };
+            screen.px[(y * 640 + x) as usize] = if (x / 40 + y / 40) % 2 == 1 { 0x406080 } else { 0xc08040 };
         }
     }
-    let bg = Canvas::dimmed(&bg);
-    let mut m = Menu {
-        items: ITEMS.to_vec(),
-        sel: 1,
-        values: settings::Values { volume: Some(60), brightness: Some(80), profile: 1 },
-        confirm: None,
-        note: None,
-    };
-    m.sel = 1;
+    let bg = Canvas::dimmed(&screen);
+    let values = settings::Values { volume: Some(60), brightness: Some(80), profile: 1 };
+    let view = game.then(|| {
+        // 18 Nov 2026 and later
+        let t = 1_795_500_000;
+        let mk = |saved: Option<i64>, thumb: Option<Canvas>| Slot { saved, thumb };
+        let mut frame = Canvas::new(248, 186);
+        frame.blit_scaled(&screen, 0, 0, 248, 186);
+        GameView {
+            name: "Super Mario World (USA)".to_string(),
+            core: Some("snes9x".to_string()),
+            known: true,
+            slots: vec![
+                mk(Some(t + 86_400), Some(fake_thumb(0x10))),
+                mk(None, None),
+                mk(Some(t), Some(fake_thumb(0x400000))),
+                mk(Some(t + 3600), None),
+                mk(None, None),
+            ],
+            save: slot.unwrap_or(1).clamp(0, SLOTS - 1),
+            load: slot.unwrap_or(1).clamp(AUTO, SLOTS - 1),
+            frame,
+        }
+    });
+    let mut m = Menu::new(values, view);
+    m.sel = entry.unwrap_or(1).min(m.items.len() - 1);
     let mut c = Canvas::new(640, 480);
-    draw(&mut c, &bg, &m, &mut fonts);
+    menu::draw(&mut c, &bg, &m, &mut fonts);
     c.write_ppm(path)
 }
 
@@ -409,8 +366,11 @@ fn reap_children() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 3 && args[1] == "--preview" {
-        if let Err(e) = preview(&args[2]) {
+    if args.len() >= 3 && args[1] == "--preview" {
+        let game = args.get(3).is_some_and(|a| a == "game");
+        let entry = args.get(4).and_then(|a| a.parse().ok());
+        let slot = args.get(5).and_then(|a| a.parse().ok());
+        if let Err(e) = preview(&args[2], game, entry, slot) {
             eprintln!("r36s-sysmenu: preview: {e}");
             std::process::exit(1);
         }
@@ -425,6 +385,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let mut tracker = SlotTracker::default();
     let mut inp: Option<Input> = None;
     while !quitting() {
         reap_children();
@@ -450,7 +411,7 @@ fn main() {
         match i.next(1000) {
             // device gone (r36s-gamepad restarted): open again
             Event::Gone => inp = None,
-            Event::FnUp if !i.fn_used() => run_menu(i, &mut fonts),
+            Event::FnUp if !i.fn_used() => run_menu(i, &mut fonts, &mut tracker),
             Event::Press(k) if k == input::KEY_VOLUMEUP || k == input::KEY_VOLUMEDOWN => {
                 let d = if k == input::KEY_VOLUMEUP { STEP } else { -STEP };
                 settings::step(if i.fn_held() { "brightness" } else { "volume" }, d);
