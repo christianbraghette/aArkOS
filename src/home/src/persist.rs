@@ -4,7 +4,7 @@
 //! - `<home dir>/recents` (read only): `<core>\t<rom path>` per line, the
 //!   most recent first, written by the frontend before it starts a game;
 //! - `<run dir>/launch` (written, then Home exits): one line,
-//!   `game\t<core>\t<rom path>`, `tool\t<script path>` or `retroarch`;
+//!   `game\t<core>\t<rom path>` (Home writes only games);
 //! - `<home dir>/home.state`: where Home was (format below).
 
 use std::ffi::OsString;
@@ -13,36 +13,25 @@ use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// What the frontend runs once Home has exited
+/// What the frontend runs once Home has exited. Home only starts games:
+/// `retroarch` is written by the system menu daemon (contract C9), and the
+/// Tools scripts have no entry any more (their jobs are in the FN menu and
+/// Settings).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launch {
     /// `run-core <core> <rom>`
     Game { core: String, rom: PathBuf },
-    /// a Tools script, run on tty1
-    Tool(PathBuf),
-    /// RetroArch with its menu, no game
-    RetroArch,
 }
 
 impl Launch {
     /// The line of /run/r36s/launch, without the newline; None if a path
     /// would break the format (a tab or a newline in it)
     pub fn line(&self) -> Option<Vec<u8>> {
-        let mut out = Vec::new();
-        let path = match self {
-            Launch::Game { core, rom } => {
-                out.extend_from_slice(b"game\t");
-                out.extend_from_slice(core.as_bytes());
-                out.push(b'\t');
-                rom
-            }
-            Launch::Tool(script) => {
-                out.extend_from_slice(b"tool\t");
-                script
-            }
-            Launch::RetroArch => return Some(b"retroarch".to_vec()),
-        };
-        let p = path.as_os_str().as_bytes();
+        let Launch::Game { core, rom } = self;
+        let mut out = b"game\t".to_vec();
+        out.extend_from_slice(core.as_bytes());
+        out.push(b'\t');
+        let p = rom.as_os_str().as_bytes();
         if p.iter().any(|&b| b == b'\t' || b == b'\n') || out.contains(&b'\n') {
             return None;
         }
@@ -161,8 +150,7 @@ mod tests {
     fn launch_lines() {
         let g = Launch::Game { core: "mgba".into(), rom: "/roms/gba/A B.gba".into() };
         assert_eq!(g.line().as_deref(), Some(&b"game\tmgba\t/roms/gba/A B.gba"[..]));
-        assert_eq!(Launch::Tool("/t/x.sh".into()).line().as_deref(), Some(&b"tool\t/t/x.sh"[..]));
-        assert_eq!(Launch::RetroArch.line().as_deref(), Some(&b"retroarch"[..]));
-        assert_eq!(Launch::Tool("/t/a\tb.sh".into()).line(), None);
+        let bad = Launch::Game { core: "mgba".into(), rom: "/roms/a\tb.gba".into() };
+        assert_eq!(bad.line(), None);
     }
 }
