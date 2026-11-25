@@ -468,8 +468,10 @@ stage_image() {
 	rm -f "$SQ" "$FAT" "$W/data.ext4" "$IMG"
 
 	# Read-only system: everything except /boot, which is the FAT partition
+	# run/*: state that rc-update and apk leave in the build chroot
+	# (run/openrc...); at boot /run must start empty
 	mksquashfs "$R" "$SQ" -comp zstd -Xcompression-level 19 -noappend -quiet \
-		-wildcards -e 'boot/*' -e 'tmp/*' -e 'var/cache/apk/*'
+		-wildcards -e 'boot/*' -e 'tmp/*' -e 'run/*' -e 'var/cache/apk/*'
 	ls -lh "$SQ"
 
 	# p1 FAT: kernel, initramfs, dtb, extlinux, squashfs, splash, logs
