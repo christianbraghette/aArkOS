@@ -29,6 +29,8 @@ pub mod font;
 pub mod image;
 pub mod input;
 pub mod kms;
+#[path = "lease_stub.rs"]
+pub mod lease;
 pub mod log;
 pub mod pixelfont;
 mod pixelfont_data;

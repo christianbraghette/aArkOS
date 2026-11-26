@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! r36s-sysmenu: the aArkOS system menu daemon, drawn over whatever is on
-//! screen (docs/plan-phase2.md).
+//! screen (docs/plan-phase2.md, docs/plan-phase3.md).
 //!
 //!   FN (press and release)       quick menu (Home) or game menu (a game)
 //!   VOLUME UP / DOWN             volume, with a pop-up
@@ -8,17 +8,22 @@
 //!   POWER                        sleep or the power menu ("Power key");
 //!                                held 1 s: the power menu
 //!   /run/r36s/sysmenu.cmd        "settings", "power" (contract C7)
+//!   /run/r36s/display.sock       DRM leases for the program on screen
+//!                                (contract C10, lease mode)
 //!
 //! It also turns the screen off and puts the device to sleep when no
 //! button has been pressed for a while (idle.rs).
 //!
-//! There is no compositor (RetroArch and Home drive the display through
-//! KMS themselves), so the menus borrow the screen instead: every process
-//! on tty1 is stopped with SIGSTOP, the framebuffer being scanned out is
-//! mapped through DRM and drawn into (overlay.rs). Closing puts the original
-//! pixels back and continues the processes. Meanwhile the gamepad is
-//! grabbed: the paused programs never see the buttons used in the menus.
-//! Commands for the game go to RetroArch once it runs again (retroarch.rs).
+//! The daemon owns the display when it can (display.rs, lease mode): it is
+//! DRM master, lends the screen to Home or RetroArch as a DRM lease, and
+//! draws the menus on the overlay plane and the volume pop-up on the cursor
+//! plane. Otherwise (borrow mode) the menus borrow the screen: the
+//! framebuffer being scanned out is mapped through DRM and drawn into, and
+//! closing puts the original pixels back (overlay.rs).
+//! Either way every process on tty1 is stopped with SIGSTOP while a menu is
+//! open, and the gamepad is grabbed: the paused programs never see the
+//! buttons used in the menus. Commands for the game go to RetroArch once it
+//! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
 //!   r36s-sysmenu --preview <ppm> <quick|game|power|osd> [<entry> [<slot>]]
@@ -32,6 +37,7 @@
 
 mod clock;
 mod cmd;
+mod display;
 mod idle;
 mod menu;
 mod osd;
@@ -51,6 +57,7 @@ use ui::settings::{Apply, FontStyle, PowerKey, Settings, Store};
 use ui::style::Style;
 use ui::{log, widgets};
 
+use display::Display;
 use idle::{Action, Idle};
 use overlay::Overlay;
 use retroarch::{Game, SlotTracker, AUTO, SLOTS};
@@ -110,6 +117,7 @@ pub struct Sys {
     pub idle: Idle,
     pub tracker: SlotTracker,
     pub wallpaper: Option<Canvas>,
+    pub disp: Display,
     fifo: Option<cmd::Fifo>,
     /// the backlight is off (idle): the gamepad is grabbed
     screen_off: bool,
@@ -138,15 +146,21 @@ impl Sys {
             } else {
                 (timeout_ms as i64 - start.elapsed().as_millis() as i64).max(0)
             };
-            if let Some(d) = self.idle.next_deadline(now, &self.store.values) {
+            let due = [
+                self.idle.next_deadline(now, &self.store.values),
+                self.disp.deadline().map(|d| d.saturating_duration_since(now)),
+            ];
+            for d in due.into_iter().flatten() {
                 let d = d.as_millis() as i64 + 1;
                 if t < 0 || d < t {
                     t = d;
                 }
             }
-            let fd = if cmds { self.fifo.as_ref().map(|f| f.fd()) } else { None };
+            // the FIFO (when `cmds`) and the display socket wake the wait
+            let fd = self.disp.wake_fd(cmds, self.fifo.as_ref().map(|f| f.fd()));
             let ev = self.inp.next_or_fd(t.min(i32::MAX as i64) as i32, fd);
             let now = Instant::now();
+            self.disp.tick();
             let ev = match ev {
                 Event::Gone => {
                     self.gone = true;
@@ -219,6 +233,7 @@ impl Sys {
     /// Suspend to RAM now (whatever is paused stays paused)
     pub fn suspend(&mut self) {
         log::log(STAGE, "sleep");
+        self.disp.popup_off();
         if let Err(e) = Command::new(SUSPEND).status() {
             log::log(STAGE, &format!("{SUSPEND}: {e}"));
         }
@@ -228,13 +243,21 @@ impl Sys {
         self.idle_tick(now);
     }
 
-    /// VOLUME UP / DOWN: volume, or brightness with FN held
+    /// VOLUME UP / DOWN: volume, or brightness with FN held. In lease mode
+    /// with its pop-up on the cursor plane (also over the menus).
     pub fn volume_key(&mut self, k: u16) {
+        let t0 = Instant::now();
         let d = if k == input::KEY_VOLUMEUP { STEP } else { -STEP };
-        if self.inp.fn_held() {
+        let bright = self.inp.fn_held();
+        if bright {
             self.store.step_brightness(d);
         } else {
             self.store.step_volume(d);
+        }
+        if self.disp.leases.is_some() {
+            let v = &self.store.values;
+            let (label, pct) = if bright { ("Brightness", v.brightness) } else { ("Volume", v.volume) };
+            osd::popup(&mut self.disp, &mut self.style, label, pct, t0);
         }
     }
 
@@ -253,8 +276,10 @@ impl Sys {
 /// Settings (agent C's screens) over the borrowed screen; None: back to
 /// the menu below
 pub fn settings(sys: &mut Sys, ov: &mut Overlay, in_game: bool) -> Option<After> {
-    let mut canvas = Canvas::new(ov.orig.w, ov.orig.h);
-    let mut present = |c: &Canvas| ov.show(c);
+    // Settings covers the whole screen: an opaque canvas
+    let mut canvas = Canvas::new(ov.w, ov.h);
+    let disp = &mut sys.disp;
+    let mut present = |c: &Canvas| ov.show(disp, c);
     let exit = {
         let mut ctx = settings_ui::Ctx {
             canvas: &mut canvas,
@@ -308,7 +333,7 @@ fn log_open(ov: &Overlay, game: &Option<Game>, tracker: &mut SlotTracker) {
 /// screen back and do what was chosen. `t0`: the key that opened it.
 fn session(sys: &mut Sys, first: Screen, t0: Instant) {
     let what = if matches!(first, Screen::Osd) { "pop-up" } else { "menu" };
-    let Some(mut ov) = Overlay::open(t0, what) else { return };
+    let Some(mut ov) = Overlay::open(&sys.disp, t0, what) else { return };
     sys.inp.grab(true);
     sys.busy = true;
     if sys.store.reload_if_changed() {
@@ -346,7 +371,7 @@ fn session(sys: &mut Sys, first: Screen, t0: Instant) {
         sys.inp.grab(false);
     }
     sys.busy = false;
-    ov.close();
+    ov.close(&mut sys.disp);
     if sys.store.values.font != font {
         log::log(STAGE, "font changed: Home reloads it");
         procs::signal_home(libc::SIGUSR1);
@@ -396,7 +421,7 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
                 log::log(STAGE, &format!("{GOING_DOWN}: {e}"));
             }
             if game.is_none() {
-                show_splash();
+                show_splash(&mut sys.disp);
             }
             if let Some(p) = game {
                 // RetroArch writes the auto save state, the game resumes from it
@@ -446,11 +471,27 @@ fn load_ppm(path: &str) -> Option<Canvas> {
     Some(c)
 }
 
+/// The system is going down (reboot / power off asked)
+pub fn going_down() -> bool {
+    std::path::Path::new(GOING_DOWN).exists()
+}
+
+/// The boot splash, if it can be read
+pub fn splash() -> Option<Canvas> {
+    load_ppm(SPLASH)
+}
+
 /// Reboot / power off without a game: show the splash at once and keep
 /// tty1 paused, so Home doesn't sit frozen on screen while OpenRC stops
 /// the services. Nothing is resumed or restored: the system is going down.
-fn show_splash() {
-    procs::pause_tty1();
+/// Lease mode: the lease is revoked and the splash put on the primary
+/// plane; borrow mode: the splash is drawn into Home's frame.
+fn show_splash(disp: &mut Display) {
+    procs::pause_tty1(disp.leases.is_none());
+    if disp.splash() {
+        log::log(STAGE, "display: splash on screen");
+        return;
+    }
     let mut screen = match ui::kms::Borrowed::open() {
         Ok(s) => s,
         Err(e) => {
@@ -459,7 +500,7 @@ fn show_splash() {
         }
     };
     let mut c = Canvas::new(screen.w, screen.h);
-    match load_ppm(SPLASH) {
+    match splash() {
         Some(img) => c.blit_scaled(&img, 0, 0, screen.w, screen.h),
         None => c.clear(ui::theme::NIGHT),
     }
@@ -541,7 +582,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
         }
         "power" => power::draw(&mut c, &mut s, &veiled(power::VEIL), entry.unwrap_or(0)),
         "osd" => {
-            c.px.copy_from_slice(&screen.px);
+            c.copy_from(&screen);
             widgets::osd(&mut c, &mut s, "Volume", values.volume);
         }
         _ => return Err(std::io::Error::other(format!("unknown screen {what}"))),
@@ -576,9 +617,11 @@ fn reap_children() {
     while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
 }
 
-/// The gamepad, the volume keys and the power key; None when quitting
-fn open_input() -> Option<Input> {
+/// The gamepad, the volume keys and the power key; None when quitting.
+/// The display socket is served meanwhile: a client must never hang.
+fn open_input(disp: &mut Display) -> Option<Input> {
     while !quitting() {
+        disp.tick();
         if let Some(mut i) = Input::open() {
             let power = i.open_power();
             log::log(
@@ -592,7 +635,14 @@ fn open_input() -> Option<Input> {
             );
             return Some(i);
         }
-        std::thread::sleep(Duration::from_secs(1));
+        // a second, or a client on the socket
+        if let Some(fd) = disp.wake_fd(false, None) {
+            let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd.
+            unsafe { libc::poll(&mut p, 1, 1000) };
+        } else {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
     None
 }
@@ -625,7 +675,13 @@ fn main() {
             None
         }
     };
-    let Some(inp) = open_input() else { return };
+    // before the gamepad (which may take a while): the frontend waits for
+    // the socket to get Home's lease
+    let mut disp = Display::open();
+    if let Some(f) = &fifo {
+        disp.add_fifo(f.fd());
+    }
+    let Some(inp) = open_input(&mut disp) else { return };
     let mut sys = Sys {
         inp,
         store,
@@ -633,6 +689,7 @@ fn main() {
         idle: Idle::new(Instant::now()),
         tracker: SlotTracker::default(),
         wallpaper: widgets::load_wallpaper(640, 480),
+        disp,
         fifo,
         screen_off: false,
         busy: false,
@@ -642,7 +699,7 @@ fn main() {
     while !quitting() {
         reap_children();
         if sys.gone {
-            match open_input() {
+            match open_input(&mut sys.disp) {
                 Some(i) => sys.inp = i,
                 None => break,
             }
@@ -663,7 +720,10 @@ fn main() {
             Ev::Press(k @ (input::KEY_VOLUMEUP | input::KEY_VOLUMEDOWN)) => {
                 let t0 = Instant::now();
                 sys.volume_key(k);
-                session(&mut sys, Screen::Osd, t0);
+                // lease mode: the pop-up is already on the cursor plane
+                if sys.disp.leases.is_none() {
+                    session(&mut sys, Screen::Osd, t0);
+                }
             }
             Ev::Power(held) => {
                 if held || sys.store.values.power_key == PowerKey::Menu {
