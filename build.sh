@@ -107,7 +107,7 @@ build_rust() {
 	rustup toolchain install stable --profile minimal --target "$RUST_TARGET" >/dev/null
 	# from src/: cargo reads src/.cargo/config.toml (cross linker) by directory
 	(cd "$HERE/src" && CARGO_TARGET_DIR="$W/rust" cargo build --release --locked --target "$RUST_TARGET")
-	ls -l "$RUST_OUT/aarkos-home" "$RUST_OUT/r36s-sysmenu"
+	ls -l "$RUST_OUT/aarkos-home" "$RUST_OUT/r36s-sysmenu" "$RUST_OUT/aarkos-lease-run"
 }
 
 # --------------------------------------------------------------------------
@@ -337,15 +337,19 @@ stage_rootfs() {
 	build_rust
 	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
+	# The display goes through r36s-sysmenu (DRM master): the frontend starts
+	# Home and RetroArch with a DRM lease (docs/plan-phase3.md, C10/C11)
+	install -m 0755 "$RUST_OUT/aarkos-lease-run" "$R/usr/bin/aarkos-lease-run"
 	install -D -m 0644 -t "$R/usr/share/aarkos/fonts" \
 		/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
 		/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-sysmenu.initd" "$R/etc/init.d/r36s-sysmenu"
-	# DRM lease experiment (src/lease, docs/drm-lease.md): the test tools,
-	# run once at boot when BOOT has a file named "lease-test". Built with
-	# Alpine's own compiler (musl, as RetroArch), removed again afterwards.
+	# src/lease: the LD_PRELOAD shim that hands RetroArch its DRM lease
+	# (/usr/lib/libaarkos-lease.so), and the lease test tools (run once at
+	# boot when BOOT has a file named "lease-test"). C for musl, as
+	# RetroArch: built with Alpine's own compiler, removed again afterwards.
 	rm -rf "$R/tmp/lease" && mkdir -p "$R/tmp/lease"
 	cp "$HERE"/src/lease/*.c "$HERE/src/lease/Makefile" "$R/tmp/lease/"
 	in_chroot "
@@ -353,7 +357,9 @@ stage_rootfs() {
 		make -s -C /tmp/lease
 		apk del --no-cache .lease-build >/dev/null
 	"
-	install -D -m 0755 -t "$R/usr/libexec/r36s/lease-test" 		"$R/tmp/lease/lease-demo" "$R/tmp/lease/lease-client" "$HERE/src/lease/lease-test"
+	install -m 0644 "$R/tmp/lease/libaarkos-lease.so" "$R/usr/lib/libaarkos-lease.so"
+	install -D -m 0755 -t "$R/usr/libexec/r36s/lease-test" \
+		"$R/tmp/lease/lease-demo" "$R/tmp/lease/lease-client" "$HERE/src/lease/lease-test"
 	install -m 0644 "$R/tmp/lease/libaarkos-lease.so" "$R/usr/libexec/r36s/lease-test/"
 	rm -rf "$R/tmp/lease"
 	# Compressed swap in RAM (only 1 GB of RAM)

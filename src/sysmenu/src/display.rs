@@ -47,6 +47,8 @@ pub struct Leases {
     ep_cmds: Option<OwnedFd>,
     /// the pop-up is on the cursor plane until then
     popup_until: Option<Instant>,
+    /// no lease granted yet: the boot splash stays on screen until Home
+    booting: bool,
 }
 
 /// Who draws where: see the module notes
@@ -117,10 +119,11 @@ fn send_fd(s: &UnixStream, b: u8, fd: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-/// The screen between leases: NIGHT, or the splash when going down
-fn idle_frame(w: i32, h: i32) -> Canvas {
+/// The screen between leases: NIGHT, or the splash while booting (until
+/// the first lease: Home) and when going down
+fn idle_frame(w: i32, h: i32, booting: bool) -> Canvas {
     let mut c = Canvas::new(w, h);
-    match crate::going_down().then(crate::splash).flatten() {
+    match (booting || crate::going_down()).then(crate::splash).flatten() {
         Some(img) => c.blit_scaled(&img, 0, 0, w, h),
         None => c.clear(NIGHT),
     }
@@ -150,13 +153,13 @@ impl Leases {
         let ep = epoll().map_err(|e| e.to_string())?;
         ep_ctl(&ep, libc::EPOLL_CTL_ADD, listener.as_raw_fd());
         log::log(STAGE, &format!("display: lease mode (planes overlay {ov}, cursor {cur})"));
-        let mut l = Leases { master, listener, conns: Vec::new(), ep, ep_cmds: None, popup_until: None };
+        let mut l = Leases { master, listener, conns: Vec::new(), ep, ep_cmds: None, popup_until: None, booting: true };
         l.show_idle();
         Ok(l)
     }
 
     fn show_idle(&mut self) {
-        let c = idle_frame(self.master.w, self.master.h);
+        let c = idle_frame(self.master.w, self.master.h, self.booting);
         if let Err(e) = self.master.show_frame(&c) {
             log::log(STAGE, &format!("display: cannot show the idle frame: {e}"));
         }
@@ -186,6 +189,7 @@ impl Leases {
             Ok((fd, id)) => match send_fd(&self.conns[i].s, b'L', fd.as_raw_fd()) {
                 Ok(()) => {
                     self.conns[i].lessee = Some(id);
+                    self.booting = false;
                     log::log(STAGE, &format!("display: lease {id} granted to pid {pid}"));
                 }
                 Err(e) => {

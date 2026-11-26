@@ -60,6 +60,10 @@ game() {
 	wait
 }
 
+# r36s-sysmenu is DRM master (it gives Home and RetroArch their leases):
+# lease-demo must be the master for the test, so it stops for a while
+rc-service r36s-sysmenu stop >/dev/null 2>&1
+trap 'rc-service r36s-sysmenu start >/dev/null 2>&1' EXIT
 echo "--- who holds a DRM card (must be nobody)"
 ls -l /proc/[0-9]*/fd 2>/dev/null | grep 'dri/card' || echo "nobody"
 
