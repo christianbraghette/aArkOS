@@ -403,6 +403,8 @@ int main(int argc, char **argv)
 			signal(SIGHUP, SIG_DFL);
 			snprintf(v, sizeof(v), "%d", lease_fd);
 			setenv("AARKOS_DRM_LEASE_FD", v, 1);
+			/* the shim logs its redirect: the tests look for that line */
+			setenv("AARKOS_LEASE_DEBUG", "1", 1);
 			if (!no_preload)
 				setenv("LD_PRELOAD", pre, 1);
 			/* fd (the master) is O_CLOEXEC: the child gets only the lease */

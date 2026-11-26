@@ -9,11 +9,39 @@ the design: [docs/drm-lease.md](../../docs/drm-lease.md).
 
 | File | What it is |
 |---|---|
-| `aarkos-lease-preload.c` | `libaarkos-lease.so`, an LD_PRELOAD shim. When `AARKOS_DRM_LEASE_FD` holds an inherited fd number, `open`/`open64`/`openat`/`openat64` of a DRM node of the **same device** (same `st_rdev`, e.g. `/dev/dri/card0`) return `dup(lease fd)`. Render nodes and other cards open normally. It logs one line to stderr. |
+| `aarkos-lease-preload.c` | `libaarkos-lease.so`, an LD_PRELOAD shim (in aArkOS: `/usr/lib/libaarkos-lease.so`). When `AARKOS_DRM_LEASE_FD` holds an inherited fd number of a DRM primary node, `open`/`open64`/`openat`/`openat64` (and glibc's fortify `__open_2`...) of the primary node of the **same device** (same `st_rdev`, e.g. `/dev/dri/card0`) return `dup(lease fd)`. Render nodes and other cards open normally. Quiet unless `AARKOS_LEASE_DEBUG` is set (lease-demo sets it): then it logs the first redirect to stderr. |
 | `lease-demo.c` | The lessor. Becomes master, makes the lease, runs a command with the lease (shim preloaded), and shows/hides a semi-transparent ARGB8888 bar every 3 s on the plane it kept. It logs the lessee's page flips and checks GETFB2 on the lessee's framebuffer. When it exits it restores the CRTC. |
 | `lease-client.c` | A small stand-in for RetroArch's KMS context (open card0, SETCRTC, PageFlip loop, drmSet/DropMaster). Use it to test without a GPU or a game. |
 | `qemu-test.sh` | The whole mechanism in QEMU with `vkms`: the real build rootfs, the real RetroArch. |
 | `Makefile` | Native build (Alpine/musl). |
+
+## Production path (Phase 3)
+
+In aArkOS the spike became the display path (docs/plan-phase3.md, C10 and
+C11):
+
+1. **r36s-sysmenu** is the DRM master. It listens on
+   `/run/r36s/display.sock`; a client sends `lease\n` and gets `L` plus a
+   lease fd (connector + CRTC + primary plane), or `E<message>\n`. The
+   lease lives as long as that connection; a new request revokes the old
+   lease.
+2. **`aarkos-lease-run <command> [args...]`** (`src/leaserun`, static,
+   `/usr/bin`) asks for the lease, clears FD_CLOEXEC on the lease fd and on
+   the socket, sets `AARKOS_DRM_LEASE_FD=<fd>`, puts
+   `/usr/lib/libaarkos-lease.so` first in `LD_PRELOAD` and execs the
+   command. The command keeps the socket, so the lease ends when it exits.
+   If the daemon does not answer (no socket, error, 2 s timeout) it logs a
+   `lease` line to BOOT:/logs/boot.log and execs the command unchanged:
+   the command opens card0 itself, as in Phase 2.
+3. **Home** (`aarkos-home`, static: LD_PRELOAD can't reach it) takes the
+   fd with `ui::lease::card_from_env()`, which `ui::kms::Output::open()`
+   uses instead of opening card0.
+4. **RetroArch** (musl-dynamic) opens `/dev/dri/card0`; the shim hands it
+   the lease.
+
+`rootfs/frontend` runs Home through `aarkos-lease-run`, `rootfs/run-core`
+runs RetroArch (games and its own menu) through it; both run the program
+directly when `/usr/bin/aarkos-lease-run` is missing.
 
 ## Build (musl, aarch64)
 

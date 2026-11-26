@@ -29,6 +29,7 @@ pub mod font;
 pub mod image;
 pub mod input;
 pub mod kms;
+pub mod lease;
 pub mod log;
 pub mod pixelfont;
 mod pixelfont_data;
