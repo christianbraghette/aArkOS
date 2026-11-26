@@ -271,8 +271,14 @@ run_next() {
 	fail "kexec -e returned"
 }
 
+# splash: the custom one on BOOT, else ours. Shown while the kernel loads
+# (seconds for a compressed one): after a menu the screen would stay black
+splash() {
+	mount_boot && [ -f $B/splash.ppm ] && show $B/splash.ppm || show /splash.ppm
+}
+
 boot_next() {
-	mount_boot && [ -f $B/splash.ppm ] && show $B/splash.ppm
+	splash
 	err=$(load_next) || fail "$err"
 	run_next
 }
@@ -753,7 +759,7 @@ if [ "$FORCE_RECOVERY" = yes ] || [ "$FORCE_BOOTMENU" = yes ]; then
 fi
 
 if [ -n "$PRELOAD" ] && wait $PRELOAD; then
-	[ -f $B/splash.ppm ] && show $B/splash.ppm
+	splash
 	run_next
 fi
 boot_next
