@@ -1,0 +1,70 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# display: vkms
+# QEMU scenario: the volume / brightness pop-up on the cursor plane, over a
+# running app that is NOT paused (docs/plan-phase3.md, goal 3). The app on
+# tty1 is drmapp on a lease from /leaseget (frames counted).
+#
+# Checks:
+#   daemon: "display: lease mode" (else one FAIL and the end)
+#   vol: VOL+ -> within 1 s the cursor plane shows an fb made by
+#     r36s-sysmenu (ARGB8888); the app is never stopped while it is shown
+#     (sampled every 0.1 s) and keeps flipping with no failed frame; the
+#     primary plane keeps the app's fb; the cursor plane is off again
+#     within 3 s (the pop-up lasts about 1 s); volume=65 (default 60)
+#   bright: FN+VOL- (brightness) -> the same on the cursor plane, the app
+#     not paused, no menu; brightness=75 (default 80)
+#   repeat: VOL+ x3 quickly: one pop-up updated in place (no pause),
+#     volume=80
+# Frames: lease-osd-vol, -bright, -repeat (taken while the pop-up is
+# shown), lease-osd-after.
+. /test/lib.sh
+setup
+start_sysmenu
+require_lease_mode
+lease_app lease-app || echo "FAIL the app did not start on a lease ($(tail -n 1 /tmp/leaseget 2>/dev/null))"
+check "app: on tty1, its fb on the primary plane" '[ "$(ptty $APP)" = 1025 ] && on_plane primary lease-app'
+
+# popup <label>: after the keys: the cursor plane, the app not paused,
+# the app flipping, the plane hidden afterwards
+popup() {
+	check "$1: cursor plane shows r36s-sysmenu's fb" 'wait_for "on_plane cursor r36s-sysmenu" 1'
+	/fbgrab > /tmp/osd-$1.ppm # printed at the end: the serial console is slow
+	planes "$1"
+	_fmt=$(fb_format $(plane_fb cursor))
+	check "$1: ARGB8888 on the cursor plane (${_fmt:-none})" '[ "$_fmt" = AR24 ]'
+	_f0=$(frames /tmp/lease-app.frames) _stopped=0 _i=0
+	while [ $_i -lt 8 ]; do
+		paused $APP && _stopped=$((_stopped + 1))
+		sleep 0.1
+		_i=$((_i + 1))
+	done
+	check "$1: the app never paused while the pop-up is shown ($_stopped of 8 samples stopped)" '[ $_stopped = 0 ]'
+	check "$1: the app kept flipping ($_f0 -> $(frames /tmp/lease-app.frames))" '[ $(frames /tmp/lease-app.frames) -gt $_f0 ]'
+	check "$1: the primary plane still shows the app's fb" 'on_plane primary lease-app'
+	check "$1: cursor plane off again within 3 s" 'wait_for "[ -z \"\$(plane_fb cursor)\" ]" 3'
+	check "$1: no failed frame ($(fails /tmp/lease-app.frames))" '[ $(fails /tmp/lease-app.frames) = 0 ]'
+}
+
+reads() { _c=$(grep -c "timing (ms):.*read " /boot/logs/boot.log 2>/dev/null); echo "${_c:-0}"; }
+r0=$(reads)
+keys $VOLUP
+popup vol
+check_setting "vol: VOL+" volume 65
+
+keys "d $FN" $VOLDOWN "u $FN"
+popup bright
+check "bright: no menu" '! paused $APP'
+check_setting "bright: FN+VOL-" brightness 75
+
+keys $VOLUP $VOLUP $VOLUP
+popup repeat
+check_setting "repeat: VOL+ x3" volume 80
+check "no timing line with a \"read\" stage since the pop-ups (nothing borrowed)" '[ $(reads) = $r0 ]'
+for p in vol bright repeat; do
+	echo "BEGIN $p"; base64 /tmp/osd-$p.ppm; echo "END $p"
+done
+grab after
+
+dump $SETTINGS /tmp/lease-app.log /tmp/sysmenu.log /boot/logs/boot.log
+finish

@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# display: bochs vkms
 # QEMU scenario: the frontend loop (agent C, contract C2 in
 # docs/plan-home-ui.md). The real /usr/libexec/r36s/frontend runs as on the
 # device: busybox init (this script execs it as PID 1) with

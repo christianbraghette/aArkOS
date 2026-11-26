@@ -356,7 +356,8 @@ static int disp_open(struct disp *d)
 	uint32_t conns[8], crtcs[8];
 	struct drm_mode_card_res res = {0};
 	struct drm_mode_get_connector c = {0};
-	struct drm_mode_modeinfo modes[32];
+	/* GETCONNECTOR copies the modes only when they all fit (vkms has many) */
+	static struct drm_mode_modeinfo modes[256];
 	int i;
 	memset(d, 0, sizeof(*d));
 	if ((d->fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC)) < 0)
@@ -373,7 +374,9 @@ static int disp_open(struct disp *d)
 	ioctl(d->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c);
 	if (!c.count_modes)
 		return -1;
-	c.modes_ptr = (uintptr_t)modes; if (c.count_modes > 32) c.count_modes = 32;
+	if (c.count_modes > 256)
+		return -1;
+	c.modes_ptr = (uintptr_t)modes;
 	c.count_props = c.count_encoders = 0;
 	ioctl(d->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c);
 	for (i = 0; i < (int)c.count_modes; i++)
