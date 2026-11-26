@@ -45,7 +45,7 @@ pub fn key(sys: &mut Sys, ov: &mut Overlay, held: bool) -> Option<After> {
 }
 
 pub fn draw(c: &mut Canvas, s: &mut Style, bg: &Canvas, sel: usize) {
-    c.px.copy_from_slice(&bg.px);
+    c.copy_from(bg);
     let (pw, ph) = (300, 230);
     let (px, py) = ((c.w - pw) / 2, (c.h - ph) / 2);
     let cx = c.w / 2;
@@ -62,13 +62,13 @@ pub fn draw(c: &mut Canvas, s: &mut Style, bg: &Canvas, sel: usize) {
 /// The power menu until a choice; None: Cancel (back to what was below)
 pub fn run(sys: &mut Sys, ov: &mut Overlay) -> Option<After> {
     let mut sel = 0;
-    let mut canvas = Canvas::new(ov.orig.w, ov.orig.h);
+    let mut canvas = Canvas::new(ov.w, ov.h);
     loop {
         if crate::quitting() || sys.gone {
             return Some(After::Nothing);
         }
         draw(&mut canvas, &mut sys.style, ov.veiled(VEIL), sel);
-        ov.show(&canvas);
+        ov.show(&mut sys.disp, &canvas);
         let key = match sys.next(-1, false) {
             Ev::Gone => return Some(After::Nothing),
             Ev::FnUp if !sys.inp.fn_used() => return None,

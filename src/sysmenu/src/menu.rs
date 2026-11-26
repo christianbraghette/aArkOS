@@ -242,7 +242,7 @@ impl Menu {
 
 /// Draw the menu over `bg` (the veiled screen)
 pub fn draw(c: &mut Canvas, s: &mut Style, bg: &Canvas, m: &mut Menu, v: &Settings) {
-    c.px.copy_from_slice(&bg.px);
+    c.copy_from(bg);
     if m.game.is_some() {
         draw_game(c, s, m, v);
     } else {
@@ -372,13 +372,13 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, game: Option<&Game>) -> After {
     let mut m = Menu::new(view);
     ov.stage("view");
     let veil = if m.game.is_some() { VEIL_GAME } else { VEIL_QUICK };
-    let mut canvas = Canvas::new(ov.orig.w, ov.orig.h);
+    let mut canvas = Canvas::new(ov.w, ov.h);
     loop {
         if crate::quitting() || sys.gone {
             return After::Nothing;
         }
         draw(&mut canvas, &mut sys.style, ov.veiled(veil), &mut m, &sys.store.values);
-        ov.show(&canvas);
+        ov.show(&mut sys.disp, &canvas);
         let key = match sys.next(-1, false) {
             Ev::Gone => return After::Nothing,
             Ev::FnUp if !sys.inp.fn_used() => return After::Nothing,

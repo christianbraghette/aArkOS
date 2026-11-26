@@ -32,8 +32,10 @@ fn comm(pid: i32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim_end().to_string()
 }
 
-/// Stop everything running on tty1 and wait until it has really stopped
-pub fn pause_tty1() -> Vec<i32> {
+/// Stop everything running on tty1 and wait until it has really stopped;
+/// `settle`: also wait for a page flip queued just before the stop (the
+/// frame about to be borrowed must be the last one)
+pub fn pause_tty1(settle: bool) -> Vec<i32> {
     // SAFETY: getpid() has no preconditions.
     let me = unsafe { libc::getpid() };
     let mut paused = Vec::new();
@@ -60,7 +62,9 @@ pub fn pause_tty1() -> Vec<i32> {
         std::thread::sleep(Duration::from_millis(10));
     }
     // a page flip queued just before the stop lands within a frame
-    std::thread::sleep(Duration::from_millis(40));
+    if settle {
+        std::thread::sleep(Duration::from_millis(40));
+    }
     paused
 }
 
