@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 /*
  * R36S clone boards (family C) for the mainline Linux kernel: G80C,
- * G80CA, R36S-POWER, V20 ("clone type 2/3/5", LPDDR3, no eMMC). Factory
+ * G80CA, G80D, GR36, R36S-POWER, and the clone R36S V12 and V20 boards
+ * (LPDDR3, no eMMC; arkos4clone "clone type 2/3/5"). Factory
  * trees: rk3326-evb-lp3-v12-linux.dtb / rf3536k3ka.dtb.
  *
- * This file is the type 2/5 board (panel reset gpio3 PD3, panel supply
- * enable gpio3 PA3); the V20 "type 3" board differs only by overlays.
+ * This file is the G80C/G80CA/G80D/GR36 and R36S V12 "Variant 1" board
+ * (panel reset gpio3 PD3, panel supply enable gpio3 PA3, stick mux enable
+ * gpio2 PB3); V12 "Variant 2" and "Variant 3" and V20 differ only by
+ * variant overlays (variants/clone-v12v2, -v12v3, -v20).
  *
  * Hardware data comes from the factory device tree (reference/original.dts)
  * and was cross-checked against the dArkOS tree (type1-panel8.dts) and the
@@ -22,6 +25,9 @@
 	compatible = "gameconsole,r36s", "rockchip,rk3326";
 	/* board family, read by the firmware (recovery > Board, config.txt board=) */
 	r36s,board = "clone";
+	/* where the speaker is: "spk" RK817 SPKO, "hp" behind the headphone
+	 * output (the system menu sets the codec's output from it) */
+	r36s,speaker = "spk";
 
 	aliases {
 		mmc0 = &sdmmc;	/* TF1: boot / system card */
@@ -367,7 +373,14 @@
 		simple-audio-card,format = "i2s";
 		simple-audio-card,mclk-fs = <256>;
 		simple-audio-card,aux-devs = <&spk_ctl>;
-		simple-audio-card,hp-det-gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
+		/*
+		 * Active low: the dArkOS tree of this board ("R36S-V12 2023-08-18
+		 * Variant 1 Panel 8", simple-audio-card as here, working on the
+		 * device) flags it low. The factory tree's "high" is for the vendor
+		 * rockchip,multicodecs-card driver; with the pull-up it made the
+		 * jack look always plugged in.
+		 */
+		simple-audio-card,hp-det-gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&hp_det>;
 		simple-audio-card,widgets =

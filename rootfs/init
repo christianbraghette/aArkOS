@@ -284,13 +284,15 @@ if [ "$OVERLAY" = yes ] && datadev=$(wait_label "$card" $DATA_LABEL); then
 	*) log "data partition: fsck.f2fs could not repair it (exit $rc); Wipe data in the recovery menu fixes it" ;;
 	esac
 	[ $rc -eq 0 ] || grep -v '^Info:\|^ *"Linux version\|^ *from "\|^ *to "' /tmp/fsck.log >> $LOG
+	# the whole output of this boot's check, for when something looks wrong
+	mkdir -p $B/$LOGS && cp /tmp/fsck.log $B/$LOGS/fsck.log
 	# how the last power off left it: "unmount" (clean, r36s-shutdown) or
-	# "sudden-power-off"
-	if grep -q '^Info: checkpoint state.* unmount' /tmp/fsck.log; then
-		last="clean"
-	else
-		last="not clean last time: $(sed -n 's/^Info: checkpoint state = [0-9a-f]* : *//p' /tmp/fsck.log)"
-	fi
+	# "sudden-power-off" (the flags after "checkpoint state = <n> :")
+	state=$(awk '/checkpoint state/ { sub(/.*checkpoint state[^:]*:[ \t]*/, ""); print; exit }' /tmp/fsck.log)
+	case " $state " in
+	*" unmount "*) last="clean" ;;
+	*) last="not clean last time: ${state:-no checkpoint state in fsck.f2fs output, see logs/fsck.log}" ;;
+	esac
 	if mount -t f2fs -o rw,noatime "$datadev" $D; then
 		log "data partition $datadev mounted ($last)"
 		mkdir -p $D/overlay/upper $D/overlay/work && upper=$D/overlay

@@ -1,7 +1,15 @@
-# R36S boards by their board ID resistor: "<ADC value> <board>[:<variant>]"
+# R36S boards by their board ID resistor (SARADC channel 0, 0..1023, read
+# by the firmware at every boot: "board: ... board ID ADC <n>" in
+# logs/boot.log): "<min>-<max> <board>[:<variant>]".
 #
-# The ADC value is SARADC channel 0 (0..1023), read by the firmware at
-# every boot ("board: ... board ID ADC <n>" in logs/boot.log). With
-# board=auto in config.txt the firmware switches to the board listed for a
-# value within 40 of it, and adds a line here whenever a board is kept
-# (recovery menu -> Board, or the automatic search).
+# The ranges Arch R's U-Boot scripts use (original_boot.ini,
+# clone_boot.ini), tested there on many devices; only the R36S ones.
+# With board=auto in config.txt, a range that names another board than
+# the running one starts a board search from that board: it is kept only
+# if its display answers (the values are shared by boards of different
+# makers, and the Soysauce has no range of its own: it probably reads
+# like the original board). U-Boot also lights the original board's LED
+# for 140-190 (bootloader/rk3326-handheld_defconfig).
+
+140-190 original
+490-540 clone

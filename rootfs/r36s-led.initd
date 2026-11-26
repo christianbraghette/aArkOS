@@ -3,7 +3,8 @@
 # R36S: the boot LED (between SELECT and START) is lit from U-Boot through
 # the firmware and the boot of Alpine; this turns it off once every other
 # service of the boot has started: blue:* on the clone and Soysauce boards,
-# red:status on the original board (a bicolor LED: "off" shows green).
+# red:status on the original board (a bicolor LED, green from power on:
+# "off" keeps it green).
 description="R36S: boot LED off at the end of the boot"
 
 depend() {

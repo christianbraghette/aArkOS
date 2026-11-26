@@ -115,6 +115,61 @@ pub fn open_device(name: &str) -> Option<File> {
     devices().into_iter().find(|(n, _)| n == name).map(|(_, f)| f)
 }
 
+const EV_SW: u16 = 5;
+/// The headphone jack switch (linux/input-event-codes.h)
+pub const SW_HEADPHONE_INSERT: u16 = 2;
+
+fn evioc_gsw(len: usize) -> u64 {
+    ioc(2, b'E', 0x1b, len)
+}
+fn evioc_gbit_sw(len: usize) -> u64 {
+    ioc(2, b'E', 0x20 + EV_SW as u8, len)
+}
+
+fn has_sw(f: &File, code: u16) -> bool {
+    let mut bits = [0u8; 4];
+    ioctl(f.as_raw_fd(), evioc_gbit_sw(bits.len()), &mut bits).is_ok()
+        && bits[code as usize / 8] & (1 << (code % 8)) != 0
+}
+
+/// The headphone jack: the input device with SW_HEADPHONE_INSERT (the
+/// sound card's "<card> Headphones", from simple-audio-card hp-det-gpios)
+pub struct Jack {
+    f: File,
+}
+
+impl Jack {
+    pub fn open() -> Option<Jack> {
+        let (_, f) = devices().into_iter().find(|(_, f)| has_sw(f, SW_HEADPHONE_INSERT))?;
+        // blocking reads: Jack::wait sleeps until the jack changes
+        unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFL, 0) };
+        Some(Jack { f })
+    }
+
+    /// Headphones are plugged in right now
+    pub fn inserted(&self) -> bool {
+        let mut bits = [0u8; 4];
+        ioctl(self.f.as_raw_fd(), evioc_gsw(bits.len()), &mut bits).is_ok()
+            && bits[SW_HEADPHONE_INSERT as usize / 8] & (1 << (SW_HEADPHONE_INSERT % 8)) != 0
+    }
+
+    /// Waits for the next change of the jack: Some(plugged in), or None when
+    /// the device went away
+    pub fn wait(&mut self) -> Option<bool> {
+        // struct input_event on 64-bit: timeval (16), type, code, value
+        let mut ev = [0u8; 24];
+        loop {
+            self.f.read_exact(&mut ev).ok()?;
+            let ty = u16::from_ne_bytes([ev[16], ev[17]]);
+            let code = u16::from_ne_bytes([ev[18], ev[19]]);
+            let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
+            if ty == EV_SW && code == SW_HEADPHONE_INSERT {
+                return Some(value != 0);
+            }
+        }
+    }
+}
+
 fn has_key(f: &File, code: u16) -> bool {
     let mut bits = [0u8; KEY_CNT / 8];
     ioctl(f.as_raw_fd(), evioc_gbit_key(bits.len()), &mut bits).is_ok()

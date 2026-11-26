@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Board variant overlay for rk3326-r36s-clone.dtb: the clone R36S V12
+ * board, "Variant 2" (dArkOSRE "R36S-V12 2023-08-18 Variant 2"; arkos4clone
+ * "clone type 5"). The base board except the stick mux, enabled by gpio2
+ * PB4 instead of PB3.
+ *
+ * NOT TESTED on hardware by aArkOS yet.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/* board variant, read by the firmware (config.txt variant=) */
+&{/} {
+	r36s,board-variant = "v12v2";
+};
+
+&gpio2 {
+	amux-enable-hog {
+		gpios = <RK_PB4 GPIO_ACTIVE_HIGH>;
+	};
+};

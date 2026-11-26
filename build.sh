@@ -445,7 +445,7 @@ build_dtb() {
 			-o "$R/boot/overlays/variants/$(basename "${o%.dtso}").dtbo" "$D/variant.pre"
 	done
 	cp "$PROJ/kernel/dts/overlays/panel-ids.txt" "$R/boot/overlays/panel-ids.txt"
-	cp "$PROJ/kernel/dts/board-ids.txt" "$R/boot/overlays/board-ids.txt"
+	cp "$PROJ/kernel/dts/board-ids.txt" "$R/boot/dtbs/board-ids.txt"
 	ls -l "$R/boot/overlays" "$R/boot/overlays/panels"
 }
 
@@ -527,14 +527,14 @@ stage_image() {
 	                         extlinux.conf with kexec
 	rk3326-r36s.dtb          base device tree (used by FIRMWARE and Alpine)
 	dtbs/                    device trees of the board families (clone,
-	                         original, soysauce)
+	                         original, soysauce); board-ids.txt: board ID
+	                         resistor ranges -> board
 	overlays/mipi-panel.dtbo display panel of this device, applied by U-Boot
 	                         to the base device tree at every boot
 	overlays/panel-ids.txt   panel controller id -> panel (learnt on the device)
-	overlays/board-ids.txt   board ID resistor -> board (learnt on the device)
 	overlays/panels/         the known panels: copy one of them over
 	                         mipi-panel.dtbo to switch panel
-	overlays/variants/       board variants of a family (clone-type3: V20)
+	overlays/variants/       board variants of a family (clone-v20: R36S V20)
 	build.txt                build id and SHA-256 of every file of the build
 	SYSTEM, initramfs-stable Alpine kernel and initramfs (started by FIRMWARE)
 	vmlinuz-stable           Alpine kernel as installed by apk; SYSTEM is
@@ -588,7 +588,7 @@ stage_image() {
 	Update: unzip alpine-r36s-update.zip and copy its content onto this
 	partition, replacing the files. It leaves alone what is yours: config.txt,
 	extlinux/extlinux.conf, overlays/mipi-panel.dtbo, overlays/panel-ids.txt,
-	overlays/board-ids.txt, the logs and the ROOT and EASYROMS partitions. The loader (U-Boot, in
+	the logs and the ROOT and EASYROMS partitions. The loader (U-Boot, in
 	front of this partition) is only updated by writing the whole image.
 
 	Boot menu:     hold VOLUME UP while powering on (entries of extlinux.conf).

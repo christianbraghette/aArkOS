@@ -653,7 +653,7 @@ panel_menu() {
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
 DTBS=$B/dtbs VARIANTS=$B/overlays/variants
-BOARD_IDS=$B/overlays/board-ids.txt BOARD_SEARCH=$B/board-search
+BOARD_IDS=$B/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
 board_current() {
@@ -684,32 +684,25 @@ board_adc() {
 	done
 }
 
-# overlays/board-ids.txt: "<adc> <board>" lines, learnt when a board is kept
+# dtbs/board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
+# U-Boot scripts use (shipped, never written here)
 board_by_adc() {
 	case "$1" in ""|*[!0-9]*) return ;; esac
 	[ -f $BOARD_IDS ] && tr -d '\r' < $BOARD_IDS | awk -v a="$1" '
 		/^[ \t]*(#|$)/ { next }
-		$1 - a <= 40 && a - $1 <= 40 { print $2; exit }'
-}
-board_learn() {	# board_learn <adc> <board>
-	case "$1" in ""|*[!0-9]*) return ;; esac
-	{
-		[ -f $BOARD_IDS ] && tr -d '\r' < $BOARD_IDS |
-			awk -v a="$1" '/^[ \t]*(#|$)/ { print; next } !($1 - a <= 40 && a - $1 <= 40)'
-		echo "$1 $2"
-	} > /tmp/board-ids.txt
-	cp /tmp/board-ids.txt $BOARD_IDS && sync
-	log "board: learnt ADC $1 = $2"
+		$1 ~ /^[0-9]+-[0-9]+$/ {
+			split($1, r, "-")
+			if (a >= r[1] + 0 && a <= r[2] + 0) { print $2; exit }
+		}'
 }
 
 # board_keep <family>[:<variant>]: into config.txt (U-Boot starts it from
-# the next power on) and board-ids.txt
+# the next power on)
 board_keep() {
 	f=${1%%:*} v=""
 	case "$1" in *:*) v=${1#*:} ;; esac
 	config_set board "$f"
 	config_set variant "$v"
-	board_learn "$(board_adc)" "$1"
 }
 
 # The family of rk3326-r36s.dtb, what U-Boot starts with board=auto
@@ -780,16 +773,16 @@ board_auto() {
 	cur=$(board_current) cfg=$(board_config) adc=$(board_adc) id=$(panel_hwid)
 	log "board: $cur (config.txt board=$cfg), board ID ADC ${adc:-?}, panel id ${id:-unknown}"
 	[ "$cfg" = auto ] || return 0
-	# a board learnt for this resistor
+	# Search the boards when the resistor names another one (tried first)
+	# or the panel does not answer at all (most likely another board). A
+	# range in board-ids.txt only says where to start: resistor values are
+	# shared by boards of different makers (Arch R: 140-190 R36S original,
+	# probably the Soysauce too; 490-540 clones; RG351V 515), so a board is
+	# only kept when its panel answers.
 	known=$(board_by_adc "$adc")
-	if [ -n "$known" ] && [ "$known" != "$cur" ]; then
-		log "board: ADC $adc is $known (board-ids.txt), switching to it"
-		board_keep "$known"
-		board_kexec saved
-		return 0
-	fi
-	# the panel does not answer: most likely another board, try them
-	case "$id" in ""|none|unknown) ;; *) return 0 ;; esac
+	[ "$known" = "$cur" ] && known=""
+	case "$id" in ""|none|unknown) mute=yes ;; *) mute=no ;; esac
+	[ -n "$known" ] || [ $mute = yes ] || return 0
 	if [ -f $BOARD_SEARCH ]; then
 		# the last search stopped half way (a board that could not even
 		# read the card, then a power cycle): no endless searching
@@ -798,9 +791,13 @@ board_auto() {
 		board_keep "$(board_default)"
 		return 0
 	fi
-	first=$(board_list | grep -vxF "$cur" | head -n 1)
+	first=${known:-$(board_list | grep -vxF "$cur" | head -n 1)}
 	[ -n "$first" ] || return 0
-	log "board: the panel does not answer on $cur, searching the boards"
+	if [ -n "$known" ]; then
+		log "board: ADC $adc is $known in board-ids.txt, searching the boards from it"
+	else
+		log "board: the panel does not answer on $cur, searching the boards"
+	fi
 	echo "$first" > $BOARD_SEARCH && sync
 	board_kexec "$first" "$first"
 }
@@ -850,10 +847,11 @@ board_try() {
 			printf '\033[2J\033[H' | tty1
 			splash
 			return ;;
-		$K_B | $K_ESC) break ;;
+		$K_B | $K_ESC) log "board: B pressed, back to the previous board"; break ;;
 		timeout) t=$((t - 1)) ;;
 		esac
 	done
+	[ $t -gt 0 ] || log "board: no answer in 10 s, back to the previous board"
 	board_kexec saved
 }
 

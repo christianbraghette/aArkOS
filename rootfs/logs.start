@@ -42,6 +42,10 @@ state() {
 	echo "--- gpio"; cat /sys/kernel/debug/gpio 2>&1
 	echo "--- storage"; cat /proc/partitions; df -h /boot /data /roms 2>&1
 	echo "--- services"; rc-status -a 2>&1
+	echo "--- sound"; cat /proc/asound/cards 2>&1
+	amixer sget 'Playback Mux' 2>&1 | tail -n 2; amixer sget Master 2>&1 | tail -n 2
+	echo "--- battery, charger"
+	for p in /sys/class/power_supply/*; do echo "$p:"; sed 's/^/  /' "$p/uevent" 2>&1; done
 	echo "--- memory, swap (zram)"; free -m; cat /proc/swaps
 	echo "--- settings (r36s-settings)"; r36s-settings list 2>&1
 	echo "--- processes on tty1"; ps -o pid,ppid,stat,tty,comm 2>&1 | awk 'NR == 1 || $4 ~ /tty1/'

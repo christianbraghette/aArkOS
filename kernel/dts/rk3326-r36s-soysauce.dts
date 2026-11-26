@@ -25,6 +25,9 @@
 	compatible = "gameconsole,soysauce", "gameconsole,r36s", "rockchip,rk3326";
 	/* board family, read by the firmware (recovery > Board, config.txt board=) */
 	r36s,board = "soysauce";
+	/* where the speaker is: "spk" RK817 SPKO, "hp" behind the headphone
+	 * output (the system menu sets the codec's output from it) */
+	r36s,speaker = "hp";
 
 	aliases {
 		mmc0 = &sdmmc;	/* TF1: boot / system card */
@@ -652,6 +655,23 @@
 		gpios = <RK_PC1 GPIO_ACTIVE_HIGH>;
 		output-low;
 		line-name = "amux_en";
+	};
+};
+
+&gpio3 {
+	/*
+	 * Panel standby (STBYB) held high, out of standby. The Y3506 V06
+	 * boards (2026) have a panel with this line on gpio3 PB7 (factory
+	 * "stbyb-gpios", active high); without it the panel stays dark (Arch R
+	 * changelog 2026-11). Unused on V03-V05 (their buttons stop at PB6),
+	 * so it is set on every Soysauce board: the variant could not be
+	 * recognised anyway (same board ID).
+	 */
+	panel-stbyb-hog {
+		gpio-hog;
+		gpios = <RK_PB7 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "panel_stbyb";
 	};
 };
 

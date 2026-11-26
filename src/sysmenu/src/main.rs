@@ -35,6 +35,7 @@
 //!                                 game: entry 3 = Save (default), 4 = Load,
 //!                                 <slot> 0-3 chosen
 
+mod audio;
 mod clock;
 mod cmd;
 mod display;
@@ -673,6 +674,8 @@ fn main() {
     }
 
     install_signals();
+    // speaker / headphones: the codec's output follows the jack
+    audio::start();
     let store = Store::open();
     let style = match Style::load(store.values.font) {
         Ok(s) => s,

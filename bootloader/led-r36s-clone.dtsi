@@ -9,8 +9,8 @@
  * The LED wiring differs between R36S boards (docs/boards.md): the blue
  * LED is on gpio0 PA0 on the clone and the Soysauce boards, so this is the
  * boot LED of every image (build.sh UBOOT_LED=r36s-clone). The original
- * board's bicolor LED (gpio2 PB5) is lit by the boot command instead, only
- * with board=original in config.txt (bootloader/rk3326-handheld_defconfig).
+ * board's bicolor LED (gpio2 PB5) is set green by the boot command instead,
+ * for that board only (bootloader/rk3326-handheld_defconfig).
  *
  * CONFIG_LED_BOOT turns the blue LED on as soon as U-Boot proper starts
  * (board_r), before it reads the SD card: the device is alive. It stays on
