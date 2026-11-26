@@ -87,6 +87,8 @@ pub enum After {
     SaveState(i32),
     LoadState(i32),
     QuitGame,
+    /// restart the game (RetroArch RESET)
+    Reset,
     /// RetroArch's own menu over the game (Options, RetroArch settings)
     MenuToggle,
     /// RetroArch without a game (RetroArch settings over Home, C9)
@@ -401,6 +403,14 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
         (After::QuitGame, Some(p)) => {
             log::log(STAGE, "menu closed: quit game");
             retroarch::quit(p);
+        }
+        (After::Reset, Some(_)) => {
+            log::log(STAGE, "menu closed: reset");
+            // RetroArch may ask for RESET twice (as for QUIT, a "press again"
+            // setting): send it twice, apart; a second reset changes nothing
+            log_send("RESET", retroarch::send("RESET"));
+            std::thread::sleep(Duration::from_millis(150));
+            log_send("RESET", retroarch::send("RESET"));
         }
         (After::MenuToggle, Some(_)) => {
             log::log(STAGE, "menu closed: RetroArch menu");

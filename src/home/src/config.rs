@@ -40,8 +40,4 @@ impl Config {
         self.home_dir.join("home.state")
     }
 
-    /// The system menu daemon's command FIFO (contract C7)
-    pub fn sysmenu_cmd(&self) -> PathBuf {
-        self.run.join("sysmenu.cmd")
-    }
 }

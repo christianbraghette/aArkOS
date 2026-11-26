@@ -18,11 +18,8 @@
 #     Home (Home paused): A, LEFT -> brightness=85
 #   osd: VOL+ outside a menu pauses Home briefly (the pop-up), then
 #     resumes it; volume=50
-#   home row: Home's Settings row (the last one: UP from the first row,
-#     Home's lists wrap) + A -> Home stays up, Settings opens over it (C7):
-#     A, RIGHT -> brightness=90
 # Frames: quick-menu-home, -menu, -menu-changed, -settings, -display,
-#   -settings-c7, -volume, -settings-home.
+#   -settings-c7, -volume.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
 #   - quick menu rows: Brightness, Volume, Settings, Power; it opens on
@@ -34,7 +31,6 @@
 GO_VOLUME="$DOWN"
 GO_SETTINGS="$DOWN $DOWN"
 WRAP="$(repeat 4 $DOWN)"
-HOME_GO_SETTINGS="$UP"
 
 setup
 start_sysmenu
@@ -111,23 +107,6 @@ wait_for '! paused $APP' 4
 check "osd: $WHO resumed after the pop-up" '! paused $APP'
 check_setting "osd: VOL+" volume 50
 close_menus $APP
-
-# --- Home's Settings row (last: on a Home without it, A may launch something)
-if [ "$WHO" = Home ]; then
-	keys $HOME_GO_SETTINGS $A; sleep 2
-	if alive $APP && paused $APP; then
-		echo "PASS home row: Settings opens over Home"
-		grab settings-home
-		keys $A; sleep 1.5
-		keys $RIGHT; sleep 0.5
-		close_menus $APP
-		check_setting "home row: Settings works" brightness 90
-	else
-		echo "FAIL home row: Settings opens over Home (Home $(alive $APP && echo running || echo exited), launch file: $(cat /run/r36s/launch 2>/dev/null || echo none))"
-	fi
-else
-	echo "SKIP home row: aarkos-home not built"
-fi
 
 dump $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log /tmp/home.log
 finish

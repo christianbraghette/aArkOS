@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The lists Home shows and the navigation between them:
 //!
-//!   main     Recently played (if any), the systems that have games (with
-//!            their number of games), then Settings (drawn by the system
-//!            menu daemon, contract C7)
+//!   main     Recently played (if any), then the systems that have games
+//!            (with their number of games)
 //!   recents  the recently played games, with their system
 //!   system   the folders (first) and games of /roms/<folder>, and so on
 //!            down the folders
 //!
-//! Power and RetroArch's own menu are reached from the FN menu and Settings,
+//! Settings, Power and RetroArch's own menu are reached from the FN menu,
 //! so Home has no entries for them.
 
 use std::path::PathBuf;
@@ -40,15 +39,6 @@ pub enum ListKey {
 pub enum Action {
     Open(ListKey),
     Launch(Launch),
-    /// ask the system menu daemon to open Settings over Home
-    Settings,
-}
-
-/// What Home has to do after a button press
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Request {
-    Launch(Launch),
-    Settings,
 }
 
 /// A sign at the right end of a row
@@ -68,13 +58,11 @@ pub struct Entry {
     pub detail: String,
     pub mark: Mark,
     pub action: Action,
-    /// a separator line above the row (Settings, apart from the games)
-    pub separator: bool,
 }
 
 impl Entry {
     fn new(label: impl Into<String>, detail: impl Into<String>, mark: Mark, action: Action) -> Entry {
-        Entry { label: label.into(), detail: detail.into(), mark, action, separator: false }
+        Entry { label: label.into(), detail: detail.into(), mark, action }
     }
 }
 
@@ -193,9 +181,6 @@ impl Library {
                         "then restart.".into(),
                     ];
                 }
-                let mut settings = Entry::new("Settings", "", Mark::Folder, Action::Settings);
-                settings.separator = true;
-                entries.push(settings);
             }
             ListKey::Recents => {
                 title = "Recently played".into();
@@ -295,7 +280,8 @@ impl Nav {
     }
 
     /// Act on a button; Some when Home has something to do beyond redrawing
-    pub fn press(&mut self, lib: &Library, code: u16) -> Option<Request> {
+    /// What to launch, if the press asks for it
+    pub fn press(&mut self, lib: &Library, code: u16) -> Option<Launch> {
         let p = self.page_mut();
         let n = p.entries.len();
         let rows = p.rows();
@@ -324,8 +310,7 @@ impl Nav {
             }
             input::BTN_A => match p.selected().map(|e| e.action.clone()) {
                 Some(Action::Open(k)) => self.stack.push(lib.page(&k)),
-                Some(Action::Launch(l)) => return Some(Request::Launch(l)),
-                Some(Action::Settings) => return Some(Request::Settings),
+                Some(Action::Launch(l)) => return Some(l),
                 None => {}
             },
             input::BTN_B if self.stack.len() > 1 => {
@@ -373,9 +358,8 @@ mod tests {
         let lib = Library::load(cfg());
         let mut nav = Nav::new(&lib);
         let labels: Vec<&str> = nav.page().entries.iter().map(|e| e.label.as_str()).collect();
-        assert_eq!(labels, ["Game Boy Advance", "Settings"]);
+        assert_eq!(labels, ["Game Boy Advance"]);
         assert_eq!(nav.page().entries[0].detail, "3");
-        assert!(nav.page().entries[1].separator);
         assert!(nav.press(&lib, input::BTN_A).is_none());
         let labels: Vec<&str> = nav.page().entries.iter().map(|e| e.label.as_str()).collect();
         assert_eq!(labels, ["Sub", "a", "B"]);
@@ -387,17 +371,12 @@ mod tests {
         let mut nav = Nav::new(&lib);
         nav.restore(&lib, &persist::load_positions(&cfg().state()));
         assert_eq!(nav.stack.len(), 2);
-        let Some(Request::Launch(l)) = nav.press(&lib, input::BTN_A) else { panic!("no launch") };
+        let Some(l) = nav.press(&lib, input::BTN_A) else { panic!("no launch") };
         assert_eq!(l, Launch::Game { core: "mgba".into(), rom: roms.join("gba/B.gba") });
         persist::write_launch(&cfg().run, &l).unwrap();
         let line = fs::read(t.join("run/launch")).unwrap();
         assert_eq!(line, format!("game\tmgba\t{}\n", roms.join("gba/B.gba").display()).into_bytes());
 
-        // the last row asks for Settings, Home launches nothing
-        let lib = Library::load(cfg());
-        let mut nav = Nav::new(&lib);
-        nav.press(&lib, input::BTN_UP);
-        assert_eq!(nav.press(&lib, input::BTN_A), Some(Request::Settings));
         let _ = fs::remove_dir_all(&t);
     }
 }

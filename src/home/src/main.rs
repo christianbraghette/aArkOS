@@ -2,7 +2,7 @@
 //! aarkos-home: the aArkOS home screen, the first thing shown at power on.
 //!
 //! A launcher in the spirit of MinUI: Recently played, the systems that
-//! have games, their folders and games, and Settings. It owns the display
+//! have games, their folders and games. It owns the display
 //! (DRM master on tty1) and the d-pad does everything:
 //!
 //!   UP / DOWN               move (held: repeat)
@@ -12,8 +12,8 @@
 //!   B                       back
 //!
 //! FN belongs to the system menu (r36s-sysmenu), which pauses Home and
-//! draws over it; the volume keys too. Home ignores both. Settings is the
-//! daemon's as well: Home asks for it through /run/r36s/sysmenu.cmd (C7).
+//! draws over it (Settings and Power are there too); the volume keys too.
+//! Home ignores both.
 //!
 //! Launching (contract C2, docs/plan-home-ui.md): Home writes one line to
 //! /run/r36s/launch and exits with 0; the frontend runs it and then starts
@@ -28,7 +28,7 @@
 //!   aarkos-home --preview <out.ppm> [keys]    no display, no buttons: the
 //!       screen after the comma-separated keys (up, down, left, right, a,
 //!       b, x, y, l1, r1, l2, r2, start, select) as a 640x480 PPM; a launch
-//!       or a Settings request is printed instead of done
+//!       is printed instead of done
 //!
 //! Environment (tests, previews): AARKOS_ROMS, AARKOS_SYSTEMS,
 //! AARKOS_HOME_DIR, AARKOS_RUN (config.rs), AARKOS_SETTINGS
@@ -42,10 +42,8 @@ mod persist;
 mod view;
 
 use std::ffi::c_int;
-use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -55,7 +53,7 @@ use ui::kms::Output;
 use ui::log::log;
 
 use config::Config;
-use lists::{Library, Nav, Request};
+use lists::{Library, Nav};
 use persist::Launch;
 use view::View;
 
@@ -69,8 +67,6 @@ const POLL_MS: i32 = 250;
 // Linux signal numbers (the same on arm64 and x86_64)
 const SIGUSR1: c_int = 10;
 const SIGUSR2: c_int = 12;
-/// open(2) flag (the same on arm64 and x86_64)
-const O_NONBLOCK: i32 = 0o4000;
 
 /// Set by the signal handler, read by the main loop (all a handler may
 /// safely do is store to an atomic)
@@ -124,14 +120,6 @@ fn save_position(lib: &Library, nav: &Nav) {
 fn launch(lib: &Library, nav: &Nav, l: &Launch) -> io::Result<()> {
     save_position(lib, nav);
     persist::write_launch(&lib.cfg.run, l)
-}
-
-/// Ask the system menu daemon to open Settings over Home (contract C7).
-/// Non-blocking: with no reader (the daemon is not running) the open fails
-/// with ENXIO instead of hanging Home.
-fn open_settings(lib: &Library) -> io::Result<()> {
-    let mut f = OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(lib.cfg.sysmenu_cmd())?;
-    f.write_all(b"settings\n")
 }
 
 fn run() -> i32 {
@@ -208,7 +196,7 @@ fn run() -> i32 {
                 error = None;
                 dirty = true;
                 match nav.press(&lib, k) {
-                    Some(Request::Launch(l)) => match launch(&lib, &nav, &l) {
+                    Some(l) => match launch(&lib, &nav, &l) {
                         Ok(()) => {
                             log(STAGE, &format!("launch {}", describe(&l)));
                             return 0;
@@ -218,12 +206,6 @@ fn run() -> i32 {
                             error = Some(format!("Cannot start it: {e}"));
                         }
                     },
-                    Some(Request::Settings) => {
-                        if let Err(e) = open_settings(&lib) {
-                            log(STAGE, &format!("cannot ask the system menu for Settings: {e}"));
-                            error = Some("System menu not running".into());
-                        }
-                    }
                     None => {}
                 }
             }
@@ -251,18 +233,16 @@ fn key_code(name: &str) -> Option<u16> {
     })
 }
 
-/// The screen after `keys`, into a PPM file; launches and Settings
-/// requests are printed
+/// The screen after `keys`, into a PPM file; launches are printed
 fn preview(path: &str, keys: &str) -> Result<(), String> {
     let (lib, mut nav) = start(Config::from_env());
     for k in keys.split(',').filter(|k| !k.trim().is_empty()) {
         let code = key_code(k).ok_or_else(|| format!("unknown key \"{k}\""))?;
         match nav.press(&lib, code) {
-            Some(Request::Launch(l)) => {
+            Some(l) => {
                 let line = l.line().unwrap_or_default();
                 println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
             }
-            Some(Request::Settings) => println!("settings"),
             None => {}
         }
     }

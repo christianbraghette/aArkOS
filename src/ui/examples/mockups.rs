@@ -65,9 +65,6 @@ fn home(bg: &Canvas, s: &mut Style) -> Canvas {
         row(&mut c, s, y, l, v, i == 1);
         y += w::ROW_STEP;
     }
-    y += 12;
-    w::separator(&mut c, 28, y - 8, W - 56);
-    row(&mut c, s, y, "Settings", Value::Arrow, false);
     w::footer(&mut c, s, "5 systems", LAVENDER, &[("A", "open")]);
     c
 }
@@ -135,7 +132,7 @@ fn game_menu(s: &mut Style) -> Canvas {
     w::row(&mut c, s, lx, y, lw, w::PILL, "Volume", Value::Slider(60), false);
     y += 42;
     w::separator(&mut c, lx + 12, y - 5, lw - 24);
-    for (i, it) in ["Continue", "Save", "Load", "Options"].iter().enumerate() {
+    for (i, it) in ["Continue", "Save", "Load", "Options", "Reset", "Quit game"].iter().enumerate() {
         w::row(&mut c, s, lx, y, lw, w::PILL, it, Value::None, i == 1);
         y += 36;
     }
@@ -144,8 +141,6 @@ fn game_menu(s: &mut Style) -> Canvas {
     w::row(&mut c, s, lx, y, lw, w::PILL, "Settings", Value::Arrow, false);
     y += 36;
     w::row(&mut c, s, lx, y, lw, w::PILL, "Power", Value::Arrow, false);
-    y += 36;
-    w::row(&mut c, s, lx, y, lw, w::PILL, "Quit game", Value::None, false);
     // slot preview (right), shown on Save / Load
     let (px, py, pw, ph) = (300, 62, 320, 240);
     c.rrect(px - 3, py - 3, pw + 6, ph + 6, 6, PURPLE);

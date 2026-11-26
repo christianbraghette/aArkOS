@@ -30,22 +30,24 @@ pub enum Item {
     Save,
     Load,
     Options,
+    Reset,
+    QuitGame,
     Settings,
     Power,
-    QuitGame,
 }
 
 const QUICK: [Item; 4] = [Item::Brightness, Item::Volume, Item::Settings, Item::Power];
-const GAME: [Item; 9] = [
+const GAME: [Item; 10] = [
     Item::Brightness,
     Item::Volume,
     Item::Continue,
     Item::Save,
     Item::Load,
     Item::Options,
+    Item::Reset,
+    Item::QuitGame,
     Item::Settings,
     Item::Power,
-    Item::QuitGame,
 ];
 
 impl Item {
@@ -57,6 +59,7 @@ impl Item {
             Item::Save => "Save",
             Item::Load => "Load",
             Item::Options => "Options",
+            Item::Reset => "Reset",
             Item::Settings => "Settings",
             Item::Power => "Power",
             Item::QuitGame => "Quit game",
@@ -221,7 +224,8 @@ pub fn now_secs() -> i64 {
 pub struct Menu {
     pub items: &'static [Item],
     pub sel: usize,
-    /// Quit game waits for a second A
+    /// Reset / Quit game wait for a second A on the selected entry (any
+    /// other key clears it, moving too)
     pub confirm: bool,
     /// message in the footer (game menu), with its colour
     pub note: Option<(String, u32)>,
@@ -295,8 +299,14 @@ fn draw_game(c: &mut Canvas, s: &mut Style, m: &mut Menu, v: &Settings) {
     w::row(c, s, lx, y, lw, w::PILL, "Volume", Value::Slider(v.volume), sel == Item::Volume);
     y += 42;
     w::separator(c, lx + 12, y - 5, lw - 24);
-    for it in [Item::Continue, Item::Save, Item::Load, Item::Options] {
-        w::row(c, s, lx, y, lw, w::PILL, it.label(), Value::None, sel == it);
+    for it in [Item::Continue, Item::Save, Item::Load, Item::Options, Item::Reset, Item::QuitGame] {
+        let asking = confirm && sel == it;
+        let label = match it {
+            Item::Reset if asking => "Reset?",
+            Item::QuitGame if asking => "Quit game?",
+            _ => it.label(),
+        };
+        w::row(c, s, lx, y, lw, w::PILL, label, Value::None, sel == it);
         y += 36;
     }
     y += 6;
@@ -304,9 +314,6 @@ fn draw_game(c: &mut Canvas, s: &mut Style, m: &mut Menu, v: &Settings) {
     w::row(c, s, lx, y, lw, w::PILL, "Settings", Value::Arrow, sel == Item::Settings);
     y += 36;
     w::row(c, s, lx, y, lw, w::PILL, "Power", Value::Arrow, sel == Item::Power);
-    y += 36;
-    let quit = if confirm { "Quit game?" } else { Item::QuitGame.label() };
-    w::row(c, s, lx, y, lw, w::PILL, quit, Value::None, sel == Item::QuitGame);
 
     // slot preview, only on Save / Load
     let slot = match sel {
@@ -360,6 +367,7 @@ fn draw_game(c: &mut Canvas, s: &mut Style, m: &mut Menu, v: &Settings) {
     };
     let (left, col) = match (&note, confirm) {
         (Some((t, col)), _) => (t.as_str(), *col),
+        (None, true) if sel == Item::Reset => ("Press A again to reset", GOLD),
         (None, true) => ("Press A again to quit", GOLD),
         (None, false) => ("", LAVENDER),
     };
@@ -437,6 +445,12 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, game: Option<&Game>) -> After {
                     }
                 }
                 Item::Options => return After::MenuToggle,
+                Item::Reset => {
+                    if m.confirm {
+                        return After::Reset;
+                    }
+                    m.confirm = true;
+                }
                 Item::QuitGame => {
                     if m.confirm {
                         return After::QuitGame;

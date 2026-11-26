@@ -21,8 +21,6 @@ use crate::lists::{Action, ListKey, Mark, Nav, LIST_ROWS};
 
 /// Left edge of the rows (mockups: 12, full width W - 24)
 const ROW_X: i32 = 12;
-/// Extra space above a row with a separator (Settings on the main list)
-const SEP_GAP: i32 = 12;
 /// Width the rows give up to the scroll bar
 const SCROLLBAR: i32 = 12;
 
@@ -99,10 +97,6 @@ pub fn draw(c: &mut Canvas, nav: &Nav, v: &mut View, error: Option<&str>) {
     for i in page.top..(page.top + rows).min(n) {
         let e = &page.entries[i];
         let sel = i == page.sel;
-        if e.separator && i > page.top {
-            y += SEP_GAP;
-            w::separator(c, ROW_X + 16, y - 8, rw - 32);
-        }
         let padded;
         let value = match (e.mark, e.detail.as_str()) {
             (Mark::Folder, "") => Value::Arrow,
@@ -145,7 +139,7 @@ pub fn draw(c: &mut Canvas, nav: &Nav, v: &mut View, error: Option<&str>) {
     };
     let mut hints: Vec<(&str, &str)> = Vec::new();
     match page.selected().map(|e| (&e.action, e.mark)) {
-        Some((Action::Open(_) | Action::Settings, _)) => hints.push(("A", "open")),
+        Some((Action::Open(_), _)) => hints.push(("A", "open")),
         Some((Action::Launch(_), Mark::Resume)) => hints.push(("A", "resume")),
         Some((Action::Launch(_), _)) => hints.push(("A", "play")),
         None => {}
@@ -159,7 +153,5 @@ pub fn draw(c: &mut Canvas, nav: &Nav, v: &mut View, error: Option<&str>) {
     }
 }
 
-// the list (with one separator) fits above the footer on a 640x480 screen
-const _: () = assert!(
-    w::TOP + LIST_ROWS as i32 * w::ROW_STEP - (w::ROW_STEP - w::ROW) + SEP_GAP <= 480 - w::FOOTER - 4
-);
+// the list fits above the footer on a 640x480 screen
+const _: () = assert!(w::TOP + LIST_ROWS as i32 * w::ROW_STEP - (w::ROW_STEP - w::ROW) <= 480 - w::FOOTER - 4);

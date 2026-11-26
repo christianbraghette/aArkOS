@@ -22,6 +22,7 @@
 #         slot 2 PNG is pure green 00ff00: counted in the scanout); A ->
 #         LOAD_STATE_SLOT 2
 #   options: Options -> MENU_TOGGLE (fakera's "RGUI" opens)
+#   reset: Reset asks for a second A, then RESET twice, the game goes on
 #   emulation: Settings > Emulation > RetroArch settings in a game ->
 #         MENU_TOGGLE too (C9)
 #   quit: Quit game -> QUIT alone in its read, fakera exits 0 and writes
@@ -32,7 +33,7 @@
 #
 # ASSUMPTIONS on agent B's menu (adjust the variables below when merging):
 #   - rows with a game, top to bottom (mockup 04): Brightness, Volume,
-#     Continue, Save, Load, Options, Settings, Power, Quit game; the menu
+#     Continue, Save, Load, Options, Reset, Quit game, Settings, Power; the menu
 #     opens on Continue; Load starts on the newest state (Resume left of
 #     slot 0);
 #   - Settings rows: Display, Sound, System, Emulation, About (opens on
@@ -48,8 +49,9 @@ GO_VOLUME="544"                    # UP x1 from Continue to Volume
 GO_SAVE="$(repeat 1 545)"          # DOWN x1 to Save
 GO_LOAD="$(repeat 2 545)"          # DOWN x2 to Load
 GO_OPTIONS="$(repeat 3 545)"       # DOWN x3 to Options
-GO_SETTINGS="$(repeat 4 545)"      # DOWN x4 to Settings
-GO_QUIT="$(repeat 6 545)"          # DOWN x6 to Quit game (after Power)
+GO_RESET="$(repeat 4 545)"         # DOWN x4 to Reset
+GO_SETTINGS="$(repeat 6 545)"      # DOWN x6 to Settings (after Quit game)
+GO_QUIT="$(repeat 5 545)"          # DOWN x5 to Quit game (after Reset)
 GO_EMULATION="$(repeat 3 545)"     # in Settings: DOWN x3 to Emulation
 SLOT2="547 547"                    # RIGHT x2: Save starts on the current slot 0 -> slot 2
 LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved
@@ -142,6 +144,17 @@ check "options: RetroArch menu open" 'tail -n 3 /tmp/ra-events | grep -q "menu o
 grab options
 close_menus $RA
 leave_rgui
+
+# --- Reset: a second A confirms; RESET sent (twice: RetroArch may want a
+# second press, as for QUIT), the game keeps running
+n=$(nlines /tmp/ra-cmds)
+keys $FN; sleep 1
+keys $GO_RESET 305; sleep 0.5
+check "reset: first A only asks (nothing sent)" '[ -z "$(cmds_since $n)" ] && paused $RA'
+keys 305
+wait_for '[ "$(cmds_since $n | grep -c RESET)" -ge 2 ]' 5
+check "reset: RESET sent twice" '[ "$(cmds_since $n | cut -d" " -f3- | tr "\n" " ")" = "RESET RESET " ]'
+check "reset: game running" 'alive $RA && ! paused $RA'
 
 # --- Settings > Emulation > RetroArch settings, in a game (C9: MENU_TOGGLE)
 n=$(nlines /tmp/ra-cmds)
