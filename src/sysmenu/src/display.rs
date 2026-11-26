@@ -5,8 +5,9 @@
 //! program on screen (Home, RetroArch) gets connector + CRTC + primary
 //! plane as a DRM lease through /run/r36s/display.sock (contract C10); the
 //! menus go on the overlay plane and the volume pop-up on the cursor plane,
-//! which the daemon keeps. Between leases the daemon shows NIGHT on the
-//! primary plane, or the boot splash when the system is going down.
+//! which the daemon keeps. Between leases the daemon shows the boot splash
+//! on the primary plane (at boot until Home, while a game starts, when
+//! going down); NIGHT if the splash can't be read.
 //!
 //! Borrow mode (no master, or a card without those planes, as QEMU's
 //! bochs): the Phase 2 way, tty1 paused and its frame borrowed
@@ -47,8 +48,8 @@ pub struct Leases {
     ep_cmds: Option<OwnedFd>,
     /// the pop-up is on the cursor plane until then
     popup_until: Option<Instant>,
-    /// no lease granted yet: the boot splash stays on screen until Home
-    booting: bool,
+    /// the screen between leases (the splash), loaded once
+    idle: Canvas,
 }
 
 /// Who draws where: see the module notes
@@ -119,11 +120,11 @@ fn send_fd(s: &UnixStream, b: u8, fd: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-/// The screen between leases: NIGHT, or the splash while booting (until
-/// the first lease: Home) and when going down
-fn idle_frame(w: i32, h: i32, booting: bool) -> Canvas {
+/// The screen between leases: the boot splash (at boot until Home, while a
+/// game starts, when going down), NIGHT if it can't be read
+fn idle_frame(w: i32, h: i32) -> Canvas {
     let mut c = Canvas::new(w, h);
-    match (booting || crate::going_down()).then(crate::splash).flatten() {
+    match crate::splash() {
         Some(img) => c.blit_scaled(&img, 0, 0, w, h),
         None => c.clear(NIGHT),
     }
@@ -153,14 +154,14 @@ impl Leases {
         let ep = epoll().map_err(|e| e.to_string())?;
         ep_ctl(&ep, libc::EPOLL_CTL_ADD, listener.as_raw_fd());
         log::log(STAGE, &format!("display: lease mode (planes overlay {ov}, cursor {cur})"));
-        let mut l = Leases { master, listener, conns: Vec::new(), ep, ep_cmds: None, popup_until: None, booting: true };
+        let mut l = Leases { master, listener, conns: Vec::new(), ep, ep_cmds: None, popup_until: None, idle: Canvas::new(0, 0) };
+        l.idle = idle_frame(l.master.w, l.master.h);
         l.show_idle();
         Ok(l)
     }
 
     fn show_idle(&mut self) {
-        let c = idle_frame(self.master.w, self.master.h, self.booting);
-        if let Err(e) = self.master.show_frame(&c) {
+        if let Err(e) = self.master.show_frame(&self.idle) {
             log::log(STAGE, &format!("display: cannot show the idle frame: {e}"));
         }
     }
@@ -189,7 +190,6 @@ impl Leases {
             Ok((fd, id)) => match send_fd(&self.conns[i].s, b'L', fd.as_raw_fd()) {
                 Ok(()) => {
                     self.conns[i].lessee = Some(id);
-                    self.booting = false;
                     log::log(STAGE, &format!("display: lease {id} granted to pid {pid}"));
                 }
                 Err(e) => {
@@ -327,6 +327,22 @@ impl Display {
 
     /// The system goes down: no more leases, the splash on screen. False
     /// in borrow mode.
+    /// Cover the screen with the splash on the overlay plane at once, over a
+    /// game that is still quitting (it saves its state first). False in
+    /// borrow mode.
+    pub fn cover(&mut self) -> bool {
+        let Some(l) = &mut self.leases else { return false };
+        let _ = l.master.hide(Plane::Cursor);
+        l.popup_until = None;
+        match l.master.show(Plane::Overlay, &l.idle, 0, 0) {
+            Ok(()) => true,
+            Err(e) => {
+                log::log(STAGE, &format!("display: cannot cover the screen: {e}"));
+                false
+            }
+        }
+    }
+
     pub fn splash(&mut self) -> bool {
         let Some(l) = &mut self.leases else { return false };
         l.revoke("going down");

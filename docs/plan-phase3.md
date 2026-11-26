@@ -47,10 +47,14 @@ of write-combined memory with the CPU.
   revokes the lease (DRM_IOCTL_MODE_REVOKE_LEASE).
 - **One lease at a time.** A new request revokes the current one first: a
   stuck client can't keep the screen.
-- **Between leases** the daemon shows a NIGHT frame on the primary plane
-  (never a frozen old frame, never the text console). When the system is
-  going down it shows the boot splash
-  (`/usr/share/r36s/splash.ppm`).
+- **Between leases** the daemon shows the boot splash
+  (`/usr/share/r36s/splash.ppm`) on the primary plane: at boot until Home,
+  while a game starts, and when going down. It falls back to NIGHT if the
+  splash can't be read. Never a frozen old frame, never the text console.
+  (First NIGHT; changed after the device test, where blue showed between
+  Home and a game.)
+- **Power off / reboot from a game:** the splash goes on the overlay plane
+  at once, over the game while it quits and saves its state.
 
 **C11: lease clients.**
 - `ui::lease::card_from_env() -> Option<std::fs::File>`: if

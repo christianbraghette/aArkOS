@@ -9,7 +9,9 @@
 # Checks:
 #   daemon: logs "display: lease mode (...)" (else one FAIL and the end),
 #     holds DRM master (debugfs clients), /run/r36s/display.sock mode 0600
-#   idle: before any lease the primary plane shows the daemon's NIGHT frame
+#   idle: before any lease the primary plane shows the daemon's idle frame:
+#     the boot splash on the device; NIGHT here (the harness ships no
+#     /usr/share/r36s/splash.ppm, so the daemon's fallback is what is seen)
 #   grant: client A (drmapp as lease-a, lease fd read natively) gets "L" +
 #     fd, flips with no failure, its fb is on the primary plane; a grant
 #     is logged

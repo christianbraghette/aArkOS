@@ -424,6 +424,8 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
                 show_splash(&mut sys.disp);
             }
             if let Some(p) = game {
+                // the splash at once, over the game while it quits
+                sys.disp.cover();
                 // RetroArch writes the auto save state, the game resumes from it
                 log::log(STAGE, "quit game first");
                 if retroarch::quit_and_wait(p) {
@@ -434,6 +436,7 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
                         &format!("RetroArch did not quit within {} s", retroarch::QUIT_TIMEOUT.as_secs()),
                     );
                 }
+                show_splash(&mut sys.disp);
             }
             let _ = Command::new("/bin/sh").arg("-c").arg(cmd).spawn();
         }
