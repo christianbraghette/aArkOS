@@ -5,9 +5,10 @@
 #   ui       shared library: drawing, fonts, input, KMS, system status
 #   sysmenu  the system menu (FN), r36s-sysmenu
 #   home     the home screen (launcher), aarkos-home
+#   leaserun runs a command with a DRM lease from r36s-sysmenu, aarkos-lease-run
 [workspace]
 resolver = "2"
-members = ["ui", "sysmenu", "home"]
+members = ["ui", "sysmenu", "home", "leaserun"]
 
 [workspace.package]
 version = "0.1.0"

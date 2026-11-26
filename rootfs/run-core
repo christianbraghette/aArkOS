@@ -20,4 +20,8 @@ mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
 [ -f "$cfg" ] || { mkdir -p "${cfg%/*}" && cp /usr/share/r36s/retroarch.cfg "$cfg"; }
 echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"
 [ $# -gt 0 ] && set -- -L "/usr/lib/libretro/${1}_libretro.so" "$2"
-exec retroarch --verbose --appendconfig /usr/share/r36s/retroarch-aarkos.cfg "$@" >>"$log" 2>&1
+# The display: a DRM lease from r36s-sysmenu (src/leaserun) when the helper
+# is there; RetroArch gets it through libaarkos-lease.so
+LEASE=/usr/bin/aarkos-lease-run
+[ -x $LEASE ] || LEASE=
+exec $LEASE retroarch --verbose --appendconfig /usr/share/r36s/retroarch-aarkos.cfg "$@" >>"$log" 2>&1
