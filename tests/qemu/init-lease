@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# display: vkms
+# QEMU scenario: r36s-sysmenu as display owner and lease server (contract
+# C10 in docs/plan-phase3.md). The clients get their lease from /leaseget
+# (leaseget.c: a raw C10 client, no fallback), so this tests the daemon
+# alone; aarkos-lease-run (C11) is tested in init-lease-home.
+#
+# Checks:
+#   daemon: logs "display: lease mode (...)" (else one FAIL and the end),
+#     holds DRM master (debugfs clients), /run/r36s/display.sock mode 0600
+#   idle: before any lease the primary plane shows the daemon's NIGHT frame
+#   grant: client A (drmapp as lease-a, lease fd read natively) gets "L" +
+#     fd, flips with no failure, its fb is on the primary plane; a grant
+#     is logged
+#   second: client B (lease-b) gets a lease: A's lease is revoked (A's
+#     SETCRTC starts failing), B flips with no failure, B's fb on the
+#     primary plane; a revoke is logged
+#   eof: B killed (EOF on its socket): the lease is revoked (logged) and
+#     the NIGHT frame is back on the primary plane, made by the daemon
+#   shim: fakera, a dynamic musl program like RetroArch, run as
+#     "leaseget -p retroarch" (LD_PRELOAD=/usr/lib/libaarkos-lease.so): its
+#     open("/dev/dri/card0") becomes the lease, it modesets with no error,
+#     its fb is on the primary plane
+# Frames: lease-night, lease-a, lease-b, lease-night-again, lease-shim.
+#
+# Expected log lines (r36s-sysmenu, BOOT:/logs/boot.log): "display: lease
+# mode (...)"; for every lease given a line with "lease" and "grant", for
+# every revoke one with "lease" and "revok" (case-insensitive).
+. /test/lib.sh
+setup
+start_sysmenu
+require_lease_mode
+check "daemon: DRM master" 'daemon_master'
+check "daemon: $SOCK, mode 600" '[ -S $SOCK ] && [ "$(stat -c %a $SOCK)" = 600 ]'
+[ -S $SOCK ] || { dump /tmp/sysmenu.log /boot/logs/boot.log; finish; }
+
+# --- before any lease: NIGHT
+sleep 0.5
+planes idle
+check "idle: primary plane made by r36s-sysmenu" 'on_plane primary r36s-sysmenu'
+check "idle: NIGHT frame (>= 95 % NIGHT, got $(night_share) %)" '[ $(night_share) -ge 95 ]'
+grab night
+
+# --- client A
+g=$(grants)
+lease_app lease-a
+A_PID=$APP
+check "grant: leaseget got L + fd ($(tail -n 1 /tmp/leaseget 2>/dev/null))" 'grep -q " L " /tmp/leaseget'
+check "grant: client A flips (>= 5 frames)" '[ $(frames /tmp/lease-a.frames) -ge 5 ]'
+sleep 1
+check "grant: client A, no failed frame ($(fails /tmp/lease-a.frames))" '[ $(fails /tmp/lease-a.frames) = 0 ]'
+check "grant: A's fb on the primary plane" 'on_plane primary lease-a'
+check "grant: logged" '[ $(grants) -gt $g ]'
+grab a
+
+# --- client B: revokes A
+r=$(revokes)
+lease_app lease-b
+B_PID=$APP
+check "second: client B flips" '[ $(frames /tmp/lease-b.frames) -ge 5 ]'
+fa=$(fails /tmp/lease-a.frames)
+sleep 1
+check "second: A's lease revoked (A's frames fail: $fa -> $(fails /tmp/lease-a.frames))" \
+	'[ $(fails /tmp/lease-a.frames) -gt $fa ]'
+check "second: client B, no failed frame" '[ $(fails /tmp/lease-b.frames) = 0 ]'
+check "second: B's fb on the primary plane" 'on_plane primary lease-b'
+check "second: revoke logged" '[ $(revokes) -gt $r ]'
+grab b
+planes "client B"
+
+# --- EOF: B exits
+kill $A_PID 2>/dev/null
+sleep 0.5
+r=$(revokes)
+kill $B_PID
+wait_for '! alive $B_PID' 5
+check "eof: revoke logged when B exits" 'wait_for "[ \$(revokes) -gt $r ]" 3'
+check "eof: NIGHT frame by r36s-sysmenu on the primary plane" \
+	'wait_for "on_plane primary r36s-sysmenu && [ \$(night_share) -ge 95 ]" 3'
+grab night-again
+planes "after B"
+
+# --- the shim: fakera (dynamic musl) through LD_PRELOAD
+AARKOS_LEASE_DEBUG=1 /leaseget -p /usr/bin/retroarch > /tmp/shim.log 2>&1 &
+RA=$!
+wait_for 'grep -q "fakera: frame 120" /tmp/shim.log' 15
+check "shim: fakera runs on the lease" 'alive $RA && grep -q "fakera: frame" /tmp/shim.log'
+check "shim: fakera's open(/dev/dri/card0) was redirected (AARKOS_LEASE_DEBUG line)" \
+	'grep -q "aarkos-lease" /tmp/shim.log'
+check "shim: no SETCRTC error" '! grep -q "setcrtc:" /tmp/shim.log'
+check "shim: fakera's fb on the primary plane" 'on_plane primary retroarch'
+grab shim
+kill $RA 2>/dev/null
+
+dump /tmp/leaseget /tmp/lease-a.log /tmp/lease-b.log /tmp/shim.log /tmp/sysmenu.log /boot/logs/boot.log
+finish

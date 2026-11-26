@@ -19,6 +19,11 @@ RACMD=/run/r36s/retroarch.cmd
 SYSCMD=/run/r36s/sysmenu.cmd
 SETTINGS=/var/lib/r36s/settings
 PAD_NAMES="R36S Gamepad|adc-keys|rk805 pwrkey"
+# bochs or vkms (QEMU_DISPLAY of run.sh)
+# (shell builtins only: busybox has not installed its applets yet when this is sourced)
+QEMU_DISPLAY=bochs
+[ -f /test/display ] && read -r QEMU_DISPLAY < /test/display
+DRI=/sys/kernel/debug/dri/0
 
 # the event node of the input device called $1 (from /proc/bus/input/devices)
 input_node() {
@@ -45,9 +50,21 @@ setup() {
 	mount -t tmpfs roms /roms
 	mkdir -p /boot/logs
 	cp -a /test/roms/. /roms/
-	for m in bochs uinput evdev; do modprobe $m; done
+	if [ "$QEMU_DISPLAY" = vkms ]; then
+		# primary + overlay + cursor planes per CRTC, like the R36S VOP
+		modprobe vkms enable_overlay=1 enable_cursor=1
+		mount -t debugfs debugfs /sys/kernel/debug
+	else
+		modprobe bochs
+	fi
+	for m in uinput evdev; do modprobe $m; done
 	syslogd -O /tmp/syslog
 	wait_for '[ -e /dev/dri/card0 ]' 10 || echo "INFO no /dev/dri/card0"
+	if [ "$QEMU_DISPLAY" = vkms ]; then
+		grep -q '^vkms' $DRI/name 2>/dev/null ||
+			echo "FAIL setup: /dev/dri/card0 is not vkms ($(cat $DRI/name 2>/dev/null || echo "no $DRI/name"))"
+		echo "INFO planes: $(/fbgrab -p | awk '{ print $2 }' | sort | uniq -c | tr -s ' \n' ' ')"
+	fi
 	/fakepad /tmp/pad > /dev/console 2>&1 &
 	wait_for '[ -p /tmp/pad ] && pad_ready' 10 ||
 		echo "INFO fakepad not ready"
@@ -214,4 +231,75 @@ start_home() {
 	setsid -c /usr/bin/aarkos-home < /dev/tty1 > /tmp/home.log 2>&1 &
 	HOME_PID=$!
 	sleep 3
+}
+
+# --- Phase 3 helpers: lease mode (docs/plan-phase3.md, QEMU_DISPLAY=vkms)
+SOCK=/run/r36s/display.sock
+# night: the NIGHT colour (RRGGBB) of rootfs/theme/aarkos.theme
+night() { sed -n "s/^NIGHT *= *0x//p" /test/aarkos.theme; }
+
+# the daemon's display line: "display: lease mode (...)" or "display: borrow mode (...)"
+display_line() { grep -h "display: \(lease\|borrow\) mode" /boot/logs/boot.log 2>/dev/null | tail -n 1; }
+# require_lease_mode: after start_sysmenu. PASS when the daemon logged lease
+# mode; otherwise one FAIL line and finish at once (fail fast: every other
+# check of a lease scenario depends on it)
+require_lease_mode() {
+	wait_for '[ -n "$(display_line)" ]' 10
+	_l=$(display_line)
+	case "$_l" in
+	*"display: lease mode"*) echo "PASS daemon: ${_l#*display: }" ;;
+	*)
+		echo "FAIL daemon in lease mode on vkms (${_l:-no \"display: lease|borrow mode\" line in boot.log}): the other checks are skipped"
+		dump /tmp/sysmenu.log /boot/logs/boot.log
+		finish ;;
+	esac
+}
+# daemon_master: r36s-sysmenu holds DRM master (debugfs clients: master y)
+daemon_master() { awk '$1 == "r36s-sysmenu" && $4 == "y" { f = 1 } END { exit !f }' $DRI/clients 2>/dev/null; }
+
+# plane_fb <primary|overlay|cursor>: the fb on the first visible plane of
+# that type (empty: all of them are off)
+plane_fb() { /fbgrab -p | awk -v t=$1 '$2 == t && $4 != 0 { print $4; exit }'; }
+# fb_owner <fb id>: the process name that made it (debugfs "allocated by")
+fb_owner() {
+	awk -v id="framebuffer[$1]:" '$1 == id { f = 1; next } f && /allocated by/ { sub(/.*= */, ""); print; exit } f && /^framebuffer/ { exit }' \
+		$DRI/framebuffer 2>/dev/null
+}
+# plane_owner <type>: who made the fb shown on that plane ("": plane off)
+plane_owner() { _pf=$(plane_fb $1); [ -n "$_pf" ] && fb_owner $_pf; }
+# on_plane <type> <process name>
+on_plane() { [ "$(plane_owner $1)" = "$2" ]; }
+# planes <label>: INFO lines, one per visible plane (type, id, fb, geometry, owner)
+planes() {
+	/fbgrab -p | while read -r _id _t _x _fb _geo; do
+		[ "$_fb" = 0 ] || echo "INFO planes ($1): $_t plane $_id fb $_fb $_geo by $(fb_owner $_fb)"
+	done
+}
+# night_share: % of the screen (all planes blended) that is NIGHT
+night_share() {
+	_n=$(/fbgrab -c $(night))
+	_t=$(/fbgrab | sed -n 2p | awk '{ print $1 * $2 }')
+	[ "${_t:-0}" -gt 0 ] && echo $((_n * 100 / _t)) || echo 0
+}
+
+# frames <file> / fails <file>: drmapp's DRMAPP_FRAMES counters (0 when missing)
+frames() { _v=$(awk '{ print $1 + 0 }' "$1" 2>/dev/null); echo "${_v:-0}"; }
+fails() { _v=$(awk '{ print $2 + 0 }' "$1" 2>/dev/null); echo "${_v:-0}"; }
+# lease_app <name>: drmapp as /usr/bin/<name> (its own process name, so
+# debugfs tells the clients apart) on a lease from /leaseget, on tty1;
+# frames in /tmp/<name>.frames; sets APP. 0 once it has drawn 5 frames.
+lease_app() {
+	cp /drmapp /usr/bin/$1
+	DRMAPP_FRAMES=/tmp/$1.frames /leaseget /usr/bin/$1 > /tmp/$1.log 2>&1 &
+	APP=$!
+	wait_for "[ \$(frames /tmp/$1.frames) -ge 5 ]" 10
+}
+# grants / revokes: the daemon's lease log lines so far (boot.log lines
+# with "lease" and "grant" / "revok")
+grants() { _c=$(grep -i lease /boot/logs/boot.log 2>/dev/null | grep -ci grant); echo "${_c:-0}"; }
+revokes() { _c=$(grep -i lease /boot/logs/boot.log 2>/dev/null | grep -ci revok); echo "${_c:-0}"; }
+# fb_format <fb id>: its fourcc as debugfs prints it (AR24 = ARGB8888)
+fb_format() {
+	awk -v id="framebuffer[$1]:" '$1 == id { f = 1; next } f && /format=/ { sub(/.*format=/, ""); print $1; exit } f && /^framebuffer/ { exit }' \
+		$DRI/framebuffer 2>/dev/null
 }

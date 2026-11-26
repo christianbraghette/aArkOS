@@ -6,6 +6,14 @@
  * docs/plan-phase2.md: it appends "<ms> usr1" / "<ms> usr2" to
  * /tmp/home-signals (ms: CLOCK_BOOTTIME); SIGUSR1 (fonts changed) is only
  * logged, SIGUSR2 (RetroArch requested) logs and exits 0, as Home does.
+ *
+ * Lease mode (docs/plan-phase3.md, C11): with AARKOS_DRM_LEASE_FD=<n> it
+ * uses the inherited fd n (a DRM lease) instead of opening /dev/dri/card0,
+ * as Home does natively (ui::lease::card_from_env). It is a static binary,
+ * so the LD_PRELOAD shim could not reach it: the variable is read here.
+ * With DRMAPP_FRAMES=<file> it keeps "<frames> <fails>" in that file
+ * (rewritten every frame; fails = SETCRTC errors, e.g. once its lease is
+ * revoked), so a scenario can tell whether it keeps flipping.
  */
 #include <fcntl.h>
 #include <signal.h>
@@ -60,16 +68,24 @@ int main(int argc, char **argv)
 		sigaction(SIGUSR2, &sa, NULL);
 	}
 	struct drm_mode_card_res res = {0}; struct drm_mode_get_connector c = {0};
-	struct drm_mode_modeinfo modes[32]; int fd, i, f, w, h, pitch;
+	/* GETCONNECTOR copies the modes only when they all fit (vkms has many) */
+	static struct drm_mode_modeinfo modes[256]; int fd, i, f, w, h, pitch;
 	setsid(); open("/dev/tty1", O_RDWR);
-	fd = open("/dev/dri/card0", O_RDWR);
+	const char *lease = getenv("AARKOS_DRM_LEASE_FD"), *fpath = getenv("DRMAPP_FRAMES");
+	int ffd = fpath ? open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1, fails = 0;
+	if (lease) {
+		fd = atoi(lease);
+		printf("drmapp: on the lease fd %d\n", fd);
+	} else
+		fd = open("/dev/dri/card0", O_RDWR);
 	ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res);
 	res.connector_id_ptr = (uintptr_t)conns; res.crtc_id_ptr = (uintptr_t)crtcs;
 	res.count_fbs = res.count_encoders = 0;
 	ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res);
 	c.connector_id = conns[0];
 	ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c);
-	c.modes_ptr = (uintptr_t)modes; if (c.count_modes > 32) c.count_modes = 32;
+	if (c.count_modes > 256) { fprintf(stderr, "drmapp: %u modes\n", c.count_modes); return 1; }
+	c.modes_ptr = (uintptr_t)modes;
 	c.count_props = c.count_encoders = 0;
 	ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c);
 	for (i = 0; i < (int)c.count_modes; i++) if (modes[i].hdisplay == 640 && modes[i].vdisplay == 480) break;
@@ -92,7 +108,12 @@ int main(int argc, char **argv)
 		struct drm_mode_crtc cr = { .crtc_id = crtcs[0], .fb_id = fbid[f & 1], .set_connectors_ptr = (uintptr_t)conns, .count_connectors = 1, .mode = modes[i], .mode_valid = 1 };
 		for (y = 0; y < h; y++) for (x = 0; x < w; x++)
 			p[y * pitch / 4 + x] = (x >= bx && x < bx + 40) ? 0xffffff : ((x / 40 + y / 40) & 1) ? 0x406080 : 0xc08040;
-		if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &cr)) perror("setcrtc");
+		if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &cr) && fails++ % 30 == 0) perror("setcrtc");
+		if (ffd >= 0) {
+			char b[32];
+			int n = snprintf(b, sizeof b, "%10d %10d\n", f + 1, fails);
+			if (pwrite(ffd, b, n, 0) < 0) perror("frames");
+		}
 		if (f % 30 == 0) { printf("drmapp: frame %d\n", f); fflush(stdout); }
 		usleep(33000);
 		if (home) signals();

@@ -1,0 +1,120 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# display: vkms
+# QEMU scenario: the lease clients of contract C11 (docs/plan-phase3.md)
+# in the real loop: busybox init runs /usr/libexec/r36s/frontend on tty1 (as
+# in init-frontend), r36s-sysmenu is started first (it must be master before
+# anyone else opens the card), the frontend runs the real aarkos-home and,
+# through run-core, RetroArch (fakera, dynamic musl) via aarkos-lease-run.
+# FAIL and the end at once when: the daemon is not in lease mode, there is
+# no /usr/bin/aarkos-lease-run, the frontend does not use it. SKIP without
+# a real aarkos-home.
+#
+# Checks:
+#   home: Home runs with AARKOS_DRM_LEASE_FD=<n>, its fd n is
+#     /dev/dri/card0 (the lease), its fb is on the primary plane, a grant
+#     is logged
+#   game: A, A on Home (first system, first game) -> RetroArch runs with
+#     AARKOS_DRM_LEASE_FD and LD_PRELOAD starting with
+#     /usr/lib/libaarkos-lease.so; its fb on the primary plane; no SETCRTC
+#     error in its log; Home's lease was revoked when Home exited (logged)
+#   menu: FN over the game: RetroArch paused, the game menu on an overlay
+#     plane made by r36s-sysmenu, RetroArch's fb still on the primary plane
+#   quit: Quit game -> RetroArch exits, Home back on a new lease (its fb on
+#     the primary plane again)
+# Frames: lease-home-home, lease-home-game, lease-home-game-menu,
+#   lease-home-home-again.
+#
+# ASSUMPTIONS (as init-frontend): Home with no recents opens on the first
+# system (gba), A opens it, A launches its first game (Alpha Quest); Quit
+# game in the game menu is DOWN x6 from Continue, A, A.
+GO_QUIT="545 545 545 545 545 545"
+DO_QUIT="305 305"
+SHIM=/usr/lib/libaarkos-lease.so
+
+. /test/lib.sh
+
+# --- PID 1: prepare, start the daemon, then become busybox init
+if [ "$1" != body ]; then
+	setup
+	[ -x /usr/bin/aarkos-home ] || skip "aarkos-home not built: lease Home checks skipped"
+	[ -x /usr/bin/aarkos-lease-run ] || {
+		echo "FAIL no /usr/bin/aarkos-lease-run (src/leaserun, agent G: run.sh could not build it)"
+		finish
+	}
+	grep -q aarkos-lease-run /usr/libexec/r36s/frontend /usr/libexec/r36s/run-core 2>/dev/null || {
+		echo "FAIL the frontend / run-core do not use aarkos-lease-run (agent G)"
+		finish
+	}
+	start_sysmenu
+	require_lease_mode
+	cat > /etc/inittab <<-'EOF'
+	::once:/init body
+	tty1::respawn:/usr/libexec/r36s/frontend
+	EOF
+	exec /bin/busybox init
+fi
+
+# --- the test, started by init ("once")
+home() { pid_of aarkos-home /usr/bin/aarkos-home; }
+ra() { pidof retroarch; }
+# env <pid> <name>: the value of a variable in the process environment
+env_of() { tr '\0' '\n' < /proc/$1/environ 2>/dev/null | sed -n "s/^$2=//p"; }
+quit_direct() {
+	recover "$(ra)"
+	echo QUIT > $RACMD
+	sleep 0.4
+	ra > /dev/null && echo QUIT > $RACMD
+	wait_for '! ra > /dev/null' 10
+}
+
+# --- Home on a lease
+wait_for 'home > /dev/null' 20
+H=$(home)
+check "home: started by the frontend" '[ -n "$H" ]'
+fd=$(env_of "$H" AARKOS_DRM_LEASE_FD)
+check "home: AARKOS_DRM_LEASE_FD set (${fd:-none})" '[ -n "$fd" ]'
+check "home: fd $fd is /dev/dri/card0 (the lease)" '[ -n "$fd" ] && [ "$(readlink /proc/$H/fd/$fd)" = /dev/dri/card0 ]'
+check "home: its fb on the primary plane" 'wait_for "on_plane primary aarkos-home" 10'
+check "home: grant logged" '[ $(grants) -ge 1 ]'
+planes home
+grab home
+
+# --- a game through run-core
+r=$(revokes)
+keys $A; sleep 1.5; keys $A
+wait_for 'ra > /dev/null' 15
+RA=$(ra)
+check "game: retroarch started" '[ -n "$RA" ]'
+pre=$(env_of "$RA" LD_PRELOAD)
+check "game: LD_PRELOAD starts with $SHIM (${pre:-none})" 'case "$pre" in $SHIM|$SHIM:*) true ;; *) false ;; esac'
+check "game: AARKOS_DRM_LEASE_FD set ($(env_of "$RA" AARKOS_DRM_LEASE_FD))" '[ -n "$(env_of "$RA" AARKOS_DRM_LEASE_FD)" ]'
+check "game: retroarch's fb on the primary plane" 'wait_for "on_plane primary retroarch" 10'
+check "game: Home's lease revoked when Home exited (logged)" '[ $(revokes) -gt $r ]'
+sleep 2
+check "game: no SETCRTC error in RetroArch's log" '! grep -q "setcrtc:" /boot/logs/retroarch.log'
+grab game
+
+# --- the game menu on the overlay plane
+keys $FN; sleep 1.5
+if expect_menu "menu: FN pauses retroarch" "$RA"; then
+	check "menu: an overlay plane shows r36s-sysmenu's fb" 'on_plane overlay r36s-sysmenu'
+	check "menu: retroarch's fb still on the primary plane" 'on_plane primary retroarch'
+	planes "game menu"
+	grab game-menu
+	keys $GO_QUIT $DO_QUIT
+fi
+if wait_for '! ra > /dev/null' 10; then
+	echo "PASS quit: retroarch exits after Quit game"
+else
+	echo "FAIL quit: retroarch exits after Quit game"
+	quit_direct
+fi
+wait_for 'home > /dev/null' 15
+check "quit: Home back" 'home > /dev/null'
+check "quit: Home's fb on the primary plane again" 'wait_for "on_plane primary aarkos-home" 10'
+check "quit: no overlay plane left" '[ -z "$(plane_fb overlay)" ]'
+grab home-again
+
+dump /tmp/leaseget /run/r36s/home.log /tmp/sysmenu.log /boot/logs/boot.log /boot/logs/retroarch.log
+finish

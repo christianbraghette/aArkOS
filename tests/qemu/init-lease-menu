@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# display: vkms
+# QEMU scenario: the system menu on the overlay plane (docs/plan-phase3.md,
+# goal 2, C12). The app on tty1 is drmapp on a lease from /leaseget.
+#
+# Checks:
+#   daemon: "display: lease mode" (else one FAIL and the end)
+#   quick: FN pauses the app (SIGSTOP: the menu takes the input); an
+#     overlay plane shows an ARGB fb made by r36s-sysmenu at 0,0; the
+#     primary plane still shows the app's own fb (nothing drawn into it);
+#     the timing line has no "read" stage and "shown" < LEASE_SHOWN_MS
+#   change: RIGHT x2 on Brightness while the menu is open -> brightness=90
+#     (defaults 80)
+#   close: B hides the overlay plane (no overlay plane has an fb), the app
+#     runs again and keeps flipping with no failed frame
+#   again: a second FN / B works the same (the plane is reused)
+# Frames: lease-menu-app, lease-menu-menu, lease-menu-closed.
+#
+# LEASE_SHOWN_MS: the device target for "shown" is "well under 150 ms"
+# (plan step 3.1 F). Without Borrowed::read, opening is pause + draw; under
+# QEMU TCG the draw is slower than on the device, but the Phase 2 path
+# measured ~120-250 ms in QEMU *with* the read, so 150 ms is a realistic
+# guard here too. Raise it only with a measured reason.
+LEASE_SHOWN_MS=150
+. /test/lib.sh
+setup
+start_sysmenu
+require_lease_mode
+lease_app lease-app || echo "FAIL the app did not start on a lease ($(tail -n 1 /tmp/leaseget 2>/dev/null))"
+check "app: on tty1" '[ "$(ptty $APP)" = 1025 ]'
+check "app: its fb on the primary plane" 'on_plane primary lease-app'
+grab app
+
+# --- FN: the quick menu on the overlay plane
+n=$(timings)
+keys $FN; sleep 1.5
+if expect_menu "quick: FN pauses the app" $APP; then
+	planes "menu open"
+	check "quick: an overlay plane shows r36s-sysmenu's fb" 'on_plane overlay r36s-sysmenu'
+	geo=$(/fbgrab -p | awk '$2 == "overlay" && $4 != 0 { print $5; exit }')
+	check "quick: the overlay plane at 0,0 ($geo)" 'case "$geo" in *+0+0) true ;; *) false ;; esac'
+	check "quick: ARGB8888 on the overlay plane ($(fb_format $(plane_fb overlay)))" \
+		'[ "$(fb_format $(plane_fb overlay))" = AR24 ]'
+	check "quick: the primary plane still shows the app's fb" 'on_plane primary lease-app'
+	check "quick: a timing line" 'opened_since $n'
+	l=$(grep "menu timing (ms):" /boot/logs/boot.log | tail -n 1)
+	s=$(echo "$l" | sed -n 's/.*shown \([0-9]*\).*/\1/p')
+	echo "INFO quick: ${l#*menu timing }"
+	check "quick: no \"read\" stage in the timing line" '[ -n "$l" ] && ! echo "$l" | grep -q "read "'
+	check "quick: shown in < $LEASE_SHOWN_MS ms (${s:-no timing line})" '[ -n "$s" ] && [ "$s" -lt $LEASE_SHOWN_MS ]'
+	grab menu
+	keys $RIGHT $RIGHT; sleep 0.5
+	keys $B; sleep 1.5
+	check "close: B resumes the app" '! paused $APP'
+fi
+close_menus $APP
+check_setting "change: Brightness slider" brightness 90
+planes "menu closed"
+check "close: no overlay plane shown" '[ -z "$(plane_fb overlay)" ]'
+f0=$(frames /tmp/lease-app.frames); e0=$(fails /tmp/lease-app.frames)
+sleep 1
+check "close: the app flips again ($f0 -> $(frames /tmp/lease-app.frames))" '[ $(frames /tmp/lease-app.frames) -gt $f0 ]'
+check "close: no failed frame ($(fails /tmp/lease-app.frames))" '[ $(fails /tmp/lease-app.frames) = 0 ]'
+grab closed
+
+# --- a second time
+keys $FN; sleep 1.5
+if expect_menu "again: FN pauses the app" $APP; then
+	check "again: overlay plane shown" 'on_plane overlay r36s-sysmenu'
+	keys $B; sleep 1.5
+fi
+close_menus $APP
+check "again: closed, no overlay plane" '! paused $APP && [ -z "$(plane_fb overlay)" ]'
+
+dump $SETTINGS /tmp/lease-app.log /tmp/sysmenu.log /boot/logs/boot.log
+finish
