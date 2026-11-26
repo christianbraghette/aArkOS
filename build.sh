@@ -297,6 +297,13 @@ stage_rootfs() {
 	cp "$HERE/rootfs/modules" "$R/etc/modules"
 	mkdir -p "$R/etc/rc.conf.d"
 	install -m 0644 "$HERE/rootfs/timing.conf" "$R/etc/rc.conf.d/r36s-timing.conf"
+	# Services of a runlevel started in parallel (the boot was ~10 s of
+	# one-at-a-time service scripts on the RK3326)
+	sed -i 's/^#\?rc_parallel=.*/rc_parallel="YES"/' "$R/etc/rc.conf"
+	grep -q '^rc_parallel="YES"' "$R/etc/rc.conf" || echo 'rc_parallel="YES"' >> "$R/etc/rc.conf"
+	# / and the data partition read-only at power off and reboot (ROOT
+	# clean, see the script)
+	install -m 0755 "$HERE/rootfs/r36s-shutdown.initd" "$R/etc/init.d/r36s-shutdown"
 	grep -q ttyS5 "$R/etc/inittab" ||
 		echo 'ttyS5::respawn:/sbin/getty -L 1500000 ttyS5 vt100' >> "$R/etc/inittab"
 
@@ -374,14 +381,18 @@ stage_rootfs() {
 		# device database (with mdev they find nothing and RetroArch exits)
 		for s in devfs dmesg udev udev-trigger udev-settle; do rc-update add \$s sysinit; done
 		rc-update add udev-postmount default
-		for s in localmount modules sysctl hostname bootmisc syslog hwclock seedrng networking; do rc-update add \$s boot; done
+		# osclock, not hwclock: the kernel sets the time from the RTC
+		# itself (rtc-rk808 is rtc0, RTC_HCTOSYS), the system menu writes it
+		# back (hwclock -w); osclock only provides "clock" to syslog. No
+		# seedrng: the kernel's RNG needs no seed file.
+		for s in localmount modules sysctl hostname bootmisc syslog osclock networking; do rc-update add \$s boot; done
 		rc-update add local default
 		rc-update add r36s-gamepad default
 		rc-update add r36s-settings default
 		rc-update add r36s-sysmenu default
 		rc-update add r36s-zram boot
 		rc-update add r36s-led default
-		for s in mount-ro killprocs savecache; do rc-update add \$s shutdown; done
+		for s in mount-ro killprocs savecache r36s-shutdown; do rc-update add \$s shutdown; done
 		passwd -d root >/dev/null
 	"
 	chroot_umount

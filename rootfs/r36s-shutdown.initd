@@ -1,0 +1,35 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S: the data partition (ROOT, F2FS: /data) clean at power off and
+# reboot. It holds the overlay's upper layer, so it can only go read-only
+# after / (the overlay) did: OpenRC's mount-ro tries /data first and fails
+# (busy), and the next boot found ROOT "sudden-power-off". Read-only, F2FS
+# writes an "unmount" checkpoint, as on a real unmount. Runs once killprocs
+# stopped everything that writes, before mount-ro (which does the rest).
+# The result is the last line of BOOT:/logs/boot.log (logs/previous/ on
+# the next boot).
+description="R36S: / and the data partition read-only before power off"
+
+depend() {
+	after killprocs savecache
+	before mount-ro
+	keyword -prefix
+}
+
+start() {
+	local r m
+	sync
+	for m in / /data; do
+		mountpoint -q $m || continue
+		if mount -o remount,ro $m 2>/tmp/r36s-ro.err; then
+			r="$r $m read-only,"
+		else
+			r="$r $m NOT read-only ($(tr '\n' ' ' < /tmp/r36s-ro.err)),"
+			# open for writing: what holds it
+			r="$r writers: $(fuser -m $m 2>/dev/null | tr -s ' ')"
+		fi
+	done
+	/usr/libexec/r36s/log shutdown "${r# }"
+	mountpoint -q /boot && { sync; mount -o remount,ro /boot; }
+	return 0
+}

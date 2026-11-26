@@ -271,7 +271,7 @@ fn draw_quick(c: &mut Canvas, s: &mut Style, m: &Menu, v: &Settings) {
     w::row(c, s, rx, y + 2, rw, w::PILL, "Settings", Value::Arrow, sel == Item::Settings);
     y += 38;
     w::row(c, s, rx, y + 2, rw, w::PILL, "Power", Value::Arrow, sel == Item::Power);
-    w::hints_c(c, s, cx, py + ph - 36, &[("<>", "change"), ("A", "open"), ("B", "close")]);
+    w::hints_c(c, s, cx, py + ph - 36, &[("A", "open"), ("B", "close")]);
 }
 
 /// The slot preview box on the right of the game menu
