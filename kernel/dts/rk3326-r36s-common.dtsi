@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * R36S and its cousins: what every board family has in common, on the
+ * mainline rk3326.dtsi. Only the SoC side is here (CPU and GPU supplies,
+ * clocks, display pipeline, I2S, PWM, thermal, TF1 slot basics): the
+ * factory trees of the families differ in everything around the SoC, the
+ * PMIC included (DCDC4 3.0 or 3.3 V, what LDO7-9 feed, the PMIC interrupt
+ * pin), so the rk817 node and its regulators are in each family's file.
+ *
+ * A family file (rk3326-r36s-<family>.dts) includes this one and must
+ * define:
+ *   - the labels vdd_arm and vdd_logic (rk817 DCDC2 and DCDC1),
+ *   - backlight (pwm-backlight on &pwm1),
+ *   - &internal_display: supplies, reset-gpios and pinctrl of the panel.
+ *
+ * Panel overlays (overlays/*.dtso) only add a panel_description to
+ * &internal_display, so they apply to every family.
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+#include "rk3326.dtsi"
+
+/*
+ * The arch timer's counter stops in deep sleep on the RK3326 (TF-A turns
+ * the 24 MHz oscillator off): without this the kernel believes the counter
+ * kept running, does not add the time spent asleep from the RTC, and the
+ * clock is late by every suspend.
+ */
+&{/timer} {
+	arm,no-tick-in-suspend;
+};
+
+&cpu0 {
+	cpu-supply = <&vdd_arm>;
+};
+
+&cpu1 {
+	cpu-supply = <&vdd_arm>;
+};
+
+&cpu2 {
+	cpu-supply = <&vdd_arm>;
+};
+
+&cpu3 {
+	cpu-supply = <&vdd_arm>;
+};
+
+&cru {
+	assigned-clocks = <&cru PLL_NPLL>,
+		<&cru ACLK_BUS_PRE>, <&cru ACLK_PERI_PRE>,
+		<&cru HCLK_BUS_PRE>, <&cru HCLK_PERI_PRE>,
+		<&cru PCLK_BUS_PRE>, <&cru SCLK_GPU>;
+
+	assigned-clock-rates = <1188000000>,
+		<200000000>, <200000000>,
+		<150000000>, <150000000>,
+		<100000000>, <200000000>;
+};
+
+&display_subsystem {
+	status = "okay";
+};
+
+&dsi {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	/*
+	 * The panel driver is out of tree: "archr,generic-dsi" (aka
+	 * "rocknix,generic-dsi", kernel/modules/panel-generic-dsi.c), because
+	 * mainline has no entry for these panels. Its panel_description
+	 * (timings, DSI flags, init sequence) comes from a panel overlay,
+	 * e.g. overlays/r36s-panel8.dtso, applied as /overlays/mipi-panel.dtbo.
+	 */
+	internal_display: panel@0 {
+		compatible = "archr,generic-dsi";
+		reg = <0>;
+		backlight = <&backlight>;
+
+		port {
+			mipi_in_panel: endpoint {
+				remote-endpoint = <&mipi_out_panel>;
+			};
+		};
+	};
+};
+
+&dsi_out {
+	mipi_out_panel: endpoint {
+		remote-endpoint = <&mipi_in_panel>;
+	};
+};
+
+&dsi_dphy {
+	status = "okay";
+};
+
+&gpu {
+	mali-supply = <&vdd_logic>;
+	status = "okay";
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+	i2c-scl-falling-time-ns = <16>;
+	i2c-scl-rising-time-ns = <280>;
+	status = "okay";
+};
+
+&i2s1_2ch {
+	status = "okay";
+};
+
+&pwm0 {
+	status = "okay";
+};
+
+&pwm1 {
+	status = "okay";
+};
+
+/* TF1: boot / system card (card detect on gpio0 PA3 on every board) */
+&sdmmc {
+	bus-width = <4>;
+	cap-sd-highspeed;
+	cd-gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_LOW>;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	status = "okay";
+};
+
+&tsadc {
+	rockchip,hw-tshut-mode = <0>;
+	rockchip,hw-tshut-polarity = <0>;
+	status = "okay";
+};
+
+&vopb {
+	status = "okay";
+};
+
+&vopb_mmu {
+	status = "okay";
+};

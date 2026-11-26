@@ -32,7 +32,7 @@ is given), **[QEMU]** (seen with vkms in QEMU, not on the R36S) or
 
 ## 2. The display hardware of the R36S
 
-The panel is on DSI, driven by **vopb**. `kernel/dts/rk3326-r36s.dts` only
+The panel is on DSI, driven by **vopb**. `kernel/dts/rk3326-r36s-common.dtsi` only
 enables `&vopb` and `&vopb_mmu` (`&dsi`'s port goes to `dsi_in_vopb`/
 `dsi_in_vopl`, but vopl stays `disabled` from `px30.dtsi`). So we have one
 CRTC, `rockchip,px30-vop-big`. **[verified]**

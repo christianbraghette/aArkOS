@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Board variant overlay for rk3326-r36s-clone.dtb: the V20 board ("clone
+ * type 3", rf3536k3ka.dtb, R36S V20 2025-05-18). From its factory trees
+ * (arkos4clone r36s-type3-panel1/2): the panel resets on gpio3 PB7 and its
+ * supply is enabled by gpio0 PB5 (gpio3 PD3 and gpio3 PA3 on type 2/5),
+ * the stick mux is enabled by gpio2 PB4 (PB3 on type 2/5). The rest of the
+ * board is the same.
+ *
+ * NOT TESTED on hardware by aArkOS yet.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+&vcc18_lcd0 {
+	gpio = <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;
+};
+
+&vcc18_lcd_n {
+	rockchip,pins = <0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
+};
+
+&internal_display {
+	reset-gpios = <&gpio3 RK_PB7 GPIO_ACTIVE_LOW>;
+	r36s,board-variant = "clone-type3";
+};
+
+&lcd_rst {
+	rockchip,pins = <3 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>;
+};
+
+&gpio2 {
+	amux-enable-hog {
+		gpios = <RK_PB4 GPIO_ACTIVE_HIGH>;
+	};
+};

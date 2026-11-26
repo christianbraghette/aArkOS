@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The R36S buttons: the merged gamepad of r36s-gamepad ("R36S Gamepad":
 //! every button, FN included, and the sticks) and the volume keys, a device
-//! of their own ("adc-keys": a resistor ladder on the SARADC).
+//! of their own: "adc-keys" (a resistor ladder on the SARADC, clone boards)
+//! or "volume-keys" (two GPIOs, the other board families).
 //!
 //! [`Input::next`] returns presses (with key repeat for the d-pad and the
 //! volume keys: the hardware has none) and FN releases. FN also works as a
@@ -21,7 +22,8 @@ use std::time::{Duration, Instant};
 use crate::sys::{ioc, ioctl, ioctl_int, iow};
 
 pub const GAMEPAD: &str = "R36S Gamepad";
-pub const VOLKEYS: &str = "adc-keys";
+/// Names of the volume keys device, by board family
+pub const VOLKEYS: [&str; 2] = ["adc-keys", "volume-keys"];
 
 // Linux input codes
 pub const KEY_VOLUMEDOWN: u16 = 114;
@@ -137,7 +139,7 @@ impl Input {
     pub fn open() -> Option<Input> {
         Some(Input {
             gamepad: open_device(GAMEPAD)?,
-            volkeys: open_device(VOLKEYS),
+            volkeys: VOLKEYS.iter().find_map(|n| open_device(n)),
             power: Vec::new(),
             power_down: None,
             power_fired: false,
@@ -153,7 +155,7 @@ impl Input {
     pub fn open_power(&mut self) -> bool {
         self.power = devices()
             .into_iter()
-            .filter(|(n, f)| n != GAMEPAD && n != VOLKEYS && has_key(f, KEY_POWER))
+            .filter(|(n, f)| n != GAMEPAD && !VOLKEYS.contains(&n.as_str()) && has_key(f, KEY_POWER))
             .map(|(_, f)| f)
             .collect();
         !self.power.is_empty()

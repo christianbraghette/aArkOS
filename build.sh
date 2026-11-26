@@ -10,7 +10,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"         # the aArkOS repository
 PROJ="$HERE"
-DTS="$PROJ/kernel/dts/rk3326-r36s.dts"
+# Board families: kernel/dts/rk3326-r36s-<family>.dts (+ the common .dtsi).
+# BOARD is the one the image boots for now (rk3326-r36s.dtb); every family
+# is also on BOOT as dtbs/rk3326-r36s-<family>.dtb.
+BOARDS="clone original soysauce"
+BOARD="${BOARD:-clone}"
 PANEL="${PANEL:-r36s-panel8}"                # default panel overlay (kernel/dts/overlays)
 UBOOT_LED="${UBOOT_LED-r36s-clone}"           # bootloader/led-<name>.dtsi, empty = no boot LED
 OUT="$PROJ/out"
@@ -410,12 +414,17 @@ build_dtb() {
 	for f in px30.dtsi rk3326.dtsi; do
 		curl -fsSL "$B/arch/arm64/boot/dts/rockchip/$f?h=$TAG" -o "$D/rockchip/$f"
 	done
-	cp "$DTS" "$D/rockchip/"
-	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
-		-I "$H/include" -I "$D/rockchip" \
-		"$D/rockchip/$(basename "$DTS")" -o "$D/r36s.pre"
-	dtc -q -I dts -O dtb -@ -o "$R/boot/rk3326-r36s.dtb" "$D/r36s.pre"
-	ls -l "$R/boot/rk3326-r36s.dtb"
+	cp "$PROJ"/kernel/dts/rk3326-r36s-*.dts "$PROJ"/kernel/dts/rk3326-r36s-*.dtsi "$D/rockchip/"
+	rm -rf "$R/boot/dtbs"; mkdir -p "$R/boot/dtbs"
+	local b
+	for b in $BOARDS; do
+		cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+			-I "$H/include" -I "$D/rockchip" \
+			"$D/rockchip/rk3326-r36s-$b.dts" -o "$D/r36s-$b.pre"
+		dtc -q -I dts -O dtb -@ -o "$R/boot/dtbs/rk3326-r36s-$b.dtb" "$D/r36s-$b.pre"
+	done
+	cp "$R/boot/dtbs/rk3326-r36s-$BOARD.dtb" "$R/boot/rk3326-r36s.dtb"
+	ls -l "$R/boot/rk3326-r36s.dtb" "$R/boot/dtbs"
 
 	# Panel overlays: kernel/dts/overlays/*.dtso -> /overlays/panels/ on the
 	# FAT partition; the one for this device is also /overlays/mipi-panel.dtbo,
@@ -427,6 +436,14 @@ build_dtb() {
 		dtc -q -I dts -O dtb -@ -o "$R/boot/overlays/panels/$(basename "${o%.dtso}").dtbo" "$o"
 	done
 	cp "$R/boot/overlays/panels/$PANEL.dtbo" "$R/boot/overlays/mipi-panel.dtbo"
+	# Board variant overlays (kernel/dts/variants/<family>-<variant>.dtso,
+	# with dt-bindings macros) -> /overlays/variants/ on the FAT partition
+	mkdir -p "$R/boot/overlays/variants"
+	for o in "$PROJ"/kernel/dts/variants/*.dtso; do
+		cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$H/include" "$o" -o "$D/variant.pre"
+		dtc -q -I dts -O dtb -@ -Wno-gpios_property \
+			-o "$R/boot/overlays/variants/$(basename "${o%.dtso}").dtbo" "$D/variant.pre"
+	done
 	cp "$PROJ/kernel/dts/overlays/panel-ids.txt" "$R/boot/overlays/panel-ids.txt"
 	ls -l "$R/boot/overlays" "$R/boot/overlays/panels"
 }
@@ -495,7 +512,7 @@ stage_image() {
 	mkfs.vfat -C -F 32 -n "$FAT_LABEL" "$FAT" $((FAT_SIZE_MB * 1024)) >/dev/null
 	mcopy -i "$FAT" "$R/boot/SYSTEM" "$R/boot/initramfs-stable" "$R/boot/rk3326-r36s.dtb" \
 		"$R/boot/vmlinuz-stable" "$R"/boot/config-* "$SQ" ::/
-	mcopy -i "$FAT" -s "$R/boot/extlinux" "$R/boot/overlays" ::/
+	mcopy -i "$FAT" -s "$R/boot/extlinux" "$R/boot/overlays" "$R/boot/dtbs" ::/
 	mcopy -i "$FAT" "$W/firmware/FIRMWARE" ::/
 	cat > "$W/README.txt" <<-'EOF'
 	R36S - Alpine Linux
@@ -508,11 +525,14 @@ stage_image() {
 	                         recovery menu; it boots the DEFAULT entry of
 	                         extlinux.conf with kexec
 	rk3326-r36s.dtb          base device tree (used by FIRMWARE and Alpine)
+	dtbs/                    device trees of the board families (clone,
+	                         original, soysauce)
 	overlays/mipi-panel.dtbo display panel of this device, applied by U-Boot
 	                         to the base device tree at every boot
 	overlays/panel-ids.txt   panel controller id -> panel (learnt on the device)
 	overlays/panels/         the known panels: copy one of them over
 	                         mipi-panel.dtbo to switch panel
+	overlays/variants/       board variants of a family (clone-type3: V20)
 	build.txt                build id and SHA-256 of every file of the build
 	SYSTEM, initramfs-stable Alpine kernel and initramfs (started by FIRMWARE)
 	vmlinuz-stable           Alpine kernel as installed by apk; SYSTEM is
@@ -602,7 +622,8 @@ stage_image() {
 	mcopy -i "$FAT" ::/FIRMWARE ::/SYSTEM ::/initramfs-stable ::/rk3326-r36s.dtb \
 		::/vmlinuz-stable ::/rootfs.squashfs ::/README.txt ::/wipe.list "$U/"
 	mcopy -i "$FAT" "::/config-*" "$U/"
-	mcopy -i "$FAT" -s ::/overlays/panels "$U/overlays/"
+	mcopy -i "$FAT" -s ::/overlays/panels ::/overlays/variants "$U/overlays/"
+	mcopy -i "$FAT" -s ::/dtbs "$U/"
 	# build.txt: SHA-256 of every build file; the build id is the start of
 	# the SHA-256 of that list, so any changed file gives another id. Shown
 	# in the logs and in Settings > About; on BOOT and in the update.

@@ -42,7 +42,7 @@ so the kernel, the cores and the rest of the system update with `apk`.
 |---|---|
 | `build.sh` | builds the SD card image (run as root on Debian/Ubuntu or WSL2) |
 | `bootloader/` | U-Boot patches, device tree and defconfig for the RK3326 handhelds |
-| `kernel/dts/` | `rk3326-r36s.dts` and the display panel overlays (`overlays/`) |
+| `kernel/dts/` | board families `rk3326-r36s-<family>.dts` (+ `-common.dtsi`), board variant overlays (`variants/`), display panel overlays (`overlays/`); see docs/boards.md |
 | `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `Kbuild`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
@@ -108,7 +108,7 @@ stated in their `SPDX-License-Identifier` header or below:
 | Files | License | Origin |
 |---|---|---|
 | `kernel/modules/panel-generic-dsi.c` | GPL-2.0 | ArchR generic MIPI-DSI panel driver, based on the Rocktech jh057n00900 driver (Purism) |
-| `kernel/dts/rk3326-r36s.dts` | GPL-2.0+ OR MIT | written for aArkOS from the factory device tree, structure following mainline RK3326 trees |
+| `kernel/dts/rk3326-r36s-*.dts*`, `kernel/dts/variants/` | GPL-2.0+ OR MIT | written for aArkOS from the factory device trees and Arch R's mainline trees, structure following mainline RK3326 trees |
 | `kernel/dts/overlays/*.dtso` | GPL-2.0+ OR MIT | generated with ArchR's panel converter from vendor device trees |
 | `bootloader/` | GPL-2.0+ (U-Boot) | U-Boot device trees and patches; `0001-*.patch` by Danil Zagoskin, recipe as in ArchR |
 | `reference/` | vendor (decompiled DTBs; the Rockchip BSP trees they come from are GPL-2.0) | factory device tree and earlier trees, kept for reference only, not used by the build |

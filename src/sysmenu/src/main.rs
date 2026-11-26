@@ -642,7 +642,7 @@ fn open_input(disp: &mut Display) -> Option<Input> {
                 &format!(
                     "listening to \"{}\"{}{}",
                     input::GAMEPAD,
-                    if i.has_volume_keys() { format!(" and \"{}\"", input::VOLKEYS) } else { ", no volume keys".into() },
+                    if i.has_volume_keys() { " and the volume keys".to_string() } else { ", no volume keys".into() },
                     if power { ", power key" } else { ", no power key yet" }
                 ),
             );

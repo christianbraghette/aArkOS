@@ -12,7 +12,7 @@ archr_dtbo.py, the same code behind arch-r.io/overlay-generator, the same
 conversion our r36s-panel8 overlay was made with). Identical panels are
 merged; one overlay source per distinct panel is written to <out>:
 
-  <out>/<name>.dtso   applies to &internal_display of rk3326-r36s.dts
+  <out>/<name>.dtso   applies to &internal_display (rk3326-r36s-common.dtsi)
 
 The name comes from the first vendor DTB that has the panel, preferring
 R36S ones (rk3326-r36s-panel1-linux.dtb -> r36s-panel1);

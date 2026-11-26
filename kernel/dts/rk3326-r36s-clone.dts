@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 /*
- * Device tree for the R36S (clone board, "type1", panel 8: ST7703 640x480)
- * targeting the mainline Linux kernel.
+ * R36S clone boards (family C) for the mainline Linux kernel: G80C,
+ * G80CA, R36S-POWER, V20 ("clone type 2/3/5", LPDDR3, no eMMC). Factory
+ * trees: rk3326-evb-lp3-v12-linux.dtb / rf3536k3ka.dtb.
  *
- * Hardware data comes from the factory device tree (original.dts) and was
- * cross-checked against the dArkOS tree (type1-panel8.dts). Structure and
- * bindings follow mainline rk3326-anbernic-rg351m.dtsi / rk3326-odroid-go.dtsi
- * and ArchR/ROCKNIX rk3326-gameconsole-eeclone.dts.
+ * This file is the type 2/5 board (panel reset gpio3 PD3, panel supply
+ * enable gpio3 PA3); the V20 "type 3" board differs only by overlays.
  *
- * Out-of-tree pieces (everything else is mainline):
- *  - the panel needs the "archr,generic-dsi" (aka "rocknix,generic-dsi")
- *    driver, because mainline panel-sitronix-st7703 has no entry for this
- *    panel. Without it the system still boots, only the screen stays dark.
+ * Hardware data comes from the factory device tree (reference/original.dts)
+ * and was cross-checked against the dArkOS tree (type1-panel8.dts) and the
+ * arkos4clone factory trees of the family. Structure and bindings follow
+ * mainline rk3326-anbernic-rg351m.dtsi / rk3326-odroid-go.dtsi and
+ * ArchR/ROCKNIX rk3326-gameconsole-eeclone.dts.
  */
 
 /dts-v1/;
-#include <dt-bindings/gpio/gpio.h>
-#include <dt-bindings/input/input.h>
-#include <dt-bindings/interrupt-controller/irq.h>
-#include <dt-bindings/leds/common.h>
-#include <dt-bindings/pinctrl/rockchip.h>
-#include "rk3326.dtsi"
+#include "rk3326-r36s-common.dtsi"
 
 / {
 	model = "Game Console R36S";
@@ -397,91 +392,18 @@
 };
 
 /* ---------------------------------------------------------------------- */
-/* SoC                                                                    */
+/* SoC side (the rest is in rk3326-r36s-common.dtsi)                      */
 /* ---------------------------------------------------------------------- */
 
-&cpu0 {
-	cpu-supply = <&vdd_arm>;
-};
-
-&cpu1 {
-	cpu-supply = <&vdd_arm>;
-};
-
-&cpu2 {
-	cpu-supply = <&vdd_arm>;
-};
-
-&cpu3 {
-	cpu-supply = <&vdd_arm>;
-};
-
-&cru {
-	assigned-clocks = <&cru PLL_NPLL>,
-		<&cru ACLK_BUS_PRE>, <&cru ACLK_PERI_PRE>,
-		<&cru HCLK_BUS_PRE>, <&cru HCLK_PERI_PRE>,
-		<&cru PCLK_BUS_PRE>, <&cru SCLK_GPU>;
-
-	assigned-clock-rates = <1188000000>,
-		<200000000>, <200000000>,
-		<150000000>, <150000000>,
-		<100000000>, <200000000>;
-};
-
-&display_subsystem {
-	status = "okay";
-};
-
-&dsi {
-	#address-cells = <1>;
-	#size-cells = <0>;
-	status = "okay";
-
-	internal_display: panel@0 {
-		compatible = "archr,generic-dsi";
-		reg = <0>;
-		backlight = <&backlight>;
-		vdd-supply = <&vcc18_lcd0>;
-		iovcc-supply = <&vcc18_lcd0>;
-		reset-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_LOW>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&lcd_rst>;
-
-		/*
-		 * panel_description (timings, DSI flags, init sequence) comes from
-		 * a panel overlay, e.g. overlays/r36s-panel8.dtso, that U-Boot
-		 * applies as /overlays/mipi-panel.dtbo from the FAT partition.
-		 */
-
-		port {
-			mipi_in_panel: endpoint {
-				remote-endpoint = <&mipi_out_panel>;
-			};
-		};
-	};
-};
-
-&dsi_out {
-	mipi_out_panel: endpoint {
-		remote-endpoint = <&mipi_in_panel>;
-	};
-};
-
-&dsi_dphy {
-	status = "okay";
-};
-
-&gpu {
-	mali-supply = <&vdd_logic>;
-	status = "okay";
+&internal_display {
+	vdd-supply = <&vcc18_lcd0>;
+	iovcc-supply = <&vcc18_lcd0>;
+	reset-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&lcd_rst>;
 };
 
 &i2c0 {
-	clock-frequency = <400000>;
-	i2c-scl-falling-time-ns = <16>;
-	i2c-scl-rising-time-ns = <280>;
-	status = "okay";
-
 	rk817: pmic@20 {
 		compatible = "rockchip,rk817";
 		reg = <0x20>;
@@ -704,10 +626,6 @@
 	};
 };
 
-&i2s1_2ch {
-	status = "okay";
-};
-
 &io_domains {
 	vccio1-supply = <&vcc2v8_dvp>;
 	vccio2-supply = <&vccio_sd>;
@@ -724,14 +642,6 @@
 	status = "okay";
 };
 
-&pwm0 {
-	status = "okay";
-};
-
-&pwm1 {
-	status = "okay";
-};
-
 &saradc {
 	vref-supply = <&vcc1v8_soc>;
 	status = "okay";
@@ -739,23 +649,15 @@
 
 /* TF1: boot / root filesystem */
 &sdmmc {
-	bus-width = <4>;
-	cap-sd-highspeed;
 	card-detect-delay = <200>;
-	cd-gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_LOW>;
 	/*
 	 * UHS modes are used only with cards that support them (1.8 V switch
 	 * negotiated by the card); others stay at high speed 50 MHz.
 	 * 100 MHz cap as in the factory tree (px30.dtsi allows 150 MHz).
 	 */
 	max-frequency = <100000000>;
-	sd-uhs-sdr12;
-	sd-uhs-sdr25;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
-	status = "okay";
 };
 
 /* TF2: second card slot */
@@ -775,12 +677,6 @@
 };
 
 /* No eMMC on this board: &emmc stays disabled (default in px30.dtsi). */
-
-&tsadc {
-	rockchip,hw-tshut-mode = <0>;
-	rockchip,hw-tshut-polarity = <0>;
-	status = "okay";
-};
 
 /*
  * The single USB port is the dwc2 OTG controller, run in host mode as in
@@ -810,14 +706,6 @@
 &uart5 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart5_xfer>;
-	status = "okay";
-};
-
-&vopb {
-	status = "okay";
-};
-
-&vopb_mmu {
 	status = "okay";
 };
 
