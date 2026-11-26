@@ -24,9 +24,13 @@
 	rockchip,pins = <0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
 };
 
+/* board variant, read by the firmware (config.txt variant=) */
+&{/} {
+	r36s,board-variant = "type3";
+};
+
 &internal_display {
 	reset-gpios = <&gpio3 RK_PB7 GPIO_ACTIVE_LOW>;
-	r36s,board-variant = "clone-type3";
 };
 
 &lcd_rst {

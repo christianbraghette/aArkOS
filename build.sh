@@ -445,6 +445,7 @@ build_dtb() {
 			-o "$R/boot/overlays/variants/$(basename "${o%.dtso}").dtbo" "$D/variant.pre"
 	done
 	cp "$PROJ/kernel/dts/overlays/panel-ids.txt" "$R/boot/overlays/panel-ids.txt"
+	cp "$PROJ/kernel/dts/board-ids.txt" "$R/boot/overlays/board-ids.txt"
 	ls -l "$R/boot/overlays" "$R/boot/overlays/panels"
 }
 
@@ -530,6 +531,7 @@ stage_image() {
 	overlays/mipi-panel.dtbo display panel of this device, applied by U-Boot
 	                         to the base device tree at every boot
 	overlays/panel-ids.txt   panel controller id -> panel (learnt on the device)
+	overlays/board-ids.txt   board ID resistor -> board (learnt on the device)
 	overlays/panels/         the known panels: copy one of them over
 	                         mipi-panel.dtbo to switch panel
 	overlays/variants/       board variants of a family (clone-type3: V20)
@@ -586,12 +588,12 @@ stage_image() {
 	Update: unzip alpine-r36s-update.zip and copy its content onto this
 	partition, replacing the files. It leaves alone what is yours: config.txt,
 	extlinux/extlinux.conf, overlays/mipi-panel.dtbo, overlays/panel-ids.txt,
-	the logs and the ROOT and EASYROMS partitions. The loader (U-Boot, in
+	overlays/board-ids.txt, the logs and the ROOT and EASYROMS partitions. The loader (U-Boot, in
 	front of this partition) is only updated by writing the whole image.
 
 	Boot menu:     hold VOLUME UP while powering on (entries of extlinux.conf).
 	Recovery menu: hold VOLUME DOWN while powering on
-	               (boot menu, continue boot, display panel, wipe data, shell,
+	               (boot menu, continue boot, display panel, board, wipe data, shell,
 	               restart, power off). Wipe data: the system (ROOT), the
 	               games (EASYROMS) or both (wipe.list).
 	If FIRMWARE is missing, U-Boot boots extlinux.conf by itself.
@@ -600,6 +602,10 @@ stage_image() {
 	               other (about 10 s each); press A when the picture is right.
 	               With a working screen: recovery menu -> Display panel.
 	               To choose the panel in advance: config.txt, panel=...
+	Board:         the R36S comes on different boards (buttons, sticks and
+	               display power wired differently). config.txt board=auto
+	               recognises it; to choose: config.txt board=/variant=, or
+	               recovery menu -> Board.
 	Charge screen: shown when the device is turned on by plugging the charger;
 	short press POWER = screen on/off, hold POWER = boot.
 	EOF
@@ -683,19 +689,25 @@ stage_firmware() {
 		echo "obj-y += panel-generic-dsi.o" >> "$KS/drivers/gpu/drm/panel/Makefile"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
-	# kexec, fdtoverlay (panel overlays) and r36s-input (keys / PMIC) built
+	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
 	# static against musl inside the chroot (glibc static binaries are
 	# ~10x bigger):
 	#   kexec-tools without lzma/zstd, zlib only: vmlinuz-stable is a
 	#     gzip EFI zboot image, Image and uImage need no decompressor
-	#   fdtoverlay from the kernel's own copy of dtc + libfdt
-	local IR="$MW/initramfs" KXV=2.0.32 S="$R/tmp/r36s-firmware"
+	#   fdtoverlay, fdtput, fdtget from dtc (the kernel's copy of fdtput and
+	#     fdtget is stale: it no longer builds against its own util.h)
+	local IR="$MW/initramfs" KXV=2.0.32 DTCV=1.7.2 S="$R/tmp/r36s-firmware"
 	rm -rf "$IR" "$S"; mkdir -p "$IR"/{bin,sbin,dev,proc,sys,boot} "$S"
 	[ -f "$MW/kexec-tools-$KXV.tar.xz" ] ||
 		curl -fsSL "https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-$KXV.tar.xz" \
 			-o "$MW/kexec-tools-$KXV.tar.xz"
 	tar -xJf "$MW/kexec-tools-$KXV.tar.xz" -C "$S"
-	cp -r "$KS/scripts/dtc" "$S/dtc"
+	[ -f "$MW/dtc-$DTCV.tar.gz" ] ||
+		curl -fsSL "https://git.kernel.org/pub/scm/utils/dtc/dtc.git/snapshot/dtc-$DTCV.tar.gz" \
+			-o "$MW/dtc-$DTCV.tar.gz"
+	tar -xzf "$MW/dtc-$DTCV.tar.gz" -C "$S"
+	mv "$S/dtc-$DTCV" "$S/dtc"
+	echo "#define DTC_VERSION \"DTC $DTCV\"" > "$S/dtc/version_gen.h"
 	cp "$HERE/src/input/r36s-input.c" "$S/"
 	trap chroot_umount EXIT
 	chroot_mount
@@ -705,14 +717,16 @@ stage_firmware() {
 		./configure -q --without-lzma --without-zstd --without-xen CFLAGS=-Os LDFLAGS=-static >/dev/null
 		make -s -j\$(nproc) >/dev/null
 		cd /tmp/r36s-firmware/dtc
-		gcc -static -Os -I libfdt -o fdtoverlay fdtoverlay.c util.c libfdt/*.c
+		for t in fdtoverlay fdtput fdtget; do
+			gcc -static -Os -I libfdt -I . -o \$t \$t.c util.c libfdt/*.c
+		done
 		cd /tmp/r36s-firmware
 		gcc -static -Os -Wall -o r36s-input r36s-input.c
-		strip kexec-tools-$KXV/build/sbin/kexec dtc/fdtoverlay r36s-input
+		strip kexec-tools-$KXV/build/sbin/kexec dtc/fdtoverlay dtc/fdtput dtc/fdtget r36s-input
 	"
 	cp "$R/bin/busybox.static" "$IR/bin/busybox"
 	cp "$S/kexec-tools-$KXV/build/sbin/kexec" "$IR/sbin/kexec"
-	cp "$S/dtc/fdtoverlay" "$S/r36s-input" "$IR/bin/"
+	cp "$S/dtc/fdtoverlay" "$S/dtc/fdtput" "$S/dtc/fdtget" "$S/r36s-input" "$IR/bin/"
 	in_chroot "apk del --no-cache .r36s-firmware"
 	rm -rf "$S"
 	chroot_umount

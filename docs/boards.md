@@ -20,10 +20,10 @@ kernel/dts/overlays/<panel>.dtso            panels (&internal_display only:
 ```
 
 On the card (BOOT partition): `dtbs/rk3326-r36s-<family>.dtb`,
-`overlays/variants/*.dtbo`, `overlays/panels/*.dtbo`. For now the image
-still boots `rk3326-r36s.dtb`, a copy of one family (`BOARD=` in build.sh,
-clone by default) plus `overlays/mipi-panel.dtbo`; choosing the family on
-the device is the next step (see below).
+`overlays/variants/*.dtbo`, `overlays/panels/*.dtbo`, and
+`rk3326-r36s.dtb`, a copy of one family (`BOARD=` in build.sh, clone by
+default) for `board=auto`. Which board runs is chosen on the device (see
+"Choosing the board").
 
 Only mainline bindings: `gpio-keys`, `adc-keys`, `adc-joystick` behind
 `io-channel-mux` + `gpio-mux`, `pwm-vibrator`, `gpio-leds`,
@@ -47,7 +47,7 @@ Boards with eMMC (eMCP: clone "type 1", "type 2 with amplifier",
 | PMIC interrupt | gpio0 PB2 | gpio0 PA7 | gpio0 PB2 |
 | TF2 card detect | gpio3 PB6 | gpio0 PB2 | gpio0 PA2 |
 | Speaker | RK817 SPKO | amplifier on HPOL/HPOR, gpio3 PC4 | RK817 SPKO, gpio3 PA7 |
-| LED | bicolor gpio2 PB5 | blue gpio0 PA0 | blue gpio0 PA0, red gpio0 PC1 |
+| LED (boot: lit by U-Boot, off at the end of the boot) | bicolor gpio2 PB5: red while booting (only with board=original: on the other boards the pin is a button), then green | blue gpio0 PA0 | blue gpio0 PA0, red gpio0 PC1 (charging) |
 | Rumble | disabled (gpio0 PB7 held low) | pwm0 | pwm0 |
 | Debug UART | UART2 115200 | UART2 1.5 M | UART5 1.5 M |
 | Input name of the volume keys | "volume-keys" | "volume-keys" | "adc-keys" |
@@ -95,18 +95,45 @@ first things to check:
 - both: stick ranges and directions (Soysauce: narrower, per Arch R),
   battery values (Arch R's).
 
-## Next: the firmware picks the board
+## Choosing the board
 
-The firmware (FIRMWARE, a Linux of its own) will choose the family and
-the variant, as it already does for the panel:
+Each family tree has `r36s,board = "<family>"` at its root, each variant
+overlay adds `r36s,board-variant`, so the running tree says what it is.
 
-1. `board=<family>[+<variant>]` in config.txt, read by U-Boot (which
-   device tree to start the firmware with) and by the firmware;
-2. the firmware reads the board ID resistor (SARADC channel 0; Arch R's
-   values: original ~165, "EE" clones ~515) and logs it, then matches it
-   against a table on BOOT learnt on devices (like panel-ids.txt);
-3. unknown board: try the candidate families (kexec into itself with
-   each device tree, about a second each) until the panel answers, then
-   "press A" to confirm (the GPIO that changes tells the button layout);
-4. the firmware composes the device tree of the system it boots (family
-   + variants + panel) and passes it with kexec.
+**U-Boot** (bootloader/rk3326-handheld_defconfig) composes the tree from
+config.txt: `board=<family>` loads `dtbs/rk3326-r36s-<family>.dtb`
+(`auto`, unset or a missing file: `rk3326-r36s.dtb`), `variant=<name>`
+applies `overlays/variants/<family>-<name>.dtbo`, then the panel overlay
+as before. An overlay that fails to apply is left out. The firmware passes
+this tree on to the system, so aArkOS never needs to know the board.
+
+**The firmware** (firmware/init, "Board"):
+
+- At every boot it logs the board, config.txt's choice, the board ID
+  resistor (SARADC channel 0, 0..1023, the channel U-Boot's odroid-go2 code
+  reads) and the panel id: `board: clone (config.txt board=auto), board ID
+  ADC 512, panel id fe:52:02/fe0000`.
+- With `board=auto`: a value in `overlays/board-ids.txt` (learnt, within
+  40) that names another board switches to it. If the panel does not
+  answer at all, the boards are searched: the firmware kexecs itself with
+  each candidate tree (family + variant + panel overlay + the `/memory`
+  node U-Boot added), and keeps the first one whose panel answers. A
+  marker file (BOOT:/board-search) stops a search that a candidate broke
+  (a power cycle) from starting again: the default family is kept then.
+- Recovery menu -> Board: the list of families and variants; the chosen
+  one is tried (A keeps it, B or 10 s goes back).
+- Kept means: `board=`/`variant=` written to config.txt (U-Boot starts it
+  from the next power on) and a line `<adc> <board>` in board-ids.txt.
+  Nothing is written while a board is only being tried, so a power cycle
+  always goes back to the board that worked.
+
+Limits: the automatic search only knows "the panel answers", which a
+wrong family may also give (for example when it powers the panel and
+its reset line is free); recovery -> Board corrects it. The board ID values
+of the families are not known yet: the logs of each device will tell.
+
+Tested: the U-Boot command in QEMU's U-Boot (7 config.txt cases: no file,
+auto, a family, family + variant, CRLF + forced panel, unknown family,
+unknown variant), the firmware's board functions with busybox on a fake
+BOOT partition (26 checks: list, config.txt, board-ids.txt, the composed
+tree with /memory, kexec arguments, search order). Not tested on hardware.

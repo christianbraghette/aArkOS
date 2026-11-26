@@ -16,3 +16,24 @@
 # Black screen and no way to edit this file? Hold VOLUME UP + VOLUME DOWN
 # while powering on: that starts the panel search too.
 panel=auto
+
+# board: which R36S board this is (the buttons, sticks and display power
+# are wired differently on each)
+#
+#   auto      (default) the board is recognised by its ID resistor
+#             (overlays/board-ids.txt, learnt when a board is kept); if the
+#             display does not answer at all, the boards are tried one
+#             after the other and the first one whose display answers is
+#             kept here
+#   clone     G80C, G80CA, R36S-POWER, V20 boards (LPDDR3)
+#   original  R36S V12, V21, V22, V30 (and boards like them)
+#   soysauce  Y3506 boards
+#
+# variant: a smaller difference inside the family, empty for none. The
+# name of a file in overlays/variants/ without "<board>-" and ".dtbo", for
+# example board=clone with variant=type3 for the V20 board.
+#
+# Recovery menu (hold VOLUME DOWN while powering on) -> Board tries a board
+# and keeps it when you press A.
+board=auto
+variant=

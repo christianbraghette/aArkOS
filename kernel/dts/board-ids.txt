@@ -1,0 +1,7 @@
+# R36S boards by their board ID resistor: "<ADC value> <board>[:<variant>]"
+#
+# The ADC value is SARADC channel 0 (0..1023), read by the firmware at
+# every boot ("board: ... board ID ADC <n>" in logs/boot.log). With
+# board=auto in config.txt the firmware switches to the board listed for a
+# value within 40 of it, and adds a line here whenever a board is kept
+# (recovery menu -> Board, or the automatic search).

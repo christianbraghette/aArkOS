@@ -1,9 +1,10 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: the blue LED (between SELECT and START) is on from U-Boot through
+# R36S: the boot LED (between SELECT and START) is lit from U-Boot through
 # the firmware and the boot of Alpine; this turns it off once every other
-# service of the boot has started.
-description="R36S: blue LED off at the end of the boot"
+# service of the boot has started: blue:* on the clone and Soysauce boards,
+# red:status on the original board (a bicolor LED: "off" shows green).
+description="R36S: boot LED off at the end of the boot"
 
 depend() {
 	after *
@@ -11,7 +12,7 @@ depend() {
 
 start() {
 	local l
-	for l in /sys/class/leds/blue:*/brightness; do
+	for l in /sys/class/leds/blue:*/brightness /sys/class/leds/red:status/brightness; do
 		[ -e "$l" ] && echo 0 > "$l"
 	done
 	return 0

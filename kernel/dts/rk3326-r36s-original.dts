@@ -21,6 +21,8 @@
 / {
 	model = "Game Console R36S";
 	compatible = "gameconsole,r36s", "rockchip,rk3326";
+	/* board family, read by the firmware (recovery > Board, config.txt board=) */
+	r36s,board = "original";
 
 	aliases {
 		mmc0 = &sdmmc;	/* TF1: boot / system card */
@@ -257,6 +259,10 @@
 	/*
 	 * Power LED: bicolor behind one line, gpio2 PB5 (factory "led-gpio"):
 	 * high lights red, low shows green, there is no "off" (Arch R).
+	 * Red while booting: U-Boot drives it high with board=original in
+	 * config.txt, it is kept through the firmware and the kexec into the
+	 * system, and the r36s-led service turns it green ("off") at the end
+	 * of the boot, as the blue LED of the other boards goes off.
 	 */
 	leds {
 		compatible = "gpio-leds";
@@ -267,7 +273,9 @@
 			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_STATUS;
 			gpios = <&gpio2 RK_PB5 GPIO_ACTIVE_HIGH>;
-			default-state = "off";
+			default-state = "keep";
+			/* leds-gpio turns its LEDs off on shutdown, kexec included */
+			retain-state-shutdown;
 		};
 	};
 

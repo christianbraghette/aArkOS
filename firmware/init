@@ -11,8 +11,8 @@
 #                 -> charge screen; power key boots, unplugging powers off
 #   boot menu   : VOLUME UP held during boot -> list of the extlinux entries
 #   recovery    : VOLUME DOWN held during boot -> menu
-#                 (boot menu, continue, display panel, wipe data, shell,
-#                 restart, power off)
+#                 (boot menu, continue, display panel, board, wipe data,
+#                 shell, restart, power off)
 #
 # Kernel options: r36s.next=<label>  extlinux entry to chain-load
 #                                    (default: DEFAULT of extlinux.conf)
@@ -38,6 +38,7 @@ mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 B=/boot LOG=/firmware.log NEXT=""
 CONF=$B/extlinux/extlinux.conf
 FORCE_RECOVERY=no FORCE_BOOTMENU=no FORCE_CHARGE=no SHELL_ONLY=no PANEL_TRY="" PANEL_SCAN=""
+BOARD_TRY="" BOARD_SCAN=""
 mkdir -p $B
 for opt in $(cat /proc/cmdline); do
 	case "$opt" in
@@ -48,6 +49,8 @@ for opt in $(cat /proc/cmdline); do
 	r36s.shell) SHELL_ONLY=yes ;;
 	r36s.paneltry=*) PANEL_TRY="${opt#r36s.paneltry=}" ;;
 	r36s.panelscan=*) PANEL_SCAN="${opt#r36s.panelscan=}" ;;
+	r36s.boardtry=*) BOARD_TRY="${opt#r36s.boardtry=}" ;;
+	r36s.boardscan=*) BOARD_SCAN="${opt#r36s.boardscan=}" ;;
 	esac
 done
 CMD_NEXT=$NEXT
@@ -104,7 +107,7 @@ save_logs() {
 	L=$B/logs
 	if [ ! -e /logs.base ]; then
 		mkdir -p $L/previous
-		if [ -n "$PANEL_TRY$PANEL_SCAN" ] && [ -f $L/boot.log ]; then
+		if [ -n "$PANEL_TRY$PANEL_SCAN$BOARD_TRY" ] && [ -f $L/boot.log ]; then
 			cp $L/boot.log /logs.base
 			cp $L/system.log /system.base 2>/dev/null || : > /system.base
 		else
@@ -364,18 +367,19 @@ recovery_menu() {
 	log "recovery menu"
 	while :; do
 		c=$(menu "R36S - RECOVERY" "$HINT" \
-			"Boot menu" "Continue boot" "Display panel" "Wipe data" "Shell" "Restart" "Power off")
+			"Boot menu" "Continue boot" "Display panel" "Board" "Wipe data" "Shell" "Restart" "Power off")
 		case $c in
 		1) boot_menu ;;
 		2) printf '\033[2J\033[H' | tty1; log "recovery: continue"
 		   NEXT=$CMD_NEXT; boot_next ;;
 		3) log "recovery: display panel"; panel_menu ;;
-		4) log "recovery: wipe data"; wipe_menu ;;
-		5) log "recovery: shell"
+		4) log "recovery: board"; board_menu ;;
+		5) log "recovery: wipe data"; wipe_menu ;;
+		6) log "recovery: shell"
 		   printf '\033[2J\033[H\033[?25hShell (USB keyboard). Type "exit" to return to the menu.\n\n' | tty1
 		   sh </dev/tty1 >/dev/tty1 2>&1 ;;
-		6) log "recovery: restart"; off reboot ;;
-		7) log "recovery: power off"; off poweroff ;;
+		7) log "recovery: restart"; off reboot ;;
+		8) log "recovery: power off"; off poweroff ;;
 		esac
 	done
 }
@@ -514,9 +518,10 @@ panel_auto() {
 	panel_kexec saved
 }
 
-# Our command line without the panel options (U-Boot passes none: the
-# kernel's built-in one is in /proc/cmdline)
-firmware_cmdline() { tr ' ' '\n' < /proc/cmdline | grep -v '^r36s\.panel' | grep -v '^$' | tr '\n' ' '; }
+# Our command line without the panel and board try options (U-Boot passes
+# none: the kernel's built-in one is in /proc/cmdline). A board being tried
+# is kept or given up before the panel is looked at.
+firmware_cmdline() { tr ' ' '\n' < /proc/cmdline | grep -v -e '^r36s\.panel' -e '^r36s\.board' -e '^$' | tr '\n' ' '; }
 
 # panel_kexec <name|saved> [scan-start]: restart this firmware with a panel
 panel_kexec() {
@@ -632,6 +637,239 @@ panel_menu() {
 }
 
 # --------------------------------------------------------------------------
+# Board. The same device is sold on different boards: buttons, sticks,
+# display power and the PMIC are wired differently. Each board family has
+# its device tree on the FAT partition, smaller differences are overlays:
+#   /boot/dtbs/rk3326-r36s-<family>.dtb              (property r36s,board)
+#   /boot/overlays/variants/<family>-<variant>.dtbo  (r36s,board-variant)
+# U-Boot starts this firmware on the board config.txt names (board=,
+# variant=; board=auto: rk3326-r36s.dtb) plus the panel overlay, and the
+# system gets the same tree. A candidate is tried like a panel: its tree is
+# built here and this firmware kexec'd again with it:
+#   r36s.boardtry=<family>[:<variant>]  this boot runs on that board: A keeps it
+#   r36s.boardscan=<first>              automatic search (the panel did not
+#                                       answer): the first board whose panel
+#                                       answers is kept
+# config.txt is only written when a board is kept, so a power cycle always
+# goes back to the board that worked before.
+DTBS=$B/dtbs VARIANTS=$B/overlays/variants
+BOARD_IDS=$B/overlays/board-ids.txt BOARD_SEARCH=$B/board-search
+
+# The board this firmware runs on: <family>[:<variant>] of its device tree
+board_current() {
+	b=$(tr -d '\0' < /proc/device-tree/r36s,board 2>/dev/null)
+	v=$(tr -d '\0' < /proc/device-tree/r36s,board-variant 2>/dev/null)
+	echo "${b:-unknown}${v:+:$v}"
+}
+
+# config.txt board= (+ variant=): auto or <family>[:<variant>]
+board_config() {
+	b=$(config_get board) v=$(config_get variant)
+	case "$b" in ""|auto) echo auto ;; *) echo "$b${v:+:$v}" ;; esac
+}
+
+# The candidates: each family, followed by its variants
+board_list() {
+	for f in $(ls $DTBS/rk3326-r36s-*.dtb 2>/dev/null | sed 's|.*/rk3326-r36s-||; s|\.dtb$||'); do
+		echo "$f"
+		ls $VARIANTS/$f-*.dtbo 2>/dev/null | sed "s|.*/$f-||; s|\.dtbo\$||; s|^|$f:|"
+	done
+}
+
+# The board ID resistor on SARADC channel 0, raw 0..1023 (U-Boot's odroid-go2
+# board code reads the same channel)
+board_adc() {
+	for d in /sys/bus/iio/devices/iio:device*; do
+		[ -r $d/in_voltage0_raw ] && { cat $d/in_voltage0_raw; return; }
+	done
+}
+
+# overlays/board-ids.txt: "<adc> <board>" lines, learnt when a board is kept
+board_by_adc() {
+	case "$1" in ""|*[!0-9]*) return ;; esac
+	[ -f $BOARD_IDS ] && tr -d '\r' < $BOARD_IDS | awk -v a="$1" '
+		/^[ \t]*(#|$)/ { next }
+		$1 - a <= 40 && a - $1 <= 40 { print $2; exit }'
+}
+board_learn() {	# board_learn <adc> <board>
+	case "$1" in ""|*[!0-9]*) return ;; esac
+	{
+		[ -f $BOARD_IDS ] && tr -d '\r' < $BOARD_IDS |
+			awk -v a="$1" '/^[ \t]*(#|$)/ { print; next } !($1 - a <= 40 && a - $1 <= 40)'
+		echo "$1 $2"
+	} > /tmp/board-ids.txt
+	cp /tmp/board-ids.txt $BOARD_IDS && sync
+	log "board: learnt ADC $1 = $2"
+}
+
+# board_keep <family>[:<variant>]: into config.txt (U-Boot starts it from
+# the next power on) and board-ids.txt
+board_keep() {
+	f=${1%%:*} v=""
+	case "$1" in *:*) v=${1#*:} ;; esac
+	config_set board "$f"
+	config_set variant "$v"
+	board_learn "$(board_adc)" "$1"
+}
+
+# The family of rk3326-r36s.dtb, what U-Boot starts with board=auto
+board_default() {
+	fdtget $B/rk3326-r36s.dtb / r36s,board 2>/dev/null || board_list | head -n 1
+}
+
+# board_kexec <family[:variant]|saved> [scan-start]: restart this firmware
+# on a board (saved: the one U-Boot starts, from config.txt)
+board_kexec() {
+	mount_boot || return 1
+	want=$1 mode=try scan=$2
+	[ "$want" = saved ] && want=$(board_config) mode=saved scan=""
+	if [ "$want" = auto ]; then
+		dtb=$B/rk3326-r36s.dtb f="" v=""
+	else
+		f=${want%%:*} v=""
+		case "$want" in *:*) v=${want#*:} ;; esac
+		dtb=$DTBS/rk3326-r36s-$f.dtb
+	fi
+	[ -f "$dtb" ] || { log "board: $dtb not found"; return 1; }
+	set --
+	if [ -n "$v" ]; then
+		[ -f "$VARIANTS/$f-$v.dtbo" ] || { log "board: variant $f-$v.dtbo not found"; return 1; }
+		set -- "$VARIANTS/$f-$v.dtbo"
+	fi
+	# the panel U-Boot applies: config.txt panel=, else mipi-panel.dtbo
+	ovl=$PANEL_SAVED
+	panel_forced && [ -f "$PANELS/$(panel_config).dtbo" ] && ovl=$PANELS/$(panel_config).dtbo
+	[ -f "$ovl" ] && set -- "$@" "$ovl"
+	fdtoverlay -i "$dtb" -o /board.dtb "$@" 2>> $LOG ||
+		{ log "board: cannot build the device tree of $want"; return 1; }
+	# What U-Boot adds and the kernel cannot do without: the RAM (/memory)
+	for m in /proc/device-tree/memory*; do
+		[ -d "$m" ] || continue
+		n=/${m##*/}
+		fdtput -c /board.dtb $n 2>/dev/null
+		fdtput -t s /board.dtb $n device_type memory &&
+		fdtput -t x /board.dtb $n reg $(od -An -v -tx1 $m/reg | tr -s ' \n' ' ' |
+			awk '{ for (i = 1; i + 3 <= NF; i += 4) printf "%s%s%s%s ", $i, $(i + 1), $(i + 2), $(i + 3) }') ||
+			{ log "board: cannot copy $n"; return 1; }
+	done
+	args=$(firmware_cmdline | tr ' ' '\n' | grep -v -e '^r36s\.board' -e '^$' | tr '\n' ' ')
+	args=${args% }
+	[ $mode = try ] && args="$args r36s.boardtry=$want"
+	[ -n "$scan" ] && args="$args r36s.boardscan=$scan"
+	log "board: restarting the firmware on $want${scan:+ (search from $scan)}"
+	preload_cancel
+	kexec -c --no-checks -l $B/FIRMWARE --dtb=/board.dtb --append="$args" 2>> $LOG ||
+		{ log "board: kexec -l failed"; return 1; }
+	save_logs
+	umount $B
+	kexec -e
+	log "board: kexec -e returned"
+	return 1
+}
+
+# The next board of the search after <board>, or "saved" after a full round
+board_next() {
+	list=$(board_list)
+	n=$(echo "$list" | grep -nxF "$1" | cut -d: -f1)
+	next=$(echo "$list" | sed -n "$(( ${n:-0} % $(echo "$list" | wc -l) + 1 ))p")
+	if [ "$next" = "$BOARD_SCAN" ]; then echo saved; else echo "$next"; fi
+}
+
+# At every boot: log the board, and with board=auto recognise it
+board_auto() {
+	cur=$(board_current) cfg=$(board_config) adc=$(board_adc) id=$(panel_hwid)
+	log "board: $cur (config.txt board=$cfg), board ID ADC ${adc:-?}, panel id ${id:-unknown}"
+	[ "$cfg" = auto ] || return 0
+	# a board learnt for this resistor
+	known=$(board_by_adc "$adc")
+	if [ -n "$known" ] && [ "$known" != "$cur" ]; then
+		log "board: ADC $adc is $known (board-ids.txt), switching to it"
+		board_keep "$known"
+		board_kexec saved
+		return 0
+	fi
+	# the panel does not answer: most likely another board, try them
+	case "$id" in ""|none|unknown) ;; *) return 0 ;; esac
+	if [ -f $BOARD_SEARCH ]; then
+		# the last search stopped half way (a board that could not even
+		# read the card, then a power cycle): no endless searching
+		log "board: the last search stopped at $(cat $BOARD_SEARCH); board=$(board_default) from now on"
+		rm -f $BOARD_SEARCH
+		board_keep "$(board_default)"
+		return 0
+	fi
+	first=$(board_list | grep -vxF "$cur" | head -n 1)
+	[ -n "$first" ] || return 0
+	log "board: the panel does not answer on $cur, searching the boards"
+	echo "$first" > $BOARD_SEARCH && sync
+	board_kexec "$first" "$first"
+}
+
+# This boot runs on a candidate board: keep it, or move on
+board_try() {
+	if ! mount_boot quiet; then
+		# this tree cannot even read the card: back through U-Boot
+		log "board: $BOARD_TRY cannot read the BOOT partition, restarting"
+		reboot -f
+	fi
+	adc=$(board_adc) id=$(panel_hwid)
+	log "board: trying $BOARD_TRY (board ID ADC ${adc:-?}, panel id ${id:-unknown})${BOARD_SCAN:+, search}"
+	if [ -n "$BOARD_SCAN" ]; then
+		case "$id" in
+		""|none|unknown)
+			nxt=$(board_next "$BOARD_TRY")
+			if [ "$nxt" = saved ]; then
+				log "board: no board's panel answered; board=$(board_default) from now on"
+				rm -f $BOARD_SEARCH
+				board_keep "$(board_default)"
+				board_kexec saved
+				return
+			fi
+			echo "$nxt" > $BOARD_SEARCH && sync
+			board_kexec "$nxt" "$BOARD_SCAN" ;;
+		*)
+			log "board: the panel answers on $BOARD_TRY, keeping it"
+			rm -f $BOARD_SEARCH
+			board_keep "$BOARD_TRY" ;;
+		esac
+		return
+	fi
+	wait_input
+	t=10
+	while [ $t -gt 0 ]; do
+		{
+			printf '\033[2J\033[H\033[?25l\n   R36S - BOARD\n\n'
+			printf '   %s\n   board ID ADC %s, panel id %s\n\n' "$BOARD_TRY" "${adc:-?}" "${id:-?}"
+			printf '   A: keep this board\n   B: back to the previous board\n\n   Going back in %s s\n' $t
+		} | tty1
+		key=$(r36s-input wait 1000)
+		case "$key" in
+		$K_A | $K_START | $K_ENTER)
+			board_keep "$BOARD_TRY"
+			log "board: $BOARD_TRY kept"
+			printf '\033[2J\033[H' | tty1
+			splash
+			return ;;
+		$K_B | $K_ESC) break ;;
+		timeout) t=$((t - 1)) ;;
+		esac
+	done
+	board_kexec saved
+}
+
+# Recovery menu: choose a board from the list, then confirm it
+board_menu() {
+	mount_boot || return
+	set --
+	for b in $(board_list); do set -- "$@" "$b"; done
+	[ $# -gt 0 ] || { log "board: no device trees in $DTBS"; return; }
+	set -- "$@" "Back"
+	c=$(menu "R36S - BOARD (now: $(board_current), ADC $(board_adc))" "$HINT\n   B: back" "$@")
+	[ "$c" = 0 ] || [ "$c" -eq $# ] && return
+	board_kexec "$(board_list | sed -n "${c}p")"
+}
+
+# --------------------------------------------------------------------------
 charge_screen() {
 	# Power key: short press = screen off/on (on again restarts the
 	#            animation), long press (~1.5 s) = boot.
@@ -732,9 +970,17 @@ case "$onsrc" in
 esac
 [ "$FORCE_CHARGE" = yes ] && charge_screen
 
+# Board: a candidate being tried (r36s.boardtry), else log it and, with
+# board=auto, recognise it
+mount_boot quiet
+if [ -n "$BOARD_TRY" ]; then
+	board_try
+else
+	board_auto
+fi
+
 # Display panel: a candidate panel being tried (r36s.paneltry), or no panel
 # in the device tree at all (no mipi-panel.dtbo): search the library
-mount_boot quiet
 if [ -n "$PANEL_TRY" ]; then
 	panel_try
 elif [ -d /proc/device-tree/dsi@ff450000 ] && [ -z "$(panel_current)" ]; then
