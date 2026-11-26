@@ -1,0 +1,6 @@
+# aArkOS: what the firmware's recovery menu (Wipe data) can erase.
+# <flag file>|<menu label>|<what is erased>
+# The firmware creates an empty BOOT:/<flag file> and boots; aArkOS's
+# initramfs formats the partition when it finds it (and removes the file).
+wipe-system|Wipe system (settings, installed packages)|the system
+wipe-games|Wipe games (EASYROMS: games, BIOS files, saves)|the games

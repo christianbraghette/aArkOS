@@ -93,10 +93,10 @@ tty1() { cat > /dev/tty1 2>/dev/null; }
 # Logs on BOOT (same layout for every stage of the boot):
 #   logs/boot.log       timeline: seconds since power on | stage | event
 #   logs/system.log     kernel messages, system state
-#   logs/retroarch.log  RetroArch
-#   logs/previous/      the same files of the boot before
+#   logs/previous/      the files of the boot before
 # The firmware is the first to write in a boot: it moves the old files to
-# previous/ and starts boot.log and system.log; Alpine appends to them.
+# previous/ and starts boot.log and system.log; the system it boots may
+# append to them, in the same format (and add its own files).
 # Restarted by itself to try a display panel, it is the same boot: what
 # the first run wrote is kept.
 save_logs() {
@@ -112,9 +112,9 @@ save_logs() {
 			for f in boot.log system.log retroarch.log; do
 				[ -e $L/$f ] && mv -f $L/$f $L/previous/$f
 			done
-			{ printf '# aArkOS boot log, build %s (%s)\n' \
-				"$(sed -n 's/^id=//p' $B/build.txt 2>/dev/null)" \
-				"$(sed -n 's/^date=//p' $B/build.txt 2>/dev/null)"
+			{ printf '# R36S boot log, firmware %s (%s)\n' \
+				"$(sed -n 's/^id=//p' /firmware.txt)" \
+				"$(sed -n 's/^date=//p' /firmware.txt)"
 			  echo "# seconds since power on | stage | event"; } > /logs.base
 			: > /system.base
 		fi
@@ -234,8 +234,8 @@ load_next() {
 	log "next: $NEXT kernel=$kernel initrd=$initrd fdt=$fdt"
 
 	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
-	# r36s.firmware: tells Alpine it was started by us (its times in
-	# logs/boot.log continue from our "kexec -e")
+	# r36s.firmware: tells the system it was started by us (its times in
+	# logs/boot.log can continue from our "kexec -e")
 	set -- kexec --no-checks -l "$B$kernel" --append="$append r36s.firmware"
 	[ -n "$initrd" ] && set -- "$@" --initrd="$B$initrd"
 	# Device tree for the next kernel: the one U-Boot gave us. The .dtb file
@@ -266,7 +266,7 @@ run_next() {
 		exec setsid cttyhack sh
 	fi
 	# The blue LED stays on (on since U-Boot; the leds node of both
-	# kernels keeps the state it finds): r36s-led in Alpine turns it off
+	# kernels keeps the state it finds): the system turns it off
 	kexec -e
 	fail "kexec -e returned"
 }
@@ -380,29 +380,53 @@ recovery_menu() {
 	done
 }
 
-# Wipe data: the system (ROOT: every change to the system, i.e. settings
-# and installed packages), the games (EASYROMS: games, BIOS files, saves)
-# or both. The firmware only leaves flag files on the BOOT partition and
-# boots: Alpine's initramfs formats the partitions (it has mkfs.f2fs and
-# mkfs.exfat for the first boot anyway):
-#   wipe-system   ROOT (F2FS)
-#   wipe-games    EASYROMS (exFAT)
+# Wipe data. What can be wiped is up to the system on the card: it lists
+# it in BOOT:/wipe.list, one entry per line (# starts a comment, CRLF ok):
+#   <flag>|<menu label>|<what is erased, for the confirmation>
+#   e.g.  wipe-games|Wipe games (games, BIOS files, saves)|the games
+# The firmware creates the empty file BOOT:/<flag> (a-z, 0-9 and "-" only)
+# for each chosen entry and boots the default entry: the system does the
+# wiping when it finds the file. With more than one entry, "Wipe all"
+# picks every one. No wipe.list: nothing to offer.
+WIPE_LIST=$B/wipe.list
+wipe_entries() {	# the valid lines, as flag<TAB>label<TAB>what
+	tr -d '\r' < $WIPE_LIST 2>/dev/null | awk -F'|' '
+		/^[ \t]*(#|$)/ { next }
+		NF >= 3 && $1 ~ /^[a-z0-9-]+$/ && $2 != "" && $3 != "" { printf "%s\t%s\t%s\n", $1, $2, $3 }'
+}
 wipe_menu() {
-	c=$(menu "R36S - WIPE DATA" "$HINT\n   B: back" \
-		"Wipe system (settings, installed packages)" \
-		"Wipe games (EASYROMS: games, BIOS files, saves)" \
-		"Wipe both" "Back")
-	case $c in
-	1) what="the system" flags="wipe-system" ;;
-	2) what="the games" flags="wipe-games" ;;
-	3) what="the system and the games" flags="wipe-system wipe-games" ;;
-	*) return ;;
-	esac
+	mount_boot || { log "wipe data: BOOT partition not found"; return; }
+	entries=$(wipe_entries)
+	if [ -z "$entries" ]; then
+		log "wipe data: nothing listed in wipe.list"
+		menu "R36S - WIPE DATA" \
+			"   The system on this card offers nothing to wipe\n   (no wipe.list on the BOOT partition).\n\n   A or B: back" \
+			"Back" >/dev/null
+		return
+	fi
+	n=$(echo "$entries" | wc -l)
+	set --
+	while IFS='	' read -r flag label what; do
+		set -- "$@" "$label"
+	done <<-EOT
+	$entries
+	EOT
+	[ $n -gt 1 ] && set -- "$@" "Wipe all"
+	set -- "$@" "Back"
+	c=$(menu "R36S - WIPE DATA" "$HINT\n   B: back" "$@")
+	if [ "$c" -ge 1 ] && [ "$c" -le $n ]; then
+		flags=$(echo "$entries" | sed -n "${c}p" | cut -f1)
+		what=$(echo "$entries" | sed -n "${c}p" | cut -f3)
+	elif [ $n -gt 1 ] && [ "$c" -eq $((n + 1)) ]; then
+		flags=$(echo "$entries" | cut -f1 | tr '\n' ' ')
+		what=$(echo "$entries" | cut -f3 | awk 'NR > 1 { printf " and " } { printf "%s", $0 }')
+	else
+		return
+	fi
 	c=$(menu "R36S - WIPE DATA: ERASE ${what#the }?" \
 		"   Everything in it is lost, this cannot be undone.\n\n$HINT\n   B: back" \
 		"No, go back" "Yes, erase $what")
 	[ "$c" = 2 ] || { log "wipe data: cancelled"; return; }
-	mount_boot || { log "wipe data: BOOT partition not found"; return; }
 	for f in $flags; do : > $B/$f; done
 	sync
 	log "wipe data: $what will be erased during this boot ($flags)"
@@ -727,8 +751,8 @@ elif [ -e /dev/fb0 ]; then
 	panel_auto
 fi
 
-# Recovery asked for by Alpine (Tools -> Reboot to recovery): an empty file
-# "recovery" on the BOOT partition, used once
+# Recovery asked for by the user or a system: an empty file "recovery" on
+# the BOOT partition, used once
 if [ -e $B/recovery ]; then
 	rm -f $B/recovery
 	sync

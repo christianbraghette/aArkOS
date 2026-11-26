@@ -527,6 +527,7 @@ stage_image() {
 	                                         the boot
 	                           retroarch.log RetroArch
 	splash.ppm               (optional) custom 640x480 splash, PPM format
+	wipe.list                what the recovery menu's Wipe data offers
 	wipe-system              create an empty file with this name to wipe all
 	                         changes to the system (ROOT partition) at the
 	                         next boot
@@ -572,7 +573,7 @@ stage_image() {
 	Recovery menu: hold VOLUME DOWN while powering on
 	               (boot menu, continue boot, display panel, wipe data, shell,
 	               restart, power off). Wipe data: the system (ROOT), the
-	               games (EASYROMS) or both.
+	               games (EASYROMS) or both (wipe.list).
 	If FIRMWARE is missing, U-Boot boots extlinux.conf by itself.
 	Display panel: wrong or black screen? Hold VOLUME UP + VOLUME DOWN while
 	               powering on: the known panels are tried one after the
@@ -587,6 +588,10 @@ stage_image() {
 	# config.txt (panel=...), read by U-Boot and the firmware; CRLF for Windows
 	sed 's/$/\r/' "$HERE/rootfs/config.txt" > "$W/config.txt"
 	mcopy -i "$FAT" "$W/config.txt" ::/config.txt
+	# wipe.list: what the firmware's Wipe data menu offers (aArkOS formats
+	# the partitions itself, see rootfs/init); CRLF for Windows
+	sed 's/$/\r/' "$HERE/rootfs/wipe.list" > "$W/wipe.list"
+	mcopy -i "$FAT" "$W/wipe.list" ::/wipe.list
 
 	# Update archive content: the files of the BOOT partition that belong to
 	# the build, laid out as on the partition (unzip, then copy onto BOOT).
@@ -595,7 +600,7 @@ stage_image() {
 	local U="$W/update"
 	rm -rf "$U"; mkdir -p "$U/overlays"
 	mcopy -i "$FAT" ::/FIRMWARE ::/SYSTEM ::/initramfs-stable ::/rk3326-r36s.dtb \
-		::/vmlinuz-stable ::/rootfs.squashfs ::/README.txt "$U/"
+		::/vmlinuz-stable ::/rootfs.squashfs ::/README.txt ::/wipe.list "$U/"
 	mcopy -i "$FAT" "::/config-*" "$U/"
 	mcopy -i "$FAT" -s ::/overlays/panels "$U/overlays/"
 	# build.txt: SHA-256 of every build file; the build id is the start of
@@ -695,6 +700,16 @@ stage_firmware() {
 	# splash.ppm ("R36S"), charge.ppm, charge-full.ppm
 	python3 "$HERE/firmware/make-images.py" "$MW/images" >/dev/null
 	cp "$MW"/images/*.ppm "$IR/"
+	# The firmware's own identity (its logs say which firmware ran, without
+	# reading anything of the system it boots): the start of the SHA-256 of
+	# its initramfs and its kernel inputs
+	{ echo "id=$( { ( cd "$IR" && find . -type f | LC_ALL=C sort | xargs sha256sum )
+	              sha256sum < "$HERE/firmware/config.fragment"
+	              sha256sum < "$HERE/kernel/modules/panel-generic-dsi.c"
+	              echo "$UPV"; } | sha256sum | cut -c1-12)"
+	  echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"; } > "$MW/firmware.txt"
+	cp "$MW/firmware.txt" "$IR/firmware.txt"
+	log "firmware $(sed -n 's/^id=//p' "$MW/firmware.txt")"
 	printf 'dir /dev 0755 0 0\nnod /dev/console 0600 0 0 c 5 1\n' > "$MW/initramfs.list"
 	ls -lR "$IR" | head -30
 

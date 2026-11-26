@@ -82,7 +82,7 @@ logsync() {
 				"$(sed -n 's/^date=//p' $B/build.txt 2>/dev/null)"
 			  echo "# seconds since the kernel started (no firmware) | stage | event"; } > $L/boot.log
 		fi
-		printf '%9.3f  %-9s  %s\n' "$K" kernel "Alpine kernel started" >> $L/boot.log
+		printf '%9.3f  %-9s  %s\n' "$K" kernel "Alpine kernel started (aArkOS build $(sed -n 's/^id=//p' $B/build.txt 2>/dev/null))" >> $L/boot.log
 	fi
 	tail -n +$((SYNCED + 1)) $LOG | awk -v k="$K" '
 		/^@/ { t = substr($1, 2); $1 = ""; sub(/^ /, ""); printf "%9.3f  initramfs  %s\n", k + t, $0; next }
