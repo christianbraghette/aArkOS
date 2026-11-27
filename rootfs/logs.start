@@ -37,6 +37,11 @@ state() {
 		echo "$c: $(cat "$c/status") $(cat "$c/enabled") modes: $(tr '\n' ' ' < "$c/modes")"
 	done
 	for b in /sys/class/backlight/*; do echo "$b: $(cat "$b/brightness")/$(cat "$b/max_brightness") power=$(cat "$b/bl_power")"; done
+	# the pixel clock the kernel really set (a mode's clock is only asked
+	# for: CPLL from the PLL table, an 8-bit divider, a fractional one)
+	for c in dclk_vopb dclk_vopb_mux dclk_vopb_frac dclk_vopb_src cpll; do
+		[ -r /sys/kernel/debug/clk/$c/clk_rate ] && echo "clock $c: $(cat /sys/kernel/debug/clk/$c/clk_rate) Hz"
+	done
 	echo "--- input"; cat /proc/bus/input/devices
 	echo "--- regulators"; cat /sys/kernel/debug/regulator/regulator_summary 2>&1
 	echo "--- gpio"; cat /sys/kernel/debug/gpio 2>&1

@@ -20,8 +20,33 @@ mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
 [ -f "$cfg" ] || { mkdir -p "${cfg%/*}" && cp /usr/share/r36s/retroarch.cfg "$cfg"; }
 echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"
 [ $# -gt 0 ] && set -- -L "/usr/lib/libretro/${1}_libretro.so" "$2"
+# The display's real refresh rate, from the panel's default mode in the
+# device tree (the mode the kernel lists first, which RetroArch takes for
+# fullscreen). RetroArch's default is 60 Hz: on a 58.5 Hz panel it then
+# made audio for 60 frames a second, ran short by 2.5% (dynamic rate
+# control only covers 0.5%) and the sound skipped about once a second.
+# Set as video_refresh_rate, a mode at that rate is also the one picked.
+disp=/run/r36s-retroarch-display.cfg
+hz=$(for f in /proc/device-tree/dsi@*/panel*/panel_description; do
+	[ -r "$f" ] && tr '\0' '\n' < "$f"; done | awk '
+	function sum(s, a, n, i, t) { n = split(s, a, ","); for (i = 1; i <= n; i++) t += a[i]; return t }
+	/^M / {
+		c = h = v = 0
+		for (i = 2; i <= NF; i++) {
+			split($i, kv, "=")
+			if (kv[1] == "clock") c = kv[2]; else if (kv[1] == "horizontal") h = sum(kv[2]); else if (kv[1] == "vertical") v = sum(kv[2])
+		}
+		if (c && h && v && (!found || $0 ~ /default=1/)) { r = c * 1000 / (h * v); found = 1; if ($0 ~ /default=1/) exit }
+	}
+	END { if (found) printf "%.3f", r }')
+apnd=/usr/share/r36s/retroarch-aarkos.cfg
+if [ -n "$hz" ]; then
+	echo "video_refresh_rate = \"$hz\"" > $disp && apnd="$apnd|$disp"
+	echo "display: panel refresh $hz Hz" >> "$log"
+fi
+
 # The display: a DRM lease from r36s-sysmenu (src/leaserun) when the helper
 # is there; RetroArch gets it through libaarkos-lease.so
 LEASE=/usr/bin/aarkos-lease-run
 [ -x $LEASE ] || LEASE=
-exec $LEASE retroarch --verbose --appendconfig /usr/share/r36s/retroarch-aarkos.cfg "$@" >>"$log" 2>&1
+exec $LEASE retroarch --verbose --appendconfig "$apnd" "$@" >>"$log" 2>&1
