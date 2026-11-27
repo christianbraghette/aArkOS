@@ -49,6 +49,7 @@ state() {
 	echo "--- services"; rc-status -a 2>&1
 	echo "--- sound"; cat /proc/asound/cards 2>&1
 	amixer sget 'Playback Mux' 2>&1 | tail -n 2; amixer sget Master 2>&1 | tail -n 2
+	awk '$1 ~ /i2s1/ || $1 == "gpll" || $1 == "npll" { print "clock", $1, $5, "Hz" }' /sys/kernel/debug/clk/clk_summary 2>&1
 	echo "--- battery, charger"
 	for p in /sys/class/power_supply/*; do echo "$p:"; sed 's/^/  /' "$p/uevent" 2>&1; done
 	echo "--- memory, swap (zram)"; free -m; cat /proc/swaps

@@ -94,6 +94,9 @@ apply_profile() {
 	for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
 		[ -e "$f" ] && echo "$cpu" > "$f"
 	done
+	# devfreq governors are not loaded on demand (Alpine builds them as
+	# modules): load the one the profile needs
+	modprobe -q "governor_$(echo $gpu | tr -d _)" 2>/dev/null
 	for d in /sys/class/devfreq/*.gpu; do
 		[ -e "$d/governor" ] && grep -qw "$gpu" "$d/available_governors" &&
 			echo "$gpu" > "$d/governor"

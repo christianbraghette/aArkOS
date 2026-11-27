@@ -655,8 +655,8 @@ panel_menu() {
 #   /boot/dtbs/rk3326-r36s-<family>.dtb              (property r36s,board)
 #   /boot/overlays/variants/<family>-<variant>.dtbo  (r36s,board-variant)
 # U-Boot starts this firmware on the board config.txt names (board=,
-# variant=; board=auto: rk3326-r36s.dtb) plus the panel overlay, and the
-# system gets the same tree. A candidate is tried like a panel: its tree is
+# variant=; board=auto: the default family, clone) plus the panel overlay,
+# and the system gets the same tree. A candidate is tried like a panel: its tree is
 # built here and this firmware kexec'd again with it:
 #   r36s.boardtry=<family>[:<variant>]  this boot runs on that board: A keeps it
 #   r36s.boardscan=<first>              automatic search (the panel did not
@@ -717,10 +717,9 @@ board_keep() {
 	config_set variant "$v"
 }
 
-# The family of rk3326-r36s.dtb, what U-Boot starts with board=auto
-board_default() {
-	fdtget $B/rk3326-r36s.dtb / r36s,board 2>/dev/null || board_list | head -n 1
-}
+# The family U-Boot starts with board=auto (bootloader/rk3326-handheld_defconfig)
+DEFAULT_BOARD=clone
+board_default() { echo $DEFAULT_BOARD; }
 
 # board_kexec <family[:variant]|saved> [scan-start]: restart this firmware
 # on a board (saved: the one U-Boot starts, from config.txt)
@@ -728,13 +727,10 @@ board_kexec() {
 	mount_boot || return 1
 	want=$1 mode=try scan=$2
 	[ "$want" = saved ] && want=$(board_config) mode=saved scan=""
-	if [ "$want" = auto ]; then
-		dtb=$B/rk3326-r36s.dtb f="" v=""
-	else
-		f=${want%%:*} v=""
-		case "$want" in *:*) v=${want#*:} ;; esac
-		dtb=$DTBS/rk3326-r36s-$f.dtb
-	fi
+	[ "$want" = auto ] && want=$DEFAULT_BOARD
+	f=${want%%:*} v=""
+	case "$want" in *:*) v=${want#*:} ;; esac
+	dtb=$DTBS/rk3326-r36s-$f.dtb
 	[ -f "$dtb" ] || { log "board: $dtb not found"; return 1; }
 	set --
 	if [ -n "$v" ]; then

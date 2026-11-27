@@ -11,10 +11,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"         # the aArkOS repository
 PROJ="$HERE"
 # Board families: kernel/dts/rk3326-r36s-<family>.dts (+ the common .dtsi).
-# BOARD is the one the image boots for now (rk3326-r36s.dtb); every family
-# is also on BOOT as dtbs/rk3326-r36s-<family>.dtb.
+# Each is on BOOT as dtbs/rk3326-r36s-<family>.dtb; U-Boot starts clone when
+# config.txt says board=auto (bootloader/rk3326-handheld_defconfig).
 BOARDS="clone original soysauce"
-BOARD="${BOARD:-clone}"
 PANEL="${PANEL:-r36s-panel8}"                # default panel overlay (kernel/dts/overlays)
 UBOOT_LED="${UBOOT_LED-r36s-clone}"           # bootloader/led-<name>.dtsi, empty = no boot LED
 OUT="$PROJ/out"
@@ -267,7 +266,7 @@ stage_rootfs() {
 	  MENU LABEL Alpine Linux $KVER
 	  LINUX /SYSTEM
 	  INITRD /initramfs-stable
-	  FDT /rk3326-r36s.dtb
+	  FDT /dtbs/rk3326-r36s-clone.dtb
 	  FDTOVERLAYS /overlays/mipi-panel.dtbo
 	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
 
@@ -278,7 +277,7 @@ stage_rootfs() {
 	  MENU LABEL Alpine Linux $KVER (vmlinuz)
 	  LINUX /vmlinuz-stable
 	  INITRD /initramfs-stable
-	  FDT /rk3326-r36s.dtb
+	  FDT /dtbs/rk3326-r36s-clone.dtb
 	  FDTOVERLAYS /overlays/mipi-panel.dtbo
 	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
 	EOF
@@ -331,6 +330,8 @@ stage_rootfs() {
 	# settings aArkOS relies on (applied at every start, --appendconfig)
 	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$HERE/rootfs/retroarch-aarkos.cfg" \
 		"$R/usr/share/r36s/"
+	# The sound card's mixer: dmix at 44100 Hz (see rootfs/asound.conf)
+	install -m 0644 "$HERE/rootfs/asound.conf" "$R/etc/asound.conf"
 	# aArkOS theme of RetroArch's menu (RGUI): colours from the theme file
 	# (rootfs/theme/aarkos.theme, also used by the Rust programs) + wallpaper
 	install -D -m 0644 -t "$R/usr/share/r36s/rgui" "$HERE"/rootfs/rgui/aarkos-wallpaper.png
@@ -430,8 +431,7 @@ build_dtb() {
 			"$D/rockchip/rk3326-r36s-$b.dts" -o "$D/r36s-$b.pre"
 		dtc -q -I dts -O dtb -@ -o "$R/boot/dtbs/rk3326-r36s-$b.dtb" "$D/r36s-$b.pre"
 	done
-	cp "$R/boot/dtbs/rk3326-r36s-$BOARD.dtb" "$R/boot/rk3326-r36s.dtb"
-	ls -l "$R/boot/rk3326-r36s.dtb" "$R/boot/dtbs"
+	ls -l "$R/boot/dtbs"
 
 	# Panel overlays: kernel/dts/overlays/*.dtso -> /overlays/panels/ on the
 	# FAT partition; the one for this device is also /overlays/mipi-panel.dtbo,
@@ -503,7 +503,7 @@ stage_image() {
 	# (the BOOT files to update an installed card)
 	local ZIP="$OUT/alpine-r36s-update.zip"
 	rm -f "$OUT"/*.xz "$OUT/FIRMWARE" "$OUT/uImage" "$OUT/r36s-loader.bin" \
-		"$OUT/rk3326-r36s.dtb" "$ZIP"
+		"$ZIP"
 	local img_mb=$((FAT_START_MB + FAT_SIZE_MB))
 	local ub_sectors=$(( $(stat -c %s "$W/uboot.bin") / 512 + 64 ))
 	[ "$ub_sectors" -lt $((FAT_START_MB * 2048)) ] || { echo "loader too big"; exit 1; }
@@ -518,7 +518,7 @@ stage_image() {
 
 	# p1 FAT: kernel, initramfs, dtb, extlinux, squashfs, splash, logs
 	mkfs.vfat -C -F 32 -n "$FAT_LABEL" "$FAT" $((FAT_SIZE_MB * 1024)) >/dev/null
-	mcopy -i "$FAT" "$R/boot/SYSTEM" "$R/boot/initramfs-stable" "$R/boot/rk3326-r36s.dtb" \
+	mcopy -i "$FAT" "$R/boot/SYSTEM" "$R/boot/initramfs-stable" \
 		"$R/boot/vmlinuz-stable" "$R"/boot/config-* "$SQ" ::/
 	mcopy -i "$FAT" -s "$R/boot/extlinux" "$R/boot/overlays" "$R/boot/dtbs" ::/
 	mcopy -i "$FAT" "$W/firmware/FIRMWARE" ::/
@@ -532,12 +532,12 @@ stage_image() {
 	                         U-Boot: splash, charge screen, boot menu and
 	                         recovery menu; it boots the DEFAULT entry of
 	                         extlinux.conf with kexec
-	rk3326-r36s.dtb          base device tree (used by FIRMWARE and Alpine)
 	dtbs/                    device trees of the board families (clone,
-	                         original, soysauce); board-ids.txt: board ID
-	                         resistor ranges -> board
+	                         original, soysauce; config.txt board=, auto:
+	                         clone), used by FIRMWARE and Alpine;
+	                         board-ids.txt: board ID resistor ranges -> board
 	overlays/mipi-panel.dtbo display panel of this device, applied by U-Boot
-	                         to the base device tree at every boot
+	                         to the board's device tree at every boot
 	overlays/panel-ids.txt   panel controller id -> panel (learnt on the device)
 	overlays/panels/         the known panels: copy one of them over
 	                         mipi-panel.dtbo to switch panel
@@ -632,7 +632,7 @@ stage_image() {
 	# extlinux.conf, mipi-panel.dtbo, panel-ids.txt, logs).
 	local U="$W/update"
 	rm -rf "$U"; mkdir -p "$U/overlays"
-	mcopy -i "$FAT" ::/FIRMWARE ::/SYSTEM ::/initramfs-stable ::/rk3326-r36s.dtb \
+	mcopy -i "$FAT" ::/FIRMWARE ::/SYSTEM ::/initramfs-stable \
 		::/vmlinuz-stable ::/rootfs.squashfs ::/README.txt ::/wipe.list "$U/"
 	mcopy -i "$FAT" "::/config-*" "$U/"
 	mcopy -i "$FAT" -s ::/overlays/panels ::/overlays/variants "$U/overlays/"

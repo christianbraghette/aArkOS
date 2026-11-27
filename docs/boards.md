@@ -20,10 +20,9 @@ kernel/dts/overlays/<panel>.dtso            panels (&internal_display only:
 ```
 
 On the card (BOOT partition): `dtbs/rk3326-r36s-<family>.dtb`,
-`overlays/variants/*.dtbo`, `overlays/panels/*.dtbo`, and
-`rk3326-r36s.dtb`, a copy of one family (`BOARD=` in build.sh, clone by
-default) for `board=auto`. Which board runs is chosen on the device (see
-"Choosing the board").
+`overlays/variants/*.dtbo`, `overlays/panels/*.dtbo`. `board=auto`
+starts clone, the default family. Which board runs is chosen on the device
+(see "Choosing the board").
 
 Only mainline bindings: `gpio-keys`, `adc-keys`, `adc-joystick` behind
 `io-channel-mux` + `gpio-mux`, `pwm-vibrator`, `gpio-leds`,
@@ -134,7 +133,7 @@ overlay adds `r36s,board-variant`, so the running tree says what it is.
 
 **U-Boot** (bootloader/rk3326-handheld_defconfig) composes the tree from
 config.txt: `board=<family>` loads `dtbs/rk3326-r36s-<family>.dtb`
-(`auto`, unset or a missing file: `rk3326-r36s.dtb`), `variant=<name>`
+(`auto`, unset or a missing file: `dtbs/rk3326-r36s-clone.dtb`), `variant=<name>`
 applies `overlays/variants/<family>-<name>.dtbo`, then the panel overlay
 as before. An overlay that fails to apply is left out. The firmware passes
 this tree on to the system, so aArkOS never needs to know the board.

@@ -73,6 +73,29 @@ recent() {
 	} | head -n 20 > "$RECENTS.tmp" && mv -f "$RECENTS.tmp" "$RECENTS"
 }
 
+# How fast the CPU and the GPU ran during a game (audio that skips, slow
+# frames): the time at each frequency, from the kernel's counters
+# (cpufreq time_in_state, devfreq trans_stat), taken before and after.
+CPUF=/sys/devices/system/cpu/cpufreq/policy0
+freqs() {
+	{
+		cat $CPUF/stats/time_in_state 2>/dev/null | sed 's/^/cpu /'
+		for d in /sys/class/devfreq/*.gpu; do
+			awk '{ sub(/^[ \t]*\*/, "") } $1 ~ /^[0-9]+:$/ { sub(/:$/, "", $1); print "gpu", $1, $NF }' $d/trans_stat 2>/dev/null
+		done
+	}
+}
+perf_start() { freqs > $RUN/freqs.before; }
+perf_log() {
+	t=$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -n 1)
+	use=$(freqs | awk '
+		FNR == NR { b[$1 " " $2] = $3; next }
+		{ d = $3 - b[$1 " " $2]; if (d > 0) { t[$1] += d; s[$1 " " $2] = d } }
+		END { for (k in s) { split(k, a, " "); printf "%s %d %d\n", a[1], a[2] / (a[1] == "cpu" ? 1000 : 1000000), s[k] * 100 / t[a[1]] } }' $RUN/freqs.before - |
+		sort -k1,1 -k2,2n | awk '$3 > 0 { o[$1] = o[$1] " " $2 "=" $3 "%" } END { printf "cpu MHz%s; gpu MHz%s", o["cpu"], o["gpu"] }')
+	$LOG frontend "game perf: governor $(cat $CPUF/scaling_governor 2>/dev/null)/$(cat /sys/class/devfreq/*.gpu/governor 2>/dev/null), cpu max $(($(cat $CPUF/scaling_max_freq 2>/dev/null || echo 0) / 1000)) MHz, $use, temp ${t:+$((t / 1000)) C}"
+}
+
 cd "$HOME" || exit 1
 quick=0
 while :; do
@@ -96,10 +119,12 @@ while :; do
 		recent "$a" "$b"
 		$LOG frontend "game ${b##*/} ($a)"
 		start=$(uptime_s)
+		perf_start
 		/usr/libexec/r36s/run-core "$a" "$b" <&3
 		rc=$?
 		stopping && going_down
 		$LOG frontend "game closed after $(($(uptime_s) - start)) s (exit code $rc)"
+		perf_log
 		;;
 	retroarch)
 		# RetroArch's menu: its "Quit RetroArch" entry (always shown, see
