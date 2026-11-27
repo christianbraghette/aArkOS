@@ -295,6 +295,13 @@ stage_rootfs() {
 	LABEL=EASYROMS	/roms	exfat	noatime,nofail	0 0
 	EOF
 	mkdir -p "$R/data" "$R/media/root-ro" "$R/roms"
+	# localmount must not unmount what the initramfs mounted at power off:
+	# /data unmounts (the overlay keeps its own reference), so F2FS could
+	# no longer be made read-only and stayed dirty; r36s-shutdown makes
+	# / and /data read-only, writes its log to /boot, then /boot read-only
+	cat > "$R/etc/conf.d/localmount" <<-EOF
+	no_umounts="/data:/boot:/media/root-ro"
+	EOF
 	install -m 0755 "$HERE/rootfs/logs.start" "$R/etc/local.d/90-logs.start"
 	install -m 0755 "$HERE/rootfs/splash-end.start" "$R/etc/local.d/99-splash-end.start"
 	printf 'auto lo\niface lo inet loopback\n' > "$R/etc/network/interfaces"

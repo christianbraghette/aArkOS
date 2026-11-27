@@ -33,6 +33,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc -o nosuid,nodev,noexec proc /proc
 mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+mkdir -p /tmp		# not in the initramfs image (fsck.f2fs writes its output there)
 
 BOOT_LABEL=BOOT DATA_LABEL=ROOT ROMS_LABEL=EASYROMS
 DATA_SIZE_MB=2048		# ROOT size, set at the first boot

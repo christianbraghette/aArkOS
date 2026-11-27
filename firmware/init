@@ -459,6 +459,18 @@ panel_title() { tr -d '\0' < $PANEL_NODE/r36s,panel-name 2>/dev/null; }
 # Panel identification read by the panel driver right after reset, whatever
 # description is loaded (DCS ID1-3 + display ID; "none" = no answer)
 panel_hwid() { cat /sys/bus/mipi-dsi/devices/*/panel_id 2>/dev/null | head -n 1; }
+# The panel id once the driver has read it: it reads it when it first
+# turns the panel on, so right after the boot it can still be "unknown".
+# Waits up to 3 s for it, then prints what there is.
+panel_hwid_wait() {
+	i=0
+	while [ $i -lt 30 ]; do
+		id=$(panel_hwid)
+		case "$id" in ""|unknown) ;; *) echo "$id"; return ;; esac
+		sleep 0.1; i=$((i + 1))
+	done
+	echo "${id:-unknown}"
+}
 
 # config.txt on the FAT partition: "key=value" lines, edited from Windows
 # (CRLF), also read by U-Boot (panel=)
@@ -770,7 +782,7 @@ board_next() {
 
 # At every boot: log the board, and with board=auto recognise it
 board_auto() {
-	cur=$(board_current) cfg=$(board_config) adc=$(board_adc) id=$(panel_hwid)
+	cur=$(board_current) cfg=$(board_config) adc=$(board_adc) id=$(panel_hwid_wait)
 	log "board: $cur (config.txt board=$cfg), board ID ADC ${adc:-?}, panel id ${id:-unknown}"
 	[ "$cfg" = auto ] || return 0
 	# Search the boards when the resistor names another one (tried first)
@@ -781,7 +793,9 @@ board_auto() {
 	# only kept when its panel answers.
 	known=$(board_by_adc "$adc")
 	[ "$known" = "$cur" ] && known=""
-	case "$id" in ""|none|unknown) mute=yes ;; *) mute=no ;; esac
+	# "none": the panel was turned on and did not answer. "unknown": the
+	# driver never turned it on (no display at all): nothing to judge by
+	case "$id" in none) mute=yes ;; *) mute=no ;; esac
 	[ -n "$known" ] || [ $mute = yes ] || return 0
 	if [ -f $BOARD_SEARCH ]; then
 		# the last search stopped half way (a board that could not even
@@ -809,7 +823,7 @@ board_try() {
 		log "board: $BOARD_TRY cannot read the BOOT partition, restarting"
 		reboot -f
 	fi
-	adc=$(board_adc) id=$(panel_hwid)
+	adc=$(board_adc) id=$(panel_hwid_wait)
 	log "board: trying $BOARD_TRY (board ID ADC ${adc:-?}, panel id ${id:-unknown})${BOARD_SCAN:+, search}"
 	if [ -n "$BOARD_SCAN" ]; then
 		case "$id" in

@@ -11,7 +11,8 @@
 # mapped shared and writable, or deleted but still open). What still holds
 # one is logged by name and killed (never init or this script), then it
 # tries again. The result is the last line of BOOT:/logs/boot.log
-# (logs/previous/ on the next boot).
+# (logs/previous/ on the next boot). Its own temporary files go to /run:
+# OpenRC has unmounted /tmp by now, so /tmp is on / itself.
 description="R36S: / and the data partition read-only before power off"
 
 depend() {
@@ -46,11 +47,14 @@ writers() {
 		awk -v pid="$pid" -v c="$(cat /proc/$pid/comm 2>/dev/null)" \
 			'$2 ~ /^rw.s$/ && $6 ~ /^\// { print pid, c, $6 " (mmap)" }' /proc/$pid/maps 2>/dev/null
 	done | awk -v m="$m" '
-		# only files of this mount, by path: / is everything but the other
-		# mounts (pseudo filesystems, tmpfs, BOOT, ROOT, games)
-		m == "/" && $3 ~ "^/(dev|proc|sys|run|tmp|boot|data|roms|media)(/|$)" { next }
-		m != "/" && index($3, m "/") != 1 { next }
-		{ print }' | sort -u
+		# the mount points still there; a file belongs to the longest one
+		# its path starts with
+		FNR == NR { mp[$2] = 1; next }
+		{
+			best = "/"
+			for (p in mp) if (p != "/" && (index($3, p "/") == 1 || $3 == p) && length(p) > length(best)) best = p
+			if (best == m) print
+		}' /proc/mounts - | sort -u
 }
 
 # ro <mountpoint>: remount read-only; on "busy", kill who writes and retry
@@ -58,7 +62,7 @@ ro() {
 	local m=$1 try w pids p skip
 	skip=" 1 $(ancestors | tr '\n' ' ') "
 	for try in 1 2 3; do
-		mount -o remount,ro "$m" 2>/tmp/r36s-ro.err && { echo "$m read-only"; return 0; }
+		mount -o remount,ro "$m" 2>/run/r36s-ro.err && { echo "$m read-only"; return 0; }
 		w=$(writers "$m")
 		[ -n "$w" ] || break
 		echo "$m busy (try $try): $(echo "$w" | awk '{ printf "%s%s(%s) %s", NR > 1 ? "; " : "", $2, $1, $3 }')" >&2
@@ -69,7 +73,7 @@ ro() {
 		done
 		sleep 0.3
 	done
-	echo "$m NOT read-only ($(tr '\n' ' ' < /tmp/r36s-ro.err))"
+	echo "$m NOT read-only ($(tr '\n' ' ' < /run/r36s-ro.err))"
 	return 1
 }
 
@@ -78,8 +82,8 @@ start() {
 	sync
 	for m in / /data; do
 		mountpoint -q $m || continue
-		r="$r $(ro $m 2>/tmp/r36s-ro.why),"
-		[ -s /tmp/r36s-ro.why ] && r="$r $(tr '\n' ' ' < /tmp/r36s-ro.why)"
+		r="$r $(ro $m 2>/run/r36s-ro.why),"
+		[ -s /run/r36s-ro.why ] && r="$r $(tr '\n' ' ' < /run/r36s-ro.why)"
 	done
 	/usr/libexec/r36s/log shutdown "${r# }"
 	mountpoint -q /boot && { sync; mount -o remount,ro /boot; }

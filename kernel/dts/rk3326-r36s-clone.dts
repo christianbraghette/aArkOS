@@ -374,13 +374,13 @@
 		simple-audio-card,mclk-fs = <256>;
 		simple-audio-card,aux-devs = <&spk_ctl>;
 		/*
-		 * Active low: the dArkOS tree of this board ("R36S-V12 2023-08-18
-		 * Variant 1 Panel 8", simple-audio-card as here, working on the
-		 * device) flags it low. The factory tree's "high" is for the vendor
-		 * rockchip,multicodecs-card driver; with the pull-up it made the
-		 * jack look always plugged in.
+		 * Active high, as in the factory tree, whose multicodecs driver
+		 * switches speaker/headphones from it. The dArkOS trees flag it
+		 * low, but there nothing uses it (the BSP kernel switches the
+		 * output elsewhere): low made headphones plugged in read as
+		 * unplugged, so the speaker played with headphones in.
 		 */
-		simple-audio-card,hp-det-gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_LOW>;
+		simple-audio-card,hp-det-gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&hp_det>;
 		simple-audio-card,widgets =
