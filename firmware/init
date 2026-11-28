@@ -239,6 +239,9 @@ load_next() {
 	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
 	# r36s.firmware: tells the system it was started by us (its times in
 	# logs/boot.log can continue from our "kexec -e")
+	# config.txt ddr=528: the system takes the DDR from the loader's 333 MHz
+	# to 528 (rootfs/init, kernel/modules/px30-ddr.c); without it, 333
+	[ "$(config_get ddr)" = 528 ] && append="$append r36s.ddr=528"
 	set -- kexec --no-checks -l "$B$kernel" --append="$append r36s.firmware"
 	[ -n "$initrd" ] && set -- "$@" --initrd="$B$initrd"
 	# Device tree for the next kernel: the one U-Boot gave us. The .dtb file
@@ -269,7 +272,7 @@ run_next() {
 		exec setsid cttyhack sh
 	fi
 	# The blue LED stays on (on since U-Boot; the leds node of both
-	# kernels keeps the state it finds): the system turns it off
+	# kernels keeps the state it finds), as long as the console is on
 	kexec -e
 	fail "kexec -e returned"
 }
@@ -523,8 +526,16 @@ panel_auto() {
 		log "panel: id $id not in panel-ids.txt (hold VOL+ and VOL- at power on to search)"
 		return
 	fi
-	[ "$known" = "$(panel_current)" ] && return
 	[ -f "$PANELS/$known.dtbo" ] || { log "panel: $known.dtbo missing"; return; }
+	if [ "$known" = "$(panel_current)" ]; then
+		# The same panel, but an update may have brought a new description
+		# of it (e.g. other timings): the saved copy follows the library
+		cmp -s "$PANELS/$known.dtbo" "$PANEL_SAVED" && return
+		log "panel: $known updated, saving the new description"
+		cp "$PANELS/$known.dtbo" "$PANEL_SAVED" && sync
+		panel_kexec saved
+		return
+	fi
 	log "panel: id $id is $known, switching to it"
 	cp "$PANELS/$known.dtbo" "$PANEL_SAVED" && sync
 	panel_kexec saved

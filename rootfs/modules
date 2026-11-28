@@ -14,3 +14,7 @@ adc-joystick
 pwm-vibra
 # merged gamepad (r36s-gamepad)
 uinput
+# a crashed boot's kernel log for the next boot (ramoops, /sys/fs/pstore)
+# and the SoC watchdog (r36s-watchdog): loaded early, before the services
+ramoops
+dw_wdt

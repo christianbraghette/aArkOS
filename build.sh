@@ -27,7 +27,7 @@ UBOOT_VER="v2025.10"                    # same as ArchR
 FW_COMP="${FW_COMP:-gzip}"        # uImage compression: gzip, none or lz4
 RKBIN_REV="74213af1e952c4683d2e35952507133b61394862"
 # Layout:  loader @ sector 64 | p1 FAT "BOOT" (firmware, kernel, rootfs.squashfs)
-#          | p2 F2FS "ROOT" (overlay upper layer, 2 GB)
+#          | p2 ext4 "ROOT" (overlay upper layer, 2 GB)
 #          | p3 exFAT "EASYROMS" (games, rest of the card)
 # Only p1 is in the image: the initramfs creates p2 and p3 at the first boot
 # (the labels are also set in rootfs/init and firmware/init).
@@ -37,9 +37,10 @@ FAT_LABEL="BOOT"
 DATA_LABEL="ROOT"
 CROSS=aarch64-linux-gnu-
 
-EXTRA_PKGS="sfdisk f2fs-tools exfatprogs evtest
+EXTRA_PKGS="sfdisk e2fsprogs exfatprogs evtest
 alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
-linux-firmware-mediatek kernel-hooks
+linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
+linux-firmware-rtl_nic kernel-hooks
 eudev udev-init-scripts udev-init-scripts-openrc"
 
 # Games: RetroArch (KMS/DRM, no X11) and the cores in
@@ -200,8 +201,8 @@ stage_rootfs() {
 	# Configuration that must exist before the kernel package triggers run
 	mkdir -p "$R/etc/mkinitfs/features.d" "$R/etc/kernel-hooks.d" "$R/usr/share/r36s"
 	cat > "$R/etc/mkinitfs/mkinitfs.conf" <<-EOF
-	features="base squashfs f2fs mmc r36s r36s-display r36s-splash r36s-firstboot"
-	# R36S: own init (FAT boot + squashfs root + F2FS overlay, splash,
+	features="base squashfs ext4 mmc r36s r36s-display r36s-splash r36s-firstboot"
+	# R36S: own init (FAT boot + squashfs root + ext4 overlay, splash,
 	# first boot partitioning)
 	init=/usr/share/r36s/init
 	EOF
@@ -295,7 +296,7 @@ stage_rootfs() {
 	EOF
 	mkdir -p "$R/data" "$R/media/root-ro" "$R/roms"
 	# localmount must not unmount what the initramfs mounted at power off:
-	# /data unmounts (the overlay keeps its own reference), so F2FS could
+	# /data unmounts (the overlay keeps its own reference), so ext4 could
 	# no longer be made read-only and stayed dirty; r36s-shutdown makes
 	# / and /data read-only, writes its log to /boot, then /boot read-only
 	cat > "$R/etc/conf.d/localmount" <<-EOF
@@ -314,6 +315,10 @@ stage_rootfs() {
 	# / and the data partition read-only at power off and reboot (ROOT
 	# clean, see the script)
 	install -m 0755 "$HERE/rootfs/r36s-shutdown.initd" "$R/etc/init.d/r36s-shutdown"
+	# Boot watchdog until the end of the boot (see the script), started
+	# before OpenRC
+	grep -q r36s/bootwatch "$R/etc/inittab" ||
+		sed -i 's|^::sysinit:/sbin/openrc sysinit$|::sysinit:/usr/libexec/r36s/bootwatch\n&|' "$R/etc/inittab"
 	grep -q ttyS5 "$R/etc/inittab" ||
 		echo 'ttyS5::respawn:/sbin/getty -L 1500000 ttyS5 vt100' >> "$R/etc/inittab"
 
@@ -324,7 +329,7 @@ stage_rootfs() {
 	sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/libexec/r36s/frontend|' "$R/etc/inittab"
 	mkdir -p "$R/usr/libexec/r36s" "$R/usr/share/r36s" "$R/usr/share/libretro/autoconfig/udev"
 	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" \
-		"$HERE/rootfs/log" "$R/usr/libexec/r36s/"
+		"$HERE/rootfs/log" "$HERE/rootfs/bootwatch" "$R/usr/libexec/r36s/"
 	install -m 0644 "$HERE/rootfs/systems.list" "$R/usr/share/r36s/systems.list"
 	# RetroArch: defaults (copied to ~/.config/retroarch once) and the
 	# settings aArkOS relies on (applied at every start, --appendconfig)
@@ -387,6 +392,8 @@ stage_rootfs() {
 	install -m 0644 "$HERE/rootfs/r36s-zram.sysctl" "$R/etc/sysctl.d/r36s-zram.conf"
 	# Blue LED: on since U-Boot, off when the boot is over
 	install -m 0755 "$HERE/rootfs/r36s-led.initd" "$R/etc/init.d/r36s-led"
+	# SoC watchdog: a hung console resets by itself (see the script)
+	install -m 0755 "$HERE/rootfs/r36s-watchdog.initd" "$R/etc/init.d/r36s-watchdog"
 
 	in_chroot "
 		# udev, not mdev: RetroArch's udev input/joypad drivers need its
@@ -403,6 +410,7 @@ stage_rootfs() {
 		rc-update add r36s-settings default
 		rc-update add r36s-sysmenu default
 		rc-update add r36s-zram boot
+		rc-update add r36s-watchdog boot
 		rc-update add r36s-led default
 		for s in mount-ro killprocs savecache r36s-shutdown; do rc-update add \$s shutdown; done
 		passwd -d root >/dev/null
@@ -465,13 +473,28 @@ stage_modules() {
 	TAG="v${KVER%%-*}"
 	M="$R/tmp/r36s-mod"
 	rm -rf "$M"; mkdir -p "$M"
-	cp "$HERE/kernel/modules/Kbuild" "$HERE/kernel/modules/panel-generic-dsi.c" "$M/"
+	cp "$HERE/kernel/modules/Kbuild" "$HERE/kernel/modules/panel-generic-dsi.c" \
+		"$HERE/kernel/modules/px30-ddr.c" "$M/"
 	local B="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain"
 	curl -fsSL "$B/drivers/input/keyboard/gpio_keys.c?h=$TAG" -o "$M/gpio_keys.c"
 	curl -fsSL "$B/drivers/input/joystick/adc-joystick.c?h=$TAG" -o "$M/adc-joystick.c"
 	curl -fsSL "$B/drivers/iio/multiplexer/iio-mux.c?h=$TAG" -o "$M/iio-mux.c"
 	curl -fsSL "$B/drivers/mux/gpio.c?h=$TAG" -o "$M/gpio.c"
 	curl -fsSL "$B/drivers/input/misc/pwm-vibra.c?h=$TAG" -o "$M/pwm-vibra.c"
+	# The battery gauge with ArchR's fixes (see the patch); it replaces
+	# Alpine's rk817_charger module below. A new kernel the patch no longer
+	# applies to stops the build here.
+	curl -fsSL "$B/drivers/power/supply/rk817_charger.c?h=$TAG" -o "$M/rk817_charger.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk817_charger.patch"
+	# The rtl8xxxu USB Wi-Fi driver with ArchR's crash fixes (see the
+	# patch), replacing Alpine's below; several files, in its own directory
+	mkdir -p "$M/rtl8xxxu"
+	local f
+	for f in Makefile core.c 8188e.c 8188f.c 8192c.c 8192e.c 8192f.c 8710b.c \
+		8723a.c 8723b.c regs.h rtl8xxxu.h; do
+		curl -fsSL "$B/drivers/net/wireless/realtek/rtl8xxxu/$f?h=$TAG" -o "$M/rtl8xxxu/$f"
+	done
+	patch -d "$M/rtl8xxxu" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtl8xxxu.patch"
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -479,7 +502,10 @@ stage_modules() {
 		apk add --no-cache --virtual .r36s-build build-base linux-stable-dev
 		make -C /usr/src/linux-headers-$KVER M=/tmp/r36s-mod -j\$(nproc) modules
 		mkdir -p /lib/modules/$KVER/extra
-		install -m 0644 /tmp/r36s-mod/*.ko /lib/modules/$KVER/extra/
+		find /tmp/r36s-mod -name '*.ko' -exec install -m 0644 {} /lib/modules/$KVER/extra/ \;
+		# ours (extra/) instead of Alpine's: depmod would prefer kernel/
+		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
+			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"
@@ -497,7 +523,7 @@ stage_image() {
 	log "SD card image"
 	local IMG="$OUT/alpine-r36s.img"
 	local SQ="$W/rootfs.squashfs" FAT="$W/fat.img"
-	# Only the loader and p1 (FAT, BOOT): ROOT (F2FS) and EASYROMS (exFAT)
+	# Only the loader and p1 (FAT, BOOT): ROOT (ext4) and EASYROMS (exFAT)
 	# are created by the initramfs at the first boot, filling the card.
 	# Output: out/alpine-r36s.img (whole card) and out/alpine-r36s-update.zip
 	# (the BOOT files to update an installed card)
@@ -555,6 +581,9 @@ stage_image() {
 	                                         and the system state 30 s after
 	                                         the boot
 	                           retroarch.log RetroArch
+	                           pstore/       kernel log of the boot before,
+	                                         kept in RAM: after a hang or a
+	                                         crash, its last lines
 	splash.ppm               (optional) custom 640x480 splash, PPM format
 	wipe.list                what the recovery menu's Wipe data offers
 	wipe-system              create an empty file with this name to wipe all
@@ -588,7 +617,7 @@ stage_image() {
 
 	Partitions (the 2nd and 3rd are created at the first boot):
 	  BOOT       FAT    this partition
-	  ROOT       F2FS   2 GB, changes to the system (settings, packages)
+	  ROOT       ext4   2 GB, changes to the system (settings, packages)
 	  EASYROMS   exFAT  rest of the card: games in /roms/<system>, BIOS
 	                    files in /roms/bios, saves next to the games
 

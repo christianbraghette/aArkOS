@@ -1,0 +1,55 @@
+aArkOS: two crash fixes of ArchR for the rtl8xxxu USB Wi-Fi driver
+(archr-linux/Arch-R, projects/ArchR/devices/RK3326/patches/linux), on the
+core.c of the kernel aArkOS runs (build.sh fetches the driver at the
+kernel's tag and applies this with -p1 in its build copy):
+
+  058  cancel the works on disconnect: a dongle dropping off the bus left
+       the watchdog armed on freed memory (oops, or a panic later)
+  059  ratelimit the unhandled C2H dump: a dongle sending garbage held a
+       CPU for 45 s with the printk flood (soft lockup panic)
+
+Rebased on 7.3.6: rx_urb_wq is a delayed work there.
+
+--- a/core.c
++++ b/core.c
+@@ -6222,10 +6222,18 @@
+ 			c2h->ra_report.macid, c2h->ra_report.noisy_state);
+ 		break;
+ 	default:
+-		dev_info(dev, "Unhandled C2H event %02x seq %02x\n",
+-			 c2h->id, c2h->seq);
+-		print_hex_dump(KERN_INFO, "C2H content: ", DUMP_PREFIX_NONE,
+-			       16, 1, c2h->raw.payload, len, false);
++		/*
++		 * Runs for every RX report in the USB completion's softirq: a
++		 * dongle sending garbage descriptors turned this into a flood
++		 * that held the CPU for 45 s (a soft lockup panic).
++		 */
++		if (net_ratelimit()) {
++			dev_info(dev, "Unhandled C2H event %02x seq %02x\n",
++				 c2h->id, c2h->seq);
++			print_hex_dump(KERN_INFO, "C2H content: ",
++				       DUMP_PREFIX_NONE, 16, 1,
++				       c2h->raw.payload, clamp(len, 0, 32), false);
++		}
+ 		break;
+ 	}
+ 
+@@ -7993,6 +8001,17 @@
+ 
+ 	ieee80211_unregister_hw(hw);
+ 
++	/*
++	 * rtl8xxxu_start() arms ra_watchdog before it returns the error of
++	 * an RX URB it could not submit (a dongle dropping off the bus), and
++	 * mac80211 calls no stop after a failed start: the watchdog kept
++	 * re-arming and outlived ieee80211_free_hw() below.
++	 */
++	cancel_delayed_work_sync(&priv->rx_urb_wq);
++	cancel_work_sync(&priv->c2hcmd_work);
++	cancel_delayed_work_sync(&priv->ra_watchdog);
++	cancel_delayed_work_sync(&priv->update_beacon_work);
++
+ 	priv->fops->power_off(priv);
+ 
+ 	usb_set_intfdata(interface, NULL);

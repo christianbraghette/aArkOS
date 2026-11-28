@@ -2,7 +2,17 @@
 /plugin/;
 
 /*
- * R36S panel 8: ST7703, 640x480 (factory original.dts of the clone board).
+ * R36S panel 8: ST7703, 640x480 (factory original.dts of the clone board),
+ * at 60 Hz: the factory timing with a faster pixel clock (tried on the
+ * device, stable).
+ *
+ * 30 MHz / (990 x 518) = 58.5 Hz, the factory rate. For 60 Hz, 30.769 MHz:
+ * the VOP pixel clock comes from CPLL (any rate of the px30 PLL table)
+ * through an 8-bit divider, and the kernel takes the highest rate not above
+ * the request: 800 MHz / 26 = 30.7692 MHz = 60.0001 Hz. Asked for as
+ * 30769 kHz it would land on 984 / 32 (59.963 Hz), so the mode says 30770.
+ * RetroArch takes its rate from this mode (rootfs/run-core): 60.0016 Hz,
+ * 0.0025% off, well inside its dynamic rate control.
  *
  * Panel overlay: the base device tree (rk3326-r36s.dts) has the panel node
  * without its description; U-Boot applies /overlays/mipi-panel.dtbo from
@@ -12,7 +22,7 @@
 
 &internal_display {
 	r36s,panel = "r36s-panel8";
-	r36s,panel-name = "r36s-panel8 (ST7703, 640x480)";
+	r36s,panel-name = "r36s-panel8 (ST7703, 640x480, 60 Hz)";
 	r36s,panel-controller = "ST7703";
 	r36s,panel-id = "panel8";
 	r36s,panel-sources = "original-type1";
@@ -24,14 +34,14 @@
 		 * Like ArchR's importpanel.py we add CLOCK_NON_CONTINUOUS (0x400):
 		 * mainline dw-mipi-dsi needs it, so flags = 0xe03.
 		 * Mode lines are "active,front-porch,sync,back-porch".
-		 *  Mode 1: factory timing (30 MHz, ~58.5 Hz)
-		 *  Mode 2: the "adjust" timing from dArkOS (30 MHz, ~60 Hz)
+		 *  Mode 1: factory timing, pixel clock 30.77 MHz (60.0 Hz)
+		 *  Mode 2: factory timing and clock (58.5 Hz)
 		 */
 		panel_description =
 			"G size=153,85 delays=20,20,20,120,20 format=rgb888 lanes=4 flags=0xe03",
 
-			"M clock=30000 horizontal=640,150,50,150 vertical=480,20,6,12 default=1",
-			"M clock=30000 horizontal=640,150,40,135 vertical=480,20,6,12",
+			"M clock=30770 horizontal=640,150,50,150 vertical=480,20,6,12 default=1",
+			"M clock=30000 horizontal=640,150,50,150 vertical=480,20,6,12",
 
 			"I seq=b9f11283",
 			"I seq=b1000000da80",

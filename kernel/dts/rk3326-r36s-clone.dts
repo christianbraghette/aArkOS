@@ -268,9 +268,9 @@
 	 * active high (the red/green/blue-gpio of the factory gamepad node,
 	 * gpio2 PA0-PA2, light nothing on this board).
 	 * U-Boot turns blue on at power on (bootloader/led-r36s-clone.dtsi); it
-	 * stays on ("keep") through our firmware (/FIRMWARE) and the kexec
-	 * into Alpine, until the r36s-led service turns it off at the end of
-	 * the boot.
+	 * stays on ("keep") through our firmware (/FIRMWARE), the kexec
+	 * into Alpine and as long as the console is on (r36s-led makes
+	 * sure of it at the end of the boot), like the original board's green.
 	 * Red follows charging, as with the factory firmware (our firmware's
 	 * charge screen included).
 	 */

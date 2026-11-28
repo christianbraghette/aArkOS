@@ -1,11 +1,15 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: the boot LED (between SELECT and START) is lit from U-Boot through
-# the firmware and the boot of Alpine; this turns it off once every other
-# service of the boot has started: blue:* on the clone and Soysauce boards,
-# red:status on the original board (a bicolor LED, green from power on:
-# "off" keeps it green).
-description="R36S: boot LED off at the end of the boot"
+# R36S: the power LED (between SELECT and START) is on as long as the
+# console is on, the same on every board: blue on the clone and Soysauce
+# boards (blue:power, on from U-Boot on and kept through the firmware and
+# the kexec), green on the original board (red:status, a bicolor LED: "off"
+# shows green, as from power on). U-Boot and the kernels keep the state they
+# find; this only makes sure of it once the boot is over (and gives the
+# power LED no trigger). It goes dark when the PMIC cuts the power.
+# The clone's red LED (red:charging) follows charging, as with the factory
+# firmware.
+description="R36S: power LED on while the console is on"
 
 depend() {
 	after *
@@ -13,8 +17,12 @@ depend() {
 
 start() {
 	local l
-	for l in /sys/class/leds/blue:*/brightness /sys/class/leds/red:status/brightness; do
-		[ -e "$l" ] && echo 0 > "$l"
+	for l in /sys/class/leds/blue:*; do
+		[ -e "$l/brightness" ] || continue
+		echo none > "$l/trigger" 2>/dev/null
+		echo 1 > "$l/brightness"
 	done
+	l=/sys/class/leds/red:status
+	[ -e "$l/brightness" ] && echo 0 > "$l/brightness"
 	return 0
 }

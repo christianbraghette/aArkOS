@@ -46,7 +46,7 @@ Boards with eMMC (eMCP: clone "type 1", "type 2 with amplifier",
 | PMIC interrupt | gpio0 PB2 | gpio0 PA7 | gpio0 PB2 |
 | TF2 card detect | gpio3 PB6 | gpio0 PB2 | gpio0 PA2 |
 | Speaker | RK817 SPKO | amplifier on HPOL/HPOR, gpio3 PC4 | RK817 SPKO, gpio3 PA7 |
-| LED (boot: lit by U-Boot, off at the end of the boot) | bicolor gpio2 PB5 (high red, low green, no off): green from power on (U-Boot, for board=original or board=auto with the board ID in 140-190; on the clone boards the pin is the L3 button), red free for later | blue gpio0 PA0 | blue gpio0 PA0, red gpio0 PC1 (charging) |
+| Power LED (lit by U-Boot, on as long as the console is on) | bicolor gpio2 PB5 (high red, low green, no off): green from power on (U-Boot, for board=original or board=auto with the board ID in 140-190; on the clone boards the pin is the L3 button), red free for later | blue gpio0 PA0 | blue gpio0 PA0, red gpio0 PC1 (charging) |
 | Rumble | disabled (gpio0 PB7 held low) | pwm0 | pwm0 |
 | Debug UART | UART2 115200 | UART2 1.5 M | UART5 1.5 M |
 | Input name of the volume keys | "volume-keys" | "volume-keys" | "adc-keys" |

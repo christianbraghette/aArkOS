@@ -37,3 +37,11 @@ panel=auto
 # and keeps it when you press A.
 board=auto
 variant=
+
+# ddr: the memory speed
+#
+#   528   528 MHz, set at power on, as in the factory system: about a third
+#         faster than the loader's speed
+#   boot  the 333 MHz the loader sets, also when this line is missing.
+#         Black screen after the firmware? Try this.
+ddr=528

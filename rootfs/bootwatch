@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: boot watchdog after switch_root (/etc/inittab runs it just before
+# OpenRC). OpenRC's services reach boot.log only at the end of the boot
+# (/etc/local.d/90-logs.start), so a service that never ended left no trace.
+# After 20 s, and every 20 s after that, boot.log gets a line with the last
+# service started and the ones still starting, and system.log the kernel
+# messages that are new since the last time. 90-logs.start stops it
+# (/run/r36s-booted); it gives up after 10 minutes.
+mountpoint -q /boot || exit 0
+(
+	exec </dev/null >/dev/null 2>&1
+	L=/boot/logs
+	k=0
+	grep -qw r36s.firmware /proc/cmdline &&
+		k=$(awk '$2 == "firmware" && /kexec -e/ { k = $1 } END { print k + 0 }' $L/boot.log)
+	# kernel messages from the switch to the system on
+	n=$(dmesg | grep -n 'r36s-init: switch_root' | tail -n 1 | cut -d: -f1)
+	n=${n:-0} t=0
+	while sleep 20; do
+		[ -e /run/r36s-booted ] && exit 0
+		t=$((t + 20))
+		d=$(dmesg)
+		last=$(printf '%s\n' "$d" | sed -n 's/.*openrc: //p' | tail -n 1)
+		now=$(ls /run/openrc/starting 2>/dev/null | tr '\n' ' ')
+		awk -v k="$k" -v m="still booting after $t s, last service started: ${last:-none}, starting: ${now:-none}" \
+			'{ printf "%9.3f  openrc     %s\n", k + $1, m }' /proc/uptime >> $L/boot.log
+		{ echo "=== OpenRC: kernel messages, boot stuck for $t s (last service: ${last:-none})"
+		  printf '%s\n' "$d" | tail -n +$((n + 1)); } >> $L/system.log
+		n=$(printf '%s\n' "$d" | wc -l)
+		sync
+		[ $t -ge 600 ] && exit 0
+	done
+) &
+exit 0

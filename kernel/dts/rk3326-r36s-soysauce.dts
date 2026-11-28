@@ -272,8 +272,8 @@
 
 	/*
 	 * Arch R: only the blue LED is a GPIO (gpio0 PA0, active high); the
-	 * red one is wired to the charger. On from U-Boot until the end of
-	 * the boot (r36s-led), as on the clone boards.
+	 * red one is wired to the charger. On from U-Boot as long as the
+	 * console is on (r36s-led), as on the clone boards.
 	 */
 	leds {
 		compatible = "gpio-leds";

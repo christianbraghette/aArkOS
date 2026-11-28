@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S: feed the SoC watchdog (dw_wdt), so that a console that hangs (the
+# whole system stops, the screen frozen or black) resets by itself after
+# 20 s instead of waiting for the reset button. The kernel log of the hung
+# boot is then in BOOT:/logs/pstore (ramoops, see 90-logs.start).
+# busybox watchdog writes the magic close on SIGTERM: stopping the service
+# (power off, reboot) disarms the watchdog. At the highest priority, so a
+# busy emulator cannot starve it into a reset.
+description="R36S: SoC watchdog, resets a hung console"
+
+command=/sbin/watchdog
+command_args="-F -T 20 -t 5 /dev/watchdog"
+command_background=yes
+pidfile=/run/r36s-watchdog.pid
+start_stop_daemon_args="--nicelevel -20"
+
+depend() {
+	need modules
+}
+
+start_pre() {
+	[ -c /dev/watchdog ] || { eerror "no /dev/watchdog (dw_wdt)"; return 1; }
+}

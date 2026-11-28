@@ -1,10 +1,10 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: the data partition (ROOT, F2FS: /data) clean at power off and
+# R36S: the data partition (ROOT, ext4: /data) clean at power off and
 # reboot. It holds the overlay's upper layer, so it can only go read-only
 # after / (the overlay) did: OpenRC's mount-ro tries /data first and fails
-# (busy), and the next boot found ROOT "sudden-power-off". Read-only, F2FS
-# writes an "unmount" checkpoint, as on a real unmount. Runs once killprocs
+# (busy), and the next boot had to replay ROOT's journal. Read-only, ext4
+# marks itself clean, as on a real unmount. Runs once killprocs
 # stopped everything that writes, before mount-ro (which does the rest).
 #
 # / refuses to go read-only while a file on it is open for writing (or
@@ -86,6 +86,18 @@ start() {
 		[ -s /run/r36s-ro.why ] && r="$r $(tr '\n' ' ' < /run/r36s-ro.why)"
 	done
 	/usr/libexec/r36s/log shutdown "${r# }"
+	# The LEDs as the system leaves them (name=brightness [trigger]) and the
+	# battery: a LED that lights after this line is lit by the power off
+	# itself (the kernel, the PMIC), not by the system
+	local l s=""
+	for l in /sys/class/leds/*; do
+		[ -r "$l/brightness" ] || continue
+		s="$s ${l##*/}=$(cat $l/brightness) [$(sed -n 's/.*\[\(.*\)\].*/\1/p' $l/trigger 2>/dev/null)]"
+	done
+	for l in /sys/class/power_supply/*battery*; do
+		[ -r "$l/status" ] && s="$s, battery $(cat $l/status) $(cat $l/capacity 2>/dev/null)% $(($(cat $l/current_avg 2>/dev/null || echo 0) / 1000)) mA"
+	done
+	/usr/libexec/r36s/log shutdown "LEDs:${s:- none}"
 	mountpoint -q /boot && { sync; mount -o remount,ro /boot; }
 	return 0
 }

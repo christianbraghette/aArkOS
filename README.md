@@ -86,7 +86,7 @@ Do not edit `build.sh` while a build is running: bash reads it while it runs.
 1. Write `out/alpine-r36s.img` to a microSD card (e.g. with balenaEtcher or
    Raspberry Pi Imager).
 2. At the first boot, aArkOS creates two more partitions on the card:
-   - **ROOT** (F2FS, 2 GB): your changes to the system;
+   - **ROOT** (ext4, 2 GB): your changes to the system;
    - **EASYROMS** (exFAT, the rest of the card): games in `/roms/<system>`,
      BIOS files in `/roms/bios`, saves next to the games.
 3. To update a card, copy the content of `alpine-r36s-update.zip` onto the

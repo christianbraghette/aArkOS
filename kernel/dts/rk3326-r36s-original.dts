@@ -264,8 +264,9 @@
 	 * high lights red, low shows green, there is no "off" (Arch R).
 	 * Green from power on: U-Boot drives it low for this board, and it is
 	 * kept through the firmware and the kexec into the system. Green
-	 * ("off" here) is also what the r36s-led service leaves at the end of
-	 * the boot; red is free for later (a low battery warning).
+	 * ("off" here) stays as long as the console is on (r36s-led makes sure
+	 * of it at the end of the boot); red is free for later (a low battery
+	 * warning).
 	 */
 	leds {
 		compatible = "gpio-leds";

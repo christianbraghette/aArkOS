@@ -14,8 +14,8 @@
  *
  * CONFIG_LED_BOOT turns the blue LED on as soon as U-Boot proper starts
  * (board_r), before it reads the SD card: the device is alive. It stays on
- * through the firmware (/uImage), which turns it off right before it
- * kexecs into Alpine; red follows charging.
+ * through the firmware (/uImage) and the kexec into Alpine, as long as
+ * the console is on (rootfs/r36s-led.initd); red follows charging.
  *
  * U-Boot's Rockchip GPIO driver does not switch a pin's mux to GPIO (Linux
  * does): the pinctrl below makes sure the pins are GPIOs.

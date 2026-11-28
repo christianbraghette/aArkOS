@@ -1,4 +1,5 @@
-# Out-of-tree modules for the R36S that Alpine's linux-stable does not ship.
+# Out-of-tree modules for the R36S that Alpine's linux-stable does not ship
+# (or ships without the fixes the R36S needs).
 # The in-tree sources are fetched by build.sh for the exact kernel version.
 obj-m += panel-generic-dsi.o	# ArchR/ROCKNIX generic MIPI-DSI panel driver
 obj-m += gpio_keys.o		# CONFIG_KEYBOARD_GPIO
@@ -7,3 +8,6 @@ obj-m += iio-mux.o		# CONFIG_IIO_MUX
 obj-m += mux-gpio.o		# CONFIG_MUX_GPIO
 mux-gpio-y := gpio.o
 obj-m += pwm-vibra.o		# CONFIG_INPUT_PWM_VIBRA
+obj-m += px30-ddr.o		# DDR at 528 MHz through BL31 (aArkOS, after ArchR)
+obj-m += rk817_charger.o	# CONFIG_CHARGER_RK817, with ArchR's gauge fixes (rk817_charger.patch)
+obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl8xxxu.patch)
