@@ -16,6 +16,14 @@ log=/boot/logs/retroarch.log
 cfg=${HOME:-/root}/.config/retroarch/retroarch.cfg
 # No X11/Wayland: if Qt still gets started, it must not abort RetroArch
 export QT_QPA_PLATFORM=offscreen
+# Vulkan is off for games for now: PanVK refuses the Mali-G31 (Bifrost v7)
+# without PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which only login shells get
+# (/etc/profile.d/r36s-panvk.sh, for vulkaninfo and tests by hand), and
+# retroarch-aarkos.cfg keeps video_driver = "gl"
+# No OpenGL error checking in Mesa: the emulators never ask for errors, and
+# each check costs CPU in every GL call (ArchR does the same on the R36S;
+# the N64 core was CPU-bound at 1512 MHz)
+export MESA_NO_ERROR=1
 mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
 [ -f "$cfg" ] || { mkdir -p "${cfg%/*}" && cp /usr/share/r36s/retroarch.cfg "$cfg"; }
 echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"

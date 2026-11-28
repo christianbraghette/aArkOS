@@ -13,8 +13,9 @@
  * SET_RATE may return with the switch still pending; BL31 then finishes from
  * FIQ and raises the complete interrupt.
  *
- * Unlike a devfreq driver, this switches once, when it binds, to the highest
- * point of the node's operating-points-v2 table. The initramfs loads it with
+ * Unlike a devfreq driver, this switches once, when it binds, to the point of
+ * the node's operating-points-v2 table that the mhz parameter names
+ * (config.txt ddr=, through the initramfs). The initramfs loads it with
  * the display ON (the splash up): with the display off SET_RATE froze the
  * SoC every time, while ArchR and ROCKNIX switch with the screen running
  * (BL31 finishes the switch from FIQ, which may need the VOP). The rate BL31
@@ -26,6 +27,15 @@
  *
  * BL31 hands out the shared pages once per boot: the module cannot be
  * unloaded and binds once.
+ *
+ * The display scans out of DDR the whole time. As the Rockchip kernel does
+ * (rockchip_dmc.c rockchip_ddr_set_rate, develop-4.19), the request tells
+ * BL31 the screen type (MIPI) and asks it to wait (wait_flag0/1): it then
+ * switches at the VOP's line flag 1, which the vendor kernel puts at the end
+ * of the active area on PX30, inside the vertical blank. Mainline only
+ * programs line flag 0, so this sets line flag 1 itself (ArchR's 054 does
+ * the same in the VOP driver). vblank=0 sends the request without them,
+ * as before.
  *
  * Protocol and DDR settings layout from ArchR's px30_dmc.c
  * (archr-linux/Arch-R, projects/ArchR/devices/RK3326/patches/linux/
@@ -41,6 +51,7 @@
 #include <linux/irq.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_qos.h>
@@ -61,6 +72,22 @@
 #define PX30_DDR_WAIT_MS	85
 /* Oldest DDR interface of BL31 the vendor driver accepts */
 #define PX30_DDR_MIN_VERSION	0x103
+
+static unsigned int mhz = 528;
+module_param(mhz, uint, 0444);
+MODULE_PARM_DESC(mhz, "DDR rate, in MHz: a point of the device tree's table");
+
+static bool vblank = true;
+module_param(vblank, bool, 0444);
+MODULE_PARM_DESC(vblank, "Switch in the vertical blank of the screen (as the Rockchip kernel)");
+
+/* VOP big (the one driving the DSI), mainline rockchip_vop_reg.h */
+#define PX30_VOP_REG_CFG_DONE		0x000
+#define PX30_VOP_LINE_FLAG		0x030	/* flag 0: 11:0, flag 1: 27:16 */
+#define PX30_VOP_DSP_VACT_ST_END	0x10c	/* active end: 11:0 */
+/* Screen types of the BL31 interface (vendor rockchip_dmc.h) */
+#define PX30_DDR_SCREEN_NULL		0
+#define PX30_DDR_SCREEN_MIPI		7
 
 /* PX30S: bits 15:14 of DDR_GRF_CON1 are 3 (vendor rockchip-cpuinfo.c).
  * Its BL31 needs a DDR FSP setup first, which only the vendor kernel does. */
@@ -150,7 +177,42 @@ struct px30_ddr {
 	unsigned long target;	/* the highest operating point */
 	unsigned long volt;	/* its vdd_logic */
 	unsigned long rate;	/* as BL31 reports it */
+	u32 screen;		/* screen type for BL31, PX30_DDR_SCREEN_* */
 };
+
+/*
+ * Line flag 1 of the VOP at the end of its active area, where BL31 times the
+ * switch; the screen type for the request, NULL (no wait) when the VOP shows
+ * nothing. The initramfs loads this only with the DSI enabled, so the VOP is
+ * powered and clocked. (The VOP driver's register cache does not know this
+ * bit field: a later mode set may clear it, after the switch.)
+ */
+static u32 px30_ddr_vblank_setup(struct px30_ddr *ddr)
+{
+	struct device_node *np;
+	void __iomem *vop;
+	u32 vact_end, flag;
+
+	np = of_find_compatible_node(NULL, NULL, "rockchip,px30-vop-big");
+	if (!np)
+		return PX30_DDR_SCREEN_NULL;
+	vop = of_device_is_available(np) ? of_iomap(np, 0) : NULL;
+	of_node_put(np);
+	if (!vop)
+		return PX30_DDR_SCREEN_NULL;
+
+	vact_end = readl(vop + PX30_VOP_DSP_VACT_ST_END) & 0xfff;
+	if (vact_end) {
+		flag = readl(vop + PX30_VOP_LINE_FLAG);
+		flag = (flag & ~(0xfffU << 16)) | (vact_end << 16);
+		writel(flag, vop + PX30_VOP_LINE_FLAG);
+		writel(readl(vop + PX30_VOP_REG_CFG_DONE) | 1, vop + PX30_VOP_REG_CFG_DONE);
+		dev_info(ddr->dev, "switching in the vertical blank (VOP line flag 1 at line %u)\n",
+			 vact_end);
+	}
+	iounmap(vop);
+	return vact_end ? PX30_DDR_SCREEN_MIPI : PX30_DDR_SCREEN_NULL;
+}
 
 static struct arm_smccc_res px30_ddr_sip(u32 page, u32 cmd)
 {
@@ -329,6 +391,10 @@ static int px30_ddr_set_rate(struct px30_ddr *ddr, unsigned long rate)
 	cpu_latency_qos_add_request(&qos, 0);
 
 	writel(rate, &ddr->req->hz);
+	/* With a screen, BL31 switches at the VOP line flag, in the blank */
+	writel(ddr->screen, &ddr->req->lcdc_type);
+	writel(ddr->screen != PX30_DDR_SCREEN_NULL, &ddr->req->wait_flag1);
+	writel(ddr->screen != PX30_DDR_SCREEN_NULL, &ddr->req->wait_flag0);
 	reinit_completion(&ddr->done);
 	res = px30_ddr_sip(PX30_SIP_SHARE_PAGE_TYPE_DDR,
 			   ROCKCHIP_SIP_CONFIG_DRAM_SET_RATE);
@@ -431,6 +497,7 @@ static int px30_ddr_do_step(struct px30_ddr *ddr, int step)
 			 regulator_get_voltage(ddr->vdd) / 1000);
 		return 0;
 	case 5:
+		ddr->screen = vblank ? px30_ddr_vblank_setup(ddr) : PX30_DDR_SCREEN_NULL;
 		ret = px30_ddr_set_rate(ddr, ddr->target);
 		if (ret) {
 			regulator_set_voltage(ddr->vdd, 0, INT_MAX);
@@ -471,14 +538,14 @@ static int px30_ddr_probe(struct platform_device *pdev)
 	init_completion(&ddr->done);
 	platform_set_drvdata(pdev, ddr);
 
-	/* The target: the highest operating point, and its vdd_logic */
+	/* The target: the operating point mhz names, and its vdd_logic */
 	ret = devm_pm_opp_of_add_table(dev);
 	if (ret)
 		return dev_err_probe(dev, ret, "no operating points\n");
-	ddr->target = ULONG_MAX;
-	opp = dev_pm_opp_find_freq_floor(dev, &ddr->target);
+	ddr->target = (unsigned long)mhz * 1000000;
+	opp = dev_pm_opp_find_freq_exact(dev, ddr->target, true);
 	if (IS_ERR(opp))
-		return dev_err_probe(dev, PTR_ERR(opp), "no operating points\n");
+		return dev_err_probe(dev, PTR_ERR(opp), "no %u MHz point in the table\n", mhz);
 	ddr->volt = dev_pm_opp_get_voltage(opp);
 	dev_pm_opp_put(opp);
 

@@ -40,8 +40,9 @@ CROSS=aarch64-linux-gnu-
 EXTRA_PKGS="sfdisk e2fsprogs exfatprogs evtest
 alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
-linux-firmware-rtl_nic kernel-hooks
-eudev udev-init-scripts udev-init-scripts-openrc"
+linux-firmware-rtl_nic kernel-hooks memtester-static
+eudev udev-init-scripts udev-init-scripts-openrc
+mesa-vulkan-panfrost vulkan-tools"
 
 # Games: RetroArch (KMS/DRM, no X11) and the cores in
 # rootfs/cores.list. "@testing" = edge/testing repository.
@@ -184,6 +185,49 @@ stage_uboot() {
 }
 
 # --------------------------------------------------------------------------
+# PanVK (Alpine's mesa-vulkan-panfrost) with src/mesa/panvk-display.patch:
+# VK_KHR_display on rockchip-drm (see the patch). Built inside the chroot
+# from the sources of the installed Mesa version, only that driver, and
+# kept in $W/panvk/<version>-<patch hash>/: a new Mesa or patch rebuilds it
+# (about 20 minutes under qemu on 16 cores: Mesa's OpenCL kernel compiler
+# needs LLVM).
+build_panvk() {
+	local VER HASH C S
+	VER="$(in_chroot "apk info -e -v mesa-vulkan-panfrost" | sed 's/^mesa-vulkan-panfrost-//; s/-r[0-9]*$//')"
+	HASH="$(sha256sum "$HERE/src/mesa/panvk-display.patch" | cut -c1-12)"
+	C="$W/panvk/$VER-$HASH"
+	if [ ! -s "$C/libvulkan_panfrost.so" ]; then
+		log "PanVK $VER with the display patch (not in $C: building it)"
+		S="$R/tmp/mesa"
+		rm -rf "$S" && mkdir -p "$S"
+		curl -fsSL "https://archive.mesa3d.org/mesa-$VER.tar.xz" | tar -xJ -C "$S" --strip-components=1
+		patch -d "$S" -p1 --no-backup-if-mismatch -s < "$HERE/src/mesa/panvk-display.patch"
+		in_chroot "
+			apk add --no-cache --virtual .panvk-build build-base meson python3 \
+				py3-mako py3-packaging py3-yaml py3-ply bison flex glslang \
+				libdrm-dev expat-dev zstd-dev zlib-dev elfutils-dev eudev-dev \
+				linux-headers llvm-dev clang-dev libclc-dev \
+				spirv-llvm-translator-dev spirv-tools-dev >/dev/null
+			cd /tmp/mesa
+			meson setup output --prefix=/usr --buildtype=release -Db_ndebug=true \
+				-Dgallium-drivers= -Dvulkan-drivers=panfrost -Dvulkan-layers= \
+				-Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled \
+				-Dopengl=false -Dgles1=disabled -Dgles2=disabled \
+				-Dllvm=enabled -Dshared-llvm=enabled -Dvideo-codecs= \
+				-Dexpat=enabled -Dzstd=enabled -Dshader-cache=enabled \
+				-Dxmlconfig=enabled -Dvalgrind=disabled -Dlibunwind=disabled \
+				-Dbuild-tests=false >/dev/null
+			ninja -C output src/panfrost/vulkan/libvulkan_panfrost.so
+			strip output/src/panfrost/vulkan/libvulkan_panfrost.so
+		"
+		mkdir -p "$C"
+		cp "$S/output/src/panfrost/vulkan/libvulkan_panfrost.so" "$C/"
+		in_chroot "apk del --no-cache .panvk-build >/dev/null"
+		rm -rf "$S"
+	fi
+	install -m 0755 "$C/libvulkan_panfrost.so" "$R/usr/lib/libvulkan_panfrost.so"
+}
+
 stage_rootfs() {
 	log "Alpine rootfs ($ALPINE_BRANCH, linux-stable)"
 	binfmt_setup
@@ -331,6 +375,8 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" \
 		"$HERE/rootfs/log" "$HERE/rootfs/bootwatch" "$R/usr/libexec/r36s/"
 	install -m 0644 "$HERE/rootfs/systems.list" "$R/usr/share/r36s/systems.list"
+	# Vulkan on the Mali-G31 (PanVK) for login shells only: games stay on GL
+	install -D -m 0644 "$HERE/rootfs/r36s-panvk.sh" "$R/etc/profile.d/r36s-panvk.sh"
 	# RetroArch: defaults (copied to ~/.config/retroarch once) and the
 	# settings aArkOS relies on (applied at every start, --appendconfig)
 	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$HERE/rootfs/retroarch-aarkos.cfg" \
@@ -386,6 +432,7 @@ stage_rootfs() {
 		"$R/tmp/lease/lease-demo" "$R/tmp/lease/lease-client" "$HERE/src/lease/lease-test"
 	install -m 0644 "$R/tmp/lease/libaarkos-lease.so" "$R/usr/libexec/r36s/lease-test/"
 	rm -rf "$R/tmp/lease"
+	build_panvk
 	# Compressed swap in RAM (only 1 GB of RAM)
 	install -m 0755 "$HERE/rootfs/r36s-zram.initd" "$R/etc/init.d/r36s-zram"
 	install -m 0644 "$HERE/rootfs/r36s-zram.confd" "$R/etc/conf.d/r36s-zram"
@@ -474,7 +521,7 @@ stage_modules() {
 	M="$R/tmp/r36s-mod"
 	rm -rf "$M"; mkdir -p "$M"
 	cp "$HERE/kernel/modules/Kbuild" "$HERE/kernel/modules/panel-generic-dsi.c" \
-		"$HERE/kernel/modules/px30-ddr.c" "$M/"
+		"$HERE/kernel/modules/px30-ddr.c" "$HERE/kernel/modules/px30-bus.c" "$M/"
 	local B="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain"
 	curl -fsSL "$B/drivers/input/keyboard/gpio_keys.c?h=$TAG" -o "$M/gpio_keys.c"
 	curl -fsSL "$B/drivers/input/joystick/adc-joystick.c?h=$TAG" -o "$M/adc-joystick.c"

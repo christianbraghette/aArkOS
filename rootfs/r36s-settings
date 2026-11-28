@@ -86,7 +86,7 @@ get_profile() { p=$(saved profile); echo "${p:-$DEF_PROFILE}"; }
 apply_profile() {
 	case "$1" in
 	powersave)   cpu=powersave   gpu=powersave ;;
-	balanced)    cpu=schedutil   gpu=simple_ondemand ;;
+	balanced)    cpu=ondemand    gpu=simple_ondemand ;;
 	performance) cpu=performance gpu=performance ;;
 	*) die "unknown profile: $1 (powersave, balanced, performance)" ;;
 	esac
@@ -94,6 +94,19 @@ apply_profile() {
 	for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
 		[ -e "$f" ] && echo "$cpu" > "$f"
 	done
+	# ondemand: straight to the top rate above 70% load, then down only
+	# after 10 samples of 20 ms. An emulator works in bursts (one frame,
+	# then wait for vsync): schedutil's averaged load picked 816-1200 MHz
+	# in games and frames came late. Values as src/ui/src/settings.rs.
+	if [ "$cpu" = ondemand ]; then
+		for d in /sys/devices/system/cpu/cpufreq/ondemand \
+			/sys/devices/system/cpu/cpufreq/policy*/ondemand; do
+			[ -d "$d" ] || continue
+			echo 20000 > "$d/sampling_rate"
+			echo 70 > "$d/up_threshold"
+			echo 10 > "$d/sampling_down_factor"
+		done
+	fi
 	# devfreq governors are not loaded on demand (Alpine builds them as
 	# modules): load the one the profile needs
 	modprobe -q "governor_$(echo $gpu | tr -d _)" 2>/dev/null

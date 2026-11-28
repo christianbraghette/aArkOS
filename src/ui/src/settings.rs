@@ -366,13 +366,28 @@ fn backlight_power(on: bool) -> io::Result<()> {
 fn profile(p: Profile) -> io::Result<()> {
     let (cpu, gpu) = match p {
         Profile::Powersave => ("powersave", "powersave"),
-        Profile::Balanced => ("schedutil", "simple_ondemand"),
+        Profile::Balanced => ("ondemand", "simple_ondemand"),
         Profile::Performance => ("performance", "performance"),
     };
     for e in std::fs::read_dir("/sys/devices/system/cpu/cpufreq")?.flatten() {
         let f = e.path().join("scaling_governor");
         if f.exists() {
             std::fs::write(f, cpu)?;
+        }
+    }
+    // ondemand: straight to the top rate above 70% load, then down only
+    // after 10 samples of 20 ms (as r36s-settings: emulators work in
+    // bursts, schedutil's averaged load left games at 816-1200 MHz). The
+    // tunables are global, or per policy on some drivers.
+    if cpu == "ondemand" {
+        let mut dirs = vec![std::path::PathBuf::from("/sys/devices/system/cpu/cpufreq/ondemand")];
+        for e in std::fs::read_dir("/sys/devices/system/cpu/cpufreq")?.flatten() {
+            dirs.push(e.path().join("ondemand"));
+        }
+        for d in dirs.iter().filter(|d| d.is_dir()) {
+            std::fs::write(d.join("sampling_rate"), "20000")?;
+            std::fs::write(d.join("up_threshold"), "70")?;
+            std::fs::write(d.join("sampling_down_factor"), "10")?;
         }
     }
     for e in std::fs::read_dir("/sys/class/devfreq")?.flatten() {

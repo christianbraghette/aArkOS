@@ -150,10 +150,13 @@ CONFIG_HID=y
 CONFIG_HID_GENERIC=y
 CONFIG_USB_HID=y
 
-# Run the CPU at full speed while loading Alpine's kernel (OPP table +
+# CPU rate on demand: full speed while loading Alpine's kernel, the lowest
+# rate (and vdd_arm voltage) while a menu or the charge screen, which can
+# stay for hours, waits for a key (OPP table +
 # vdd_arm come from the device tree)
 CONFIG_CPU_FREQ=y
-CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y
 CONFIG_CPUFREQ_DT=y
 
 # KASLR makes the kernel wipe /chosen/kaslr-seed in its device tree, which

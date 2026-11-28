@@ -4,3 +4,4 @@
 /sbin/e2fsck
 /etc/mke2fs.conf
 /usr/sbin/mkfs.exfat
+/usr/bin/memtester-static

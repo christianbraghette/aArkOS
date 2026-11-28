@@ -1,0 +1,105 @@
+diff -ruN a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
+--- a/src/panfrost/vulkan/panvk_physical_device.h	2026-11-28 16:40:45.969810000 +0100
++++ b/src/panfrost/vulkan/panvk_physical_device.h	2026-11-28 16:41:11.877844200 +0100
+@@ -56,6 +56,8 @@
+    struct {
+       dev_t primary_rdev;
+       dev_t render_rdev;
++      /* aArkOS: the KMS device for VK_KHR_display, -1 if none */
++      int display_fd;
+    } drm;
+ 
+    struct {
+diff -ruN a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+--- a/src/panfrost/vulkan/panvk_wsi.c	2026-11-28 16:40:45.914008200 +0100
++++ b/src/panfrost/vulkan/panvk_wsi.c	2026-11-28 16:41:24.382486100 +0100
+@@ -16,6 +16,56 @@
+ #include "vk_util.h"
+ #include "wsi_common.h"
+ 
++#include <fcntl.h>
++#include <unistd.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++
++/*
++ * aArkOS: the KMS device that drives a connected output, for VK_KHR_display.
++ * On Rockchip SoCs (PX30/RK3326, ...) panfrost only renders and rockchip-drm
++ * displays: with -1 as display fd, VK_KHR_display lists no display at all.
++ * The same as v3dv's try_display_device (Raspberry Pi: v3d renders, vc4
++ * displays): the first primary node with KMS and a connected connector.
++ */
++static int
++panvk_open_display_fd(void)
++{
++   drmDevicePtr devices[8];
++   int n = drmGetDevices2(0, devices, ARRAY_SIZE(devices));
++   int fd = -1;
++
++   for (int i = 0; i < n && fd < 0; i++) {
++      if (!(devices[i]->available_nodes & (1 << DRM_NODE_PRIMARY)))
++         continue;
++
++      fd = open(devices[i]->nodes[DRM_NODE_PRIMARY], O_RDWR | O_CLOEXEC);
++      if (fd < 0)
++         continue;
++
++      drmModeResPtr res = drmIsKMS(fd) ? drmModeGetResources(fd) : NULL;
++      bool connected = false;
++
++      for (int c = 0; res && c < res->count_connectors && !connected; c++) {
++         drmModeConnectorPtr conn = drmModeGetConnector(fd, res->connectors[c]);
++
++         connected = conn && conn->connection == DRM_MODE_CONNECTED;
++         drmModeFreeConnector(conn);
++      }
++      drmModeFreeResources(res);
++
++      if (!connected) {
++         close(fd);
++         fd = -1;
++      }
++   }
++
++   if (n > 0)
++      drmFreeDevices(devices, n);
++
++   return fd;
++}
++
+ static VKAPI_PTR PFN_vkVoidFunction
+ panvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+ {
+@@ -47,13 +97,21 @@
+       to_panvk_instance(physical_device->vk.instance);
+    VkResult result;
+ 
++   physical_device->drm.display_fd =
++      instance->vk.enabled_extensions.KHR_display ? panvk_open_display_fd() : -1;
++
+    result = wsi_device_init(&physical_device->wsi_device,
+                             panvk_physical_device_to_handle(physical_device),
+-                            panvk_wsi_proc_addr, &instance->vk.alloc, -1,
++                            panvk_wsi_proc_addr, &instance->vk.alloc,
++                            physical_device->drm.display_fd,
+                             &instance->drirc.options,
+                             &(struct wsi_device_options){.sw_device = false});
+-   if (result != VK_SUCCESS)
++   if (result != VK_SUCCESS) {
++      if (physical_device->drm.display_fd >= 0)
++         close(physical_device->drm.display_fd);
++      physical_device->drm.display_fd = -1;
+       return result;
++   }
+ 
+    physical_device->wsi_device.supports_modifiers = true;
+    physical_device->wsi_device.can_present_on_device =
+@@ -72,4 +130,8 @@
+ 
+    physical_device->vk.wsi_device = NULL;
+    wsi_device_finish(&physical_device->wsi_device, &instance->vk.alloc);
++
++   if (physical_device->drm.display_fd >= 0)
++      close(physical_device->drm.display_fd);
++   physical_device->drm.display_fd = -1;
+ }

@@ -9,5 +9,6 @@ obj-m += mux-gpio.o		# CONFIG_MUX_GPIO
 mux-gpio-y := gpio.o
 obj-m += pwm-vibra.o		# CONFIG_INPUT_PWM_VIBRA
 obj-m += px30-ddr.o		# DDR at 528 MHz through BL31 (aArkOS, after ArchR)
+obj-m += px30-bus.o		# vdd_logic floor for the CPU rate (aArkOS, after the Rockchip kernel's rockchip_bus)
 obj-m += rk817_charger.o	# CONFIG_CHARGER_RK817, with ArchR's gauge fixes (rk817_charger.patch)
 obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl8xxxu.patch)

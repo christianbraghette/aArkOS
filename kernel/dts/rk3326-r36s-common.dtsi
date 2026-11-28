@@ -81,7 +81,7 @@
 /*
  * Above mainline's 1296 MHz: 1416 and 1512 MHz, the RK3326's rated maximum,
  * at 1.35 V as in the factory device tree and Rockchip's own kernel. They
- * need vdd_logic held at 1.1 V (&gpu_opp_table below).
+ * need vdd_logic at least 1.1 V meanwhile (&px30_bus below).
  */
 &cpu0_opp_table {
 	opp-1416000000 {
@@ -154,36 +154,78 @@
 };
 
 /*
- * The GPU has no rail of its own: vdd_logic also feeds the bus and the DDR
- * controller. Mainline's low GPU points drop it to 950 mV at 200 MHz, where
- * the GPU sits nearly all the time; with the CPU above 1296 MHz that froze
- * the SoC as soon as panfrost loaded (the same CPU rates ran fine in the
- * initramfs, before it, at the boot voltage). As ArchR does
- * (035-rk3326-gpu-opp-floor-for-ddr.patch): 1.1 V at least.
+ * vdd_logic: the GPU, the bus between the CPUs and the SoC, and the DDR
+ * controller share it (the CPU cores have vdd_arm). Each user asks for its
+ * own minimum and the regulator core gives the highest:
+ *   - the GPU, from its operating point below;
+ *   - the bus, from the CPU rate (kernel/modules/px30-bus.c, &px30_bus):
+ *     with the GPU idle at 950 mV and the CPU above 1296 MHz the SoC froze;
+ *   - the DDR, from its rate (px30-ddr, &dmc_opp_table).
+ * So each GPU point is a range, <target min max>: up to the highest GPU
+ * voltage, which leaves room for the others' minimums (a single value is
+ * an exact request that conflicts with any higher minimum). Targets as
+ * mainline (950/975/1050/1125 mV).
  */
 &gpu_opp_table {
 	opp-200000000 {
-		opp-microvolt = <1100000>;
+		opp-microvolt = <950000 950000 1150000>;
 	};
 
 	opp-300000000 {
-		opp-microvolt = <1100000>;
+		opp-microvolt = <975000 975000 1150000>;
 	};
 
 	opp-400000000 {
-		opp-microvolt = <1100000>;
+		opp-microvolt = <1050000 1050000 1150000>;
+	};
+
+	opp-480000000 {
+		opp-microvolt = <1125000 1125000 1150000>;
 	};
 
 	/*
-	 * Above mainline's 480 MHz. clk_gpu is gpll (1200 MHz) through an
-	 * integer or a half divider (1200/n, 1200/(n+0.5)): 600 = 1200/2 is a
-	 * rate it really makes (650 would need npll and a clock driver change).
-	 * 1.15 V as ArchR (060-arm64-dts-px30-gpu-opps-the-clock-can-make.patch,
-	 * measured on an R36S).
+	 * Above mainline's 480 MHz (and the Rockchip kernel's 520). clk_gpu is
+	 * gpll (1200 MHz) through an integer or a half divider (1200/n,
+	 * 1200/(n+0.5)): 600 = 1200/2 is a rate it really makes (650 would need
+	 * npll and a clock driver change). 1.15 V as ArchR
+	 * (060-arm64-dts-px30-gpu-opps-the-clock-can-make.patch, measured on an
+	 * R36S).
 	 */
 	opp-600000000 {
 		opp-hz = /bits/ 64 <600000000>;
-		opp-microvolt = <1150000>;
+		opp-microvolt = <1150000 1150000 1150000>;
+	};
+};
+
+/*
+ * The bus floor on vdd_logic for the CPU rate (kernel/modules/px30-bus.c):
+ * each point is "up to this CPU PLL rate, at least this voltage". The
+ * Rockchip kernel's table (px30.dtsi bus_apll_opp_table): 950 mV up to
+ * 1008 MHz, 1.0 V up to 1512 MHz. Above 1008 MHz this starts at 1.1 V, the
+ * value 1416/1512 MHz are known to hold with; px30_bus.high_uv (config.txt
+ * bus_high_uv) tries lower ones on the device.
+ */
+/ {
+	px30_bus: px30-bus {
+		compatible = "aarkos,px30-bus";
+		clocks = <&cru PLL_APLL>;
+		clock-names = "bus";
+		bus-supply = <&vdd_logic>;
+		operating-points-v2 = <&bus_opp_table>;
+	};
+
+	bus_opp_table: opp-table-bus {
+		compatible = "operating-points-v2";
+
+		opp-1008000000 {
+			opp-hz = /bits/ 64 <1008000000>;
+			opp-microvolt = <950000>;
+		};
+
+		opp-1512000000 {
+			opp-hz = /bits/ 64 <1512000000>;
+			opp-microvolt = <1100000>;
+		};
 	};
 };
 
@@ -235,8 +277,11 @@
 /*
  * DDR at 528 MHz instead of the TPL's 333 (kernel/modules/px30-ddr.c, loaded
  * by the initramfs once the display is on): Rockchip's BL31 retrains it at the
- * highest point of dmc_opp_table, applying ddr_timing. 528 MHz, 1.1 V minimum
- * on vdd_logic (shared with the GPU) and the timing are ArchR's
+ * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing.
+ * 666 and 786 are being tested, now with the screen type and the vertical
+ * blank wait in the request as the Rockchip kernel does. 528 MHz at 975 mV
+ * minimum on vdd_logic as the Rockchip kernel (px30.dtsi dmc_opp_table;
+ * ArchR holds 1.1 V), rate and timing as ArchR's
  * (052-arm64-dts-px30-run-the-ddr-at-528-mhz.patch): about a third more
  * memory bandwidth on an R36S; 666 MHz corrupted memory without the timing
  * and BL31 refused it with it. The timing values are the vendor defaults,
@@ -258,6 +303,15 @@
 
 		opp-528000000 {
 			opp-hz = /bits/ 64 <528000000>;
+			opp-microvolt = <975000>;
+		};
+		/* Testing (config.txt ddr=666/786); voltages of the Rockchip kernel */
+		opp-666000000 {
+			opp-hz = /bits/ 64 <666000000>;
+			opp-microvolt = <1050000>;
+		};
+		opp-786000000 {
+			opp-hz = /bits/ 64 <786000000>;
 			opp-microvolt = <1100000>;
 		};
 	};
