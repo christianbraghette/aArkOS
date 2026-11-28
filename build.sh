@@ -542,6 +542,10 @@ stage_modules() {
 		curl -fsSL "$B/drivers/net/wireless/realtek/rtl8xxxu/$f?h=$TAG" -o "$M/rtl8xxxu/$f"
 	done
 	patch -d "$M/rtl8xxxu" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtl8xxxu.patch"
+	# The DDR monitor with the PX30 added (see the patch), replacing
+	# Alpine's below: px30-ddr scales the DDR with its counters
+	curl -fsSL "$B/drivers/devfreq/event/rockchip-dfi.c?h=$TAG" -o "$M/rockchip-dfi.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-dfi.patch"
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -552,7 +556,8 @@ stage_modules() {
 		find /tmp/r36s-mod -name '*.ko' -exec install -m 0644 {} /lib/modules/$KVER/extra/ \;
 		# ours (extra/) instead of Alpine's: depmod would prefer kernel/
 		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
-			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko*
+			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
+			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"

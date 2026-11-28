@@ -277,9 +277,10 @@
 /*
  * DDR at 528 MHz instead of the TPL's 333 (kernel/modules/px30-ddr.c, loaded
  * by the initramfs once the display is on): Rockchip's BL31 retrains it at the
- * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing.
- * 666 and 786 are being tested, now with the screen type and the vertical
- * blank wait in the request as the Rockchip kernel does. 528 MHz at 975 mV
+ * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing,
+ * with the screen type and the vertical blank wait in the request as the
+ * Rockchip kernel does; with config.txt ddr_min= it then scales between the
+ * two with the traffic the DDR monitor (dfi) counts. 528 MHz at 975 mV
  * minimum on vdd_logic as the Rockchip kernel (px30.dtsi dmc_opp_table;
  * ArchR holds 1.1 V), rate and timing as ArchR's
  * (052-arm64-dts-px30-run-the-ddr-at-528-mhz.patch): about a third more
@@ -296,16 +297,31 @@
 		center-supply = <&vdd_logic>;
 		operating-points-v2 = <&dmc_opp_table>;
 		ddr_timing = <&ddr_timing>;
+		/* The traffic, for scaling (config.txt ddr_min=) */
+		devfreq-events = <&dfi>;
+	};
+
+	/* DDR monitor (Rockchip kernel's px30.dtsi; rockchip-dfi.patch) */
+	dfi: dfi@ff610000 {
+		compatible = "rockchip,px30-dfi";
+		reg = <0x0 0xff610000 0x0 0x400>;
+		rockchip,pmu = <&pmugrf>;
 	};
 
 	dmc_opp_table: opp-table-dmc {
 		compatible = "operating-points-v2";
 
+		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq) */
+		opp-328000000 {
+			opp-hz = /bits/ 64 <328000000>;
+			opp-microvolt = <950000>;
+		};
 		opp-528000000 {
 			opp-hz = /bits/ 64 <528000000>;
 			opp-microvolt = <975000>;
 		};
-		/* Testing (config.txt ddr=666/786); voltages of the Rockchip kernel */
+		/* config.txt ddr=666/786 (both passed memtester); voltages of the
+		 * Rockchip kernel */
 		opp-666000000 {
 			opp-hz = /bits/ 64 <666000000>;
 			opp-microvolt = <1050000>;

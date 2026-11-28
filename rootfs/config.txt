@@ -42,11 +42,17 @@ variant=
 #
 #   528   528 MHz, set at power on, as in the factory system: about a third
 #         faster than the loader's speed
-#   666   666 MHz (testing)
-#   786   786 MHz (testing), the highest speed of Rockchip's own kernel
+#   666   666 MHz
+#   786   786 MHz, the highest speed of Rockchip's own kernel
 #   boot  the 333 MHz the loader sets, also when this line is missing.
 #         Black screen after the firmware? Try this.
 ddr=528
+
+# ddr_min: TESTING, variable memory speed. With 328 (or 528) the memory
+# runs between that and the ddr speed above, following how busy it is:
+# up at once, down after a second of light use. Empty or missing: always
+# at the ddr speed.
+ddr_min=
 
 # bus_high_uv: TEMPORARY, for testing the logic rail. The lowest voltage
 # (in microvolts) the logic rail may drop to while the CPU runs at

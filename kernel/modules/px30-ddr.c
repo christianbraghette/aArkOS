@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * aArkOS: the PX30/RK3326 DDR at a higher rate, set once at boot through
- * Rockchip's BL31.
+ * aArkOS: the PX30/RK3326 DDR rate through Rockchip's BL31: set at boot, and
+ * then, with a range, scaled with the memory traffic (devfreq).
  *
  * The TPL trains the DDR at 333 MHz and nothing in mainline changes it after
  * that: BL31 owns the DDR controller and PHY, and only it can retrain the
@@ -13,9 +13,33 @@
  * SET_RATE may return with the switch still pending; BL31 then finishes from
  * FIQ and raises the complete interrupt.
  *
- * Unlike a devfreq driver, this switches once, when it binds, to the point of
- * the node's operating-points-v2 table that the mhz parameter names
- * (config.txt ddr=, through the initramfs). The initramfs loads it with
+ * When it binds, it switches to the point of the node's operating-points-v2
+ * table that the mhz parameter names (config.txt ddr=, through the
+ * initramfs). With min_mhz below it (config.txt ddr_min=) and the DDR
+ * monitor (DFI, "devfreq-events", rockchip-dfi with rockchip-dfi.patch) it
+ * then becomes a devfreq device ("dmc") with the simple_ondemand governor,
+ * as the Rockchip kernel's dmc driver (upthreshold 40, downdifferential 20,
+ * its px30.dtsi), between the two rates:
+ *
+ *   - the load is the share of DDR cycles with an access (the DFI counters),
+ *     every 100 ms, as bandwidth (load x rate), so samples taken at
+ *     different rates compare;
+ *   - up at once: above 40% of the current rate, straight to the top;
+ *   - with the CPU at 1200 MHz or more (cpu_khz) straight to the top too,
+ *     whatever the traffic: emulators wait on the DDR's latency, which the
+ *     traffic does not show (mGBA stayed at 328 MHz on traffic alone, and
+ *     its sound crackled);
+ *   - down slowly: the governor sees the highest bandwidth of the last
+ *     hold_ms (1 s), so the rate drops only after a whole second of low
+ *     traffic. An emulator's traffic comes in bursts (one frame at a time):
+ *     without this the rate would follow every frame;
+ *   - a switch only while the screen is being scanned out (the VOP's clocks
+ *     on, an active area set), always in the vertical blank (below); with
+ *     the screen off the rate stays as it is, since switching then froze
+ *     the SoC;
+ *   - vdd_logic follows: raised before a switch up, lowered after one down.
+ *
+ * The initramfs loads it with
  * the display ON (the splash up): with the display off SET_RATE froze the
  * SoC every time, while ArchR and ROCKNIX switch with the screen running
  * (BL31 finishes the switch from FIQ, which may need the VOP). The rate BL31
@@ -44,8 +68,14 @@
  */
 
 #include <linux/arm-smccc.h>
+#include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/completion.h>
 #include <linux/cpu.h>
+#include <linux/cpufreq.h>
+#include <linux/devfreq.h>
+#include <linux/devfreq-event.h>
+#include <linux/math64.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/irq.h>
@@ -76,6 +106,22 @@
 static unsigned int mhz = 528;
 module_param(mhz, uint, 0444);
 MODULE_PARM_DESC(mhz, "DDR rate, in MHz: a point of the device tree's table");
+
+static unsigned int min_mhz;
+module_param(min_mhz, uint, 0444);
+MODULE_PARM_DESC(min_mhz, "Lowest DDR rate when scaling, in MHz (0 or mhz: a fixed rate)");
+
+static unsigned int cpu_khz = 1200000;
+module_param(cpu_khz, uint, 0444);
+MODULE_PARM_DESC(cpu_khz, "CPU rate from which the DDR goes to the top, in kHz (0: traffic only)");
+
+static unsigned int hold_ms = 1000;
+module_param(hold_ms, uint, 0444);
+MODULE_PARM_DESC(hold_ms, "Low traffic needed this long before the rate goes down, in ms");
+
+/* devfreq polling, and how many samples the hold keeps (hold_ms at most) */
+#define PX30_DDR_POLL_MS	100
+#define PX30_DDR_HOLD_MAX	50
 
 static bool vblank = true;
 module_param(vblank, bool, 0444);
@@ -178,6 +224,16 @@ struct px30_ddr {
 	unsigned long volt;	/* its vdd_logic */
 	unsigned long rate;	/* as BL31 reports it */
 	u32 screen;		/* screen type for BL31, PX30_DDR_SCREEN_* */
+
+	/* Scaling (devfreq), only with a range and the DDR monitor */
+	struct devfreq *devfreq;
+	struct devfreq_event_dev *edev;
+	struct devfreq_dev_profile profile;
+	struct devfreq_simple_ondemand_data ondemand;
+	struct clk *vop_clk[3];	/* the VOP's: all on while it scans out */
+	unsigned long bw[PX30_DDR_HOLD_MAX];	/* load x MHz, per mille */
+	unsigned int bw_n, bw_i;
+	unsigned long switches, skipped;
 };
 
 /*
@@ -207,7 +263,7 @@ static u32 px30_ddr_vblank_setup(struct px30_ddr *ddr)
 		flag = (flag & ~(0xfffU << 16)) | (vact_end << 16);
 		writel(flag, vop + PX30_VOP_LINE_FLAG);
 		writel(readl(vop + PX30_VOP_REG_CFG_DONE) | 1, vop + PX30_VOP_REG_CFG_DONE);
-		dev_info(ddr->dev, "switching in the vertical blank (VOP line flag 1 at line %u)\n",
+		dev_info_once(ddr->dev, "switching in the vertical blank (VOP line flag 1 at line %u)\n",
 			 vact_end);
 	}
 	iounmap(vop);
@@ -521,6 +577,211 @@ static int px30_ddr_switch(struct px30_ddr *ddr)
 	return 0;
 }
 
+/* ---- scaling (devfreq) ---------------------------------------------------- */
+
+/* The VOP scans out: its clocks are all on (they are off with the screen off) */
+static bool px30_ddr_screen_on(struct px30_ddr *ddr)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(ddr->vop_clk); i++)
+		if (!ddr->vop_clk[i] || !__clk_is_enabled(ddr->vop_clk[i]))
+			return false;
+	return true;
+}
+
+static int px30_ddr_target(struct device *dev, unsigned long *freq, u32 flags)
+{
+	struct px30_ddr *ddr = dev_get_drvdata(dev);
+	unsigned long old = ddr->rate, volt;
+	struct dev_pm_opp *opp;
+	int ret;
+
+	opp = devfreq_recommended_opp(dev, freq, flags);
+	if (IS_ERR(opp))
+		return PTR_ERR(opp);
+	volt = dev_pm_opp_get_voltage(opp);
+	dev_pm_opp_put(opp);
+	if (*freq == old)
+		return 0;
+
+	/* Screen off (or no VOP): the rate stays, the governor asks again */
+	ddr->screen = px30_ddr_screen_on(ddr) && vblank ?
+		px30_ddr_vblank_setup(ddr) : PX30_DDR_SCREEN_NULL;
+	if (!px30_ddr_screen_on(ddr) || (vblank && ddr->screen == PX30_DDR_SCREEN_NULL)) {
+		ddr->skipped++;
+		*freq = old;
+		return 0;
+	}
+
+	/* Going up, vdd_logic first */
+	if (*freq > old) {
+		ret = regulator_set_voltage(ddr->vdd, volt, INT_MAX);
+		if (ret) {
+			dev_err(dev, "cannot hold vdd_logic at %lu uV (%d)\n", volt, ret);
+			*freq = old;
+			return ret;
+		}
+	}
+
+	ret = px30_ddr_set_rate(ddr, *freq);
+	if (ret) {
+		/* BL31 kept the old rate: its voltage back */
+		if (*freq > old)
+			regulator_set_voltage(ddr->vdd, ddr->volt, INT_MAX);
+		*freq = ddr->rate;
+		return ret;
+	}
+	ddr->switches++;
+
+	/* Going down, vdd_logic after */
+	if (*freq < old)
+		regulator_set_voltage(ddr->vdd, volt, INT_MAX);
+	ddr->volt = volt;
+	return 0;
+}
+
+/*
+ * The load for the governor: the highest bandwidth of the last hold_ms
+ * (fast up, slow down), against what the current rate can carry.
+ */
+static int px30_ddr_get_dev_status(struct device *dev,
+				   struct devfreq_dev_status *stat)
+{
+	struct px30_ddr *ddr = dev_get_drvdata(dev);
+	struct devfreq_event_data ed;
+	unsigned long cur = ddr->rate / 1000000, peak = 0;
+	unsigned int i;
+	u64 pm = 0;
+	int ret;
+
+	ret = devfreq_event_get_event(ddr->edev, &ed);
+	if (ret)
+		return ret;
+	if (ed.total_count)
+		pm = min_t(u64, div64_u64((u64)ed.load_count * 1000, ed.total_count), 1000);
+
+	/*
+	 * A busy CPU wants the top rate whatever the traffic: an emulator is
+	 * held up by the DDR's latency on each cache miss, not by its bandwidth
+	 * (mGBA stayed at 328 MHz, under 40% of it, and its sound crackled as
+	 * at the loader's 333). The sample is then a full load at the top rate.
+	 */
+	if (cpu_khz && cpufreq_quick_get(0) >= cpu_khz)
+		ddr->bw[ddr->bw_i] = 1000 * (ddr->target / 1000000);
+	else
+		ddr->bw[ddr->bw_i] = pm * cur;
+	ddr->bw_i = (ddr->bw_i + 1) % ddr->bw_n;
+	for (i = 0; i < ddr->bw_n; i++)
+		peak = max(peak, ddr->bw[i]);
+
+	stat->current_frequency = ddr->rate;
+	stat->total_time = 1000 * cur;
+	stat->busy_time = min(peak, stat->total_time);
+	return 0;
+}
+
+static int px30_ddr_get_cur_freq(struct device *dev, unsigned long *freq)
+{
+	struct px30_ddr *ddr = dev_get_drvdata(dev);
+
+	*freq = ddr->rate;
+	return 0;
+}
+
+static ssize_t switches_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct px30_ddr *ddr = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%lu %lu\n", ddr->switches, ddr->skipped);
+}
+static DEVICE_ATTR_RO(switches);
+
+/* The VOP's clocks, to tell whether it scans out */
+static int px30_ddr_get_vop(struct px30_ddr *ddr)
+{
+	static const char * const names[] = { "aclk_vop", "dclk_vop", "hclk_vop" };
+	struct device_node *np;
+	unsigned int i;
+	int ret = 0;
+
+	np = of_find_compatible_node(NULL, NULL, "rockchip,px30-vop-big");
+	if (!np)
+		return -ENODEV;
+	for (i = 0; i < ARRAY_SIZE(names) && !ret; i++) {
+		ddr->vop_clk[i] = of_clk_get_by_name(np, names[i]);
+		if (IS_ERR(ddr->vop_clk[i])) {
+			ret = PTR_ERR(ddr->vop_clk[i]);
+			ddr->vop_clk[i] = NULL;
+		}
+	}
+	of_node_put(np);
+	return ret;
+}
+
+/* After the switch at boot: scale between min_mhz and mhz with the traffic */
+static int px30_ddr_scaling(struct px30_ddr *ddr)
+{
+	struct device *dev = ddr->dev;
+	unsigned long lo = (unsigned long)min_mhz * 1000000, hz;
+	struct dev_pm_opp *opp;
+	int ret;
+
+	if (!min_mhz || min_mhz >= mhz)
+		return 0;
+
+	ddr->edev = devfreq_event_get_edev_by_phandle(dev, "devfreq-events", 0);
+	if (IS_ERR(ddr->edev)) {
+		dev_warn(dev, "no DDR monitor (%ld): fixed at %lu MHz\n",
+			 PTR_ERR(ddr->edev), ddr->rate / 1000000);
+		ddr->edev = NULL;
+		return 0;
+	}
+	ret = px30_ddr_get_vop(ddr);
+	if (ret) {
+		dev_warn(dev, "no VOP clocks (%d): fixed at %lu MHz\n", ret,
+			 ddr->rate / 1000000);
+		return 0;
+	}
+	ret = devfreq_event_enable_edev(ddr->edev);
+	if (ret)
+		return ret;
+
+	/* Only the points between min_mhz and mhz */
+	for (hz = 0; !IS_ERR(opp = dev_pm_opp_find_freq_ceil(dev, &hz)); hz++) {
+		dev_pm_opp_put(opp);
+		if (hz < lo || hz > ddr->target)
+			dev_pm_opp_disable(dev, hz);
+	}
+
+	ddr->bw_n = clamp(hold_ms / PX30_DDR_POLL_MS, 1U, (unsigned int)PX30_DDR_HOLD_MAX);
+	ddr->ondemand.upthreshold = 40;
+	ddr->ondemand.downdifferential = 20;
+	ddr->profile.polling_ms = PX30_DDR_POLL_MS;
+	ddr->profile.initial_freq = ddr->rate;
+	ddr->profile.target = px30_ddr_target;
+	ddr->profile.get_dev_status = px30_ddr_get_dev_status;
+	ddr->profile.get_cur_freq = px30_ddr_get_cur_freq;
+
+	ddr->devfreq = devm_devfreq_add_device(dev, &ddr->profile,
+					       DEVFREQ_GOV_SIMPLE_ONDEMAND,
+					       &ddr->ondemand);
+	if (IS_ERR(ddr->devfreq)) {
+		ret = PTR_ERR(ddr->devfreq);
+		ddr->devfreq = NULL;
+		devfreq_event_disable_edev(ddr->edev);
+		dev_warn(dev, "no devfreq (%d): fixed at %lu MHz\n", ret, ddr->rate / 1000000);
+		return 0;
+	}
+	devm_devfreq_register_opp_notifier(dev, ddr->devfreq);
+	if (device_create_file(dev, &dev_attr_switches))
+		dev_warn(dev, "no switches attribute\n");
+	dev_info(dev, "scaling %u-%lu MHz with the traffic (simple_ondemand 40/20) and the CPU (top from %u MHz), down after %u ms\n",
+		 min_mhz, ddr->target / 1000000, cpu_khz / 1000, ddr->bw_n * PX30_DDR_POLL_MS);
+	return 0;
+}
+
 static int px30_ddr_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -564,7 +825,10 @@ static int px30_ddr_probe(struct platform_device *pdev)
 
 	dev_info(dev, "switching to %lu MHz, vdd_logic >= %lu mV\n",
 		 ddr->target / 1000000, ddr->volt / 1000);
-	return px30_ddr_switch(ddr);
+	ret = px30_ddr_switch(ddr);
+	if (ret)
+		return ret;
+	return px30_ddr_scaling(ddr);
 }
 
 static const struct of_device_id px30_ddr_of_match[] = {
