@@ -47,8 +47,18 @@ pub enum PowerKey {
     Menu,
 }
 
-/// Every setting. Field = file key, except `power_key` ("power_key") and
-/// `font` ("font"), whose values are the lower-case names of the variants.
+/// The performance overlay over a game (r36s-sysmenu, perf.rs)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerfOverlay {
+    Off,
+    /// one line: CPU, GPU, temperature, power
+    Compact,
+    /// a box: also the memory speed, RAM and the battery
+    Full,
+}
+
+/// Every setting. Field = file key; the enums are saved as the lower-case
+/// names of their variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// percent, 0-100
@@ -64,6 +74,7 @@ pub struct Settings {
     /// minutes without a button press before suspending, 0 = never
     pub sleep_after: u32,
     pub power_key: PowerKey,
+    pub perf_overlay: PerfOverlay,
 }
 
 impl Default for Settings {
@@ -77,6 +88,7 @@ impl Default for Settings {
             font: FontStyle::Pixel,
             sleep_after: 10,
             power_key: PowerKey::Sleep,
+            perf_overlay: PerfOverlay::Off,
         }
     }
 }
@@ -96,6 +108,7 @@ macro_rules! names {
 names!(Profile { Powersave = "powersave", Balanced = "balanced", Performance = "performance" });
 names!(FontStyle { Pixel = "pixel", Smooth = "smooth" });
 names!(PowerKey { Sleep = "sleep", Menu = "menu" });
+names!(PerfOverlay { Off = "off", Compact = "compact", Full = "full" });
 
 /// The settings file in use
 pub fn path() -> PathBuf {
@@ -135,6 +148,7 @@ impl Settings {
                 "font" => s.font = FontStyle::from_name(v).unwrap_or(s.font),
                 "sleep_after" => s.sleep_after = num().map_or(s.sleep_after, |n| n.max(0) as u32),
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
+                "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
                 _ => {}
             }
         }
@@ -143,7 +157,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -151,8 +165,18 @@ impl Settings {
             self.dim as u8,
             self.font.name(),
             self.sleep_after,
-            self.power_key.name()
+            self.power_key.name(),
+            self.perf_overlay.name()
         )
+    }
+
+    /// These settings with one `key=value` on top (a later line wins, as in
+    /// the file); None for an unknown key or a value it does not take
+    pub fn with(&self, key: &str, value: &str) -> Option<Settings> {
+        let new = Settings::parse(&format!("{}{key}={value}\n", self.to_text()));
+        // accepted: the key exists and the value read back is the one given
+        let line = format!("{key}={value}");
+        new.to_text().lines().any(|l| l == line).then_some(new)
     }
 
     /// Write the file (atomically: a new file renamed over the old one)
@@ -418,8 +442,21 @@ mod tests {
             font: FontStyle::Smooth,
             sleep_after: 0,
             power_key: PowerKey::Menu,
+            perf_overlay: PerfOverlay::Full,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn one_value_on_top() {
+        let d = Settings::default();
+        assert_eq!(d.with("perf_overlay", "compact").unwrap().perf_overlay, PerfOverlay::Compact);
+        assert_eq!(d.with("screen_off", "2").unwrap().screen_off, 2);
+        assert_eq!(d.with("dim", "0").unwrap().dim, false);
+        // clamped or unknown: refused, nothing changes
+        assert!(d.with("brightness", "1").is_none());
+        assert!(d.with("perf_overlay", "huge").is_none());
+        assert!(d.with("colour", "red").is_none());
     }
 
     #[test]

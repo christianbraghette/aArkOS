@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ui::draw::Canvas;
 use ui::input::{self, Event, Input};
 use ui::pixelfont::Typeface;
-use ui::settings::{self, FontStyle, PowerKey, Profile, Settings, Store};
+use ui::settings::{self, FontStyle, PerfOverlay, PowerKey, Profile, Settings, Store};
 use ui::status::{self, Battery};
 use ui::style::Style;
 use ui::theme::*;
@@ -67,7 +67,9 @@ pub enum Page {
 /// The sections of the top page, in order
 const SECTIONS: [Page; 5] = [Page::Display, Page::Sound, Page::System, Page::Emulation, Page::About];
 /// Row of "Date and time" on the System page
-const DATE_ROW: usize = 3;
+const DATE_ROW: usize = 4;
+/// "Performance overlay" choices, in order
+const PERF: [PerfOverlay; 3] = [PerfOverlay::Off, PerfOverlay::Compact, PerfOverlay::Full];
 
 /// The date page: [year, month, day, hour, minute] and the chosen field
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +142,7 @@ impl State {
             Page::Main => SECTIONS.len(),
             Page::Display => 4,
             Page::Sound => 1,
-            Page::System => 4,
+            Page::System => 5,
             Page::Emulation => 2,
             Page::DateTime | Page::About => 0,
         }
@@ -346,6 +348,9 @@ fn help(v: &Settings, st: &State) -> Vec<&'static str> {
         (Page::System, 2) => {
             vec!["What a short press of POWER does. Hold it for 1 s to open the power menu."]
         }
+        (Page::System, 3) => {
+            vec!["Over a game: CPU, GPU and memory speed, temperature, power. Compact is one line."]
+        }
         (Page::Emulation, 0) if st.in_game => {
             vec!["Opens RetroArch's own menu for this game. Leave it with Resume."]
         }
@@ -395,6 +400,14 @@ fn page_rows(v: &Settings, st: &State, live: &Live, about: &About) -> Vec<(&'sta
                 RowVal::Text(choice(match v.power_key {
                     PowerKey::Sleep => "Sleep",
                     PowerKey::Menu => "Power menu",
+                })),
+            ),
+            (
+                "Performance overlay",
+                RowVal::Text(choice(match v.perf_overlay {
+                    PerfOverlay::Off => "Off",
+                    PerfOverlay::Compact => "Compact",
+                    PerfOverlay::Full => "Full",
                 })),
             ),
             ("Date and time", RowVal::TextArrow(date_text(live.now))),
@@ -635,6 +648,10 @@ fn press(ctx: &mut Ctx, st: &mut State, code: u16) -> Step {
                     PowerKey::Sleep => PowerKey::Menu,
                     PowerKey::Menu => PowerKey::Sleep,
                 }
+            }),
+            3 => ctx.store.update(|s| {
+                let i = PERF.iter().position(|&p| p == s.perf_overlay).unwrap_or(0) as i32;
+                s.perf_overlay = PERF[(i + d).clamp(0, 2) as usize];
             }),
             _ => {}
         },

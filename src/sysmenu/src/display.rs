@@ -48,6 +48,9 @@ pub struct Leases {
     ep_cmds: Option<OwnedFd>,
     /// the pop-up is on the cursor plane until then
     popup_until: Option<Instant>,
+    /// the performance overlay (perf.rs): on the cursor plane whenever the
+    /// pop-up is not
+    hud: Option<(Canvas, i32, i32)>,
     /// the screen between leases (the splash), loaded once
     idle: Canvas,
 }
@@ -154,7 +157,16 @@ impl Leases {
         let ep = epoll().map_err(|e| e.to_string())?;
         ep_ctl(&ep, libc::EPOLL_CTL_ADD, listener.as_raw_fd());
         log::log(STAGE, &format!("display: lease mode (planes overlay {ov}, cursor {cur})"));
-        let mut l = Leases { master, listener, conns: Vec::new(), ep, ep_cmds: None, popup_until: None, idle: Canvas::new(0, 0) };
+        let mut l = Leases {
+            master,
+            listener,
+            conns: Vec::new(),
+            ep,
+            ep_cmds: None,
+            popup_until: None,
+            hud: None,
+            idle: Canvas::new(0, 0),
+        };
         l.idle = idle_frame(l.master.w, l.master.h);
         l.show_idle();
         Ok(l)
@@ -302,9 +314,36 @@ impl Display {
         l.service();
         if l.popup_until.is_some_and(|t| Instant::now() >= t) {
             l.popup_until = None;
-            if let Err(e) = l.master.hide(Plane::Cursor) {
-                log::log(STAGE, &format!("display: hide the pop-up: {e}"));
+            // the performance overlay comes back in its place
+            let r = match &l.hud {
+                Some((c, x, y)) => l.master.show(Plane::Cursor, c, *x, *y),
+                None => l.master.hide(Plane::Cursor),
+            };
+            if let Err(e) = r {
+                log::log(STAGE, &format!("display: after the pop-up: {e}"));
             }
+        }
+    }
+
+    /// The pid holding the lease (the program on screen), if any
+    pub fn lessee_pid(&self) -> Option<i32> {
+        let l = self.leases.as_ref()?;
+        l.conns.iter().find(|c| c.lessee.is_some()).map(|c| c.pid)
+    }
+
+    /// Put the performance overlay on the cursor plane, or take it away
+    /// (None); while the pop-up is there it waits for it. Lease mode only.
+    pub fn hud(&mut self, hud: Option<(Canvas, i32, i32)>) -> io::Result<()> {
+        let Some(l) = &mut self.leases else { return Ok(()) };
+        let had = l.hud.is_some();
+        l.hud = hud;
+        if l.popup_until.is_some() {
+            return Ok(());
+        }
+        match &l.hud {
+            Some((c, x, y)) => l.master.show(Plane::Cursor, c, *x, *y),
+            None if had => l.master.hide(Plane::Cursor),
+            None => Ok(()),
         }
     }
 
@@ -316,10 +355,12 @@ impl Display {
         Ok(())
     }
 
-    /// Take the pop-up away now (before sleeping)
+    /// Take the pop-up (and the performance overlay) away now (before
+    /// sleeping)
     pub fn popup_off(&mut self) {
         if let Some(l) = &mut self.leases {
-            if l.popup_until.take().is_some() {
+            let hud = l.hud.take().is_some();
+            if l.popup_until.take().is_some() || hud {
                 let _ = l.master.hide(Plane::Cursor);
             }
         }
@@ -334,6 +375,7 @@ impl Display {
         let Some(l) = &mut self.leases else { return false };
         let _ = l.master.hide(Plane::Cursor);
         l.popup_until = None;
+        l.hud = None;
         match l.master.show(Plane::Overlay, &l.idle, 0, 0) {
             Ok(()) => true,
             Err(e) => {
@@ -349,6 +391,7 @@ impl Display {
         let _ = l.master.hide(Plane::Overlay);
         let _ = l.master.hide(Plane::Cursor);
         l.popup_until = None;
+        l.hud = None;
         l.show_idle();
         true
     }

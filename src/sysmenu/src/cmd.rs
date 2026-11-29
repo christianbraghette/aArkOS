@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The daemon's command FIFO (contract C7): /run/r36s/sysmenu.cmd, one
-//! command per line ("settings", "power"). Opened read-write so that it
+//! command per line ("settings", "power", "set KEY VALUE": a setting, as
+//! r36s-settings set sends it while the daemon runs). Opened read-write so that it
 //! never reports end of file when a writer goes away.
 
 use std::ffi::CString;

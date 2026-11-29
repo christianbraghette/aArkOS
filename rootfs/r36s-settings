@@ -19,6 +19,11 @@
 #   font        pixel | smooth    font of Home and the menus
 #   sleep_after minutes without a button press before suspending, 0 = never
 #   power_key   sleep | menu      short press of POWER  (r36s-sysmenu)
+#   perf_overlay off | compact | full   CPU, GPU, memory, temperature and
+#               power over a game (r36s-sysmenu)
+#
+# While r36s-sysmenu runs, "set" hands the value to it (its command FIFO):
+# it keeps the settings in memory, applies and saves them.
 #
 # The system menu daemon (r36s-sysmenu) keeps the settings in memory and
 # writes this file itself (ui::settings); this script is for the boot and
@@ -32,7 +37,8 @@ DEF_VOLUME=60
 DEF_PROFILE=balanced
 # the settings that only r36s-sysmenu and Home use: key, default, values
 # (a list, or "number")
-PLAIN="screen_off:5:number dim:1:0|1 font:pixel:pixel|smooth sleep_after:10:number power_key:sleep:sleep|menu"
+PLAIN="screen_off:5:number dim:1:0|1 font:pixel:pixel|smooth sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full"
+SYSMENU_CMD=/run/r36s/sysmenu.cmd	# r36s-sysmenu's command FIFO
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 
 die() { echo "r36s-settings: $*" >&2; exit 1; }
@@ -154,10 +160,23 @@ get() {
 
 set_value() {
 	case "$1" in
-	volume)     number "$2"; v=$(clamp "$2" 0 100); apply_volume "$v" ;;
-	brightness) number "$2"; v=$(clamp "$2" 5 100); apply_brightness "$v" ;;
-	profile)    v=$2; apply_profile "$v" ;;
+	volume)     number "$2"; v=$(clamp "$2" 0 100) ;;
+	brightness) number "$2"; v=$(clamp "$2" 5 100) ;;
+	profile)
+		case "$2" in powersave|balanced|performance) v=$2 ;; *) die "profile: powersave, balanced or performance" ;; esac ;;
 	*) p=$(plain "$1") || die "unknown setting: $1"; check_plain "$p" "$2"; v=$2 ;;
+	esac
+	# The system menu running: it keeps the settings in memory and owns the
+	# file, so the value goes to it (it applies and saves)
+	if [ -p "$SYSMENU_CMD" ] && pidof r36s-sysmenu >/dev/null; then
+		printf 'set %s %s\n' "$1" "$v" > "$SYSMENU_CMD" || exit 1
+		echo "$v"
+		return
+	fi
+	case "$1" in
+	volume)     apply_volume "$v" ;;
+	brightness) apply_brightness "$v" ;;
+	profile)    apply_profile "$v" ;;
 	esac || exit 1
 	save "$1" "$v"
 	echo "$v"
@@ -165,7 +184,7 @@ set_value() {
 
 case "$1" in
 list)
-	for k in volume brightness profile screen_off dim font sleep_after power_key; do
+	for k in volume brightness profile screen_off dim font sleep_after power_key perf_overlay; do
 		echo "$k=$(get $k)"
 	done ;;
 get)

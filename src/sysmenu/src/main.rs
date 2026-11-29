@@ -8,12 +8,14 @@
 //!   FN held + VOLUME UP / DOWN   brightness, with a pop-up
 //!   POWER                        sleep or the power menu ("Power key");
 //!                                held 1 s: the power menu
-//!   /run/r36s/sysmenu.cmd        "settings", "power" (contract C7)
+//!   /run/r36s/sysmenu.cmd        "settings", "power", "set KEY VALUE"
+//!                                (contract C7)
 //!   /run/r36s/display.sock       DRM leases for the program on screen
 //!                                (contract C10, lease mode)
 //!
 //! It also turns the screen off and puts the device to sleep when no
-//! button has been pressed for a while (idle.rs).
+//! button has been pressed for a while (idle.rs), and shows the
+//! performance overlay over a game (perf.rs, setting perf_overlay).
 //!
 //! The daemon owns the display when it can (display.rs, lease mode): it is
 //! DRM master, lends the screen to Home or RetroArch as a DRM lease, and
@@ -27,14 +29,14 @@
 //! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm> <quick|game|power|osd> [<entry> [<slot>]]
+//!   r36s-sysmenu --preview <ppm> <quick|game|power|osd|perf> [<entry> [<slot>]]
 //!                                 draw a screen into a 640x480 PPM file
 //!                                 (no device needed). Background:
 //!                                 AARKOS_WALLPAPER, else a test pattern;
 //!                                 AARKOS_FONT=smooth: DejaVu (AARKOS_FONTS
 //!                                 = their folder), else the pixel font.
 //!                                 game: entry 3 = Save (default), 4 = Load,
-//!                                 <slot> 0-3 chosen
+//!                                 <slot> 0-3 chosen; perf: entry 1 = full
 
 mod audio;
 mod clock;
@@ -44,6 +46,7 @@ mod idle;
 mod menu;
 mod osd;
 mod overlay;
+mod perf;
 mod power;
 mod procs;
 mod retroarch;
@@ -55,7 +58,7 @@ use std::time::{Duration, Instant};
 
 use ui::draw::Canvas;
 use ui::input::{self, Event, Input};
-use ui::settings::{Apply, FontStyle, PowerKey, Settings, Store};
+use ui::settings::{Apply, FontStyle, PerfOverlay, PowerKey, Settings, Store};
 use ui::style::Style;
 use ui::{log, widgets};
 
@@ -129,6 +132,8 @@ pub struct Sys {
     busy: bool,
     /// the gamepad went away: open it again
     pub gone: bool,
+    /// the performance overlay over a game (perf.rs)
+    perf: perf::Perf,
 }
 
 impl Sys {
@@ -145,6 +150,10 @@ impl Sys {
                 }
             }
             let now = Instant::now();
+            // the performance overlay turned on: its first check in a second
+            if self.perf.deadline().is_none() && self.store.values.perf_overlay != PerfOverlay::Off {
+                self.perf.schedule(now, true);
+            }
             let mut t: i64 = if timeout_ms < 0 {
                 -1
             } else {
@@ -153,6 +162,7 @@ impl Sys {
             let due = [
                 self.idle.next_deadline(now, &self.store.values),
                 self.disp.deadline().map(|d| d.saturating_duration_since(now)),
+                self.perf.deadline().map(|d| d.saturating_duration_since(now)),
             ];
             for d in due.into_iter().flatten() {
                 let d = d.as_millis() as i64 + 1;
@@ -165,6 +175,9 @@ impl Sys {
             let ev = self.inp.next_or_fd(t.min(i32::MAX as i64) as i32, fd);
             let now = Instant::now();
             self.disp.tick();
+            if self.perf.due(now) {
+                self.perf_tick(now);
+            }
             let ev = match ev {
                 Event::Gone => {
                     self.gone = true;
@@ -193,6 +206,48 @@ impl Sys {
                 continue;
             }
             return ev;
+        }
+    }
+
+    /// The performance overlay, once a second while it is on: drawn over a
+    /// game, taken away otherwise (no game, a menu open, the screen off)
+    fn perf_tick(&mut self, now: Instant) {
+        let mode = self.store.values.perf_overlay;
+        self.perf.schedule(now, mode != PerfOverlay::Off);
+        let pid = self.disp.lessee_pid();
+        let show = mode != PerfOverlay::Off
+            && !self.perf.failed
+            && !self.busy
+            && !self.screen_off
+            && self.perf.is_game(pid);
+        if show {
+            let s = self.perf.sampler.sample();
+            if let Some(hud) = perf::draw(&mut self.style, mode, &s) {
+                match self.disp.hud(Some(hud)) {
+                    Ok(()) => {
+                        if !self.perf.shown {
+                            log::log(STAGE, &format!("performance overlay on ({})", mode.name()));
+                        }
+                        self.perf.shown = true;
+                    }
+                    Err(e) => {
+                        log::log(STAGE, &format!("performance overlay: cursor plane: {e}, off until restart"));
+                        // not again every second
+                        self.perf.failed = true;
+                    }
+                }
+            }
+        } else {
+            self.perf_hide();
+        }
+    }
+
+    /// Take the performance overlay away (a menu opens)
+    fn perf_hide(&mut self) {
+        if std::mem::take(&mut self.perf.shown) {
+            if let Err(e) = self.disp.hud(None) {
+                log::log(STAGE, &format!("performance overlay: hide: {e}"));
+            }
         }
     }
 
@@ -340,6 +395,8 @@ fn session(sys: &mut Sys, first: Screen, t0: Instant) {
     let Some(mut ov) = Overlay::open(&sys.disp, t0, what) else { return };
     sys.inp.grab(true);
     sys.busy = true;
+    // never over our menus (it comes back within a second of closing)
+    sys.perf_hide();
     if sys.store.reload_if_changed() {
         log::log(STAGE, "settings file changed, read again");
     }
@@ -604,6 +661,39 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             c.copy_from(&screen);
             widgets::osd(&mut c, &mut s, "Volume", values.volume);
         }
+        // the performance overlay over the screen, as the cursor plane
+        // blends it (premultiplied colour over); entry 1 = full
+        "perf" => {
+            c.copy_from(&screen);
+            let mode = if entry == Some(1) { PerfOverlay::Full } else { PerfOverlay::Compact };
+            let sample = perf::Sample {
+                cpu_mhz: Some(1512),
+                cpu_load: Some(87),
+                gpu_mhz: Some(520),
+                ddr_mhz: Some(528),
+                temp: Some(58),
+                watts: Some(2.1),
+                battery: Some(76),
+                charging: false,
+                ram: Some((312, 981)),
+            };
+            if let Some((h, x0, y0)) = perf::draw(&mut s, mode, &sample) {
+                let alpha = h.alpha.as_ref().expect("a transparent canvas");
+                for y in 0..h.h {
+                    for x in 0..h.w {
+                        let i = (y * h.w + x) as usize;
+                        let o = ((y + y0) * c.w + x + x0) as usize;
+                        let a = alpha[i] as u32;
+                        let d = c.px[o];
+                        let mix = |sh: u32| {
+                            let (sv, dv) = ((h.px[i] >> sh) & 0xff, (d >> sh) & 0xff);
+                            ((sv + dv * (255 - a) / 255).min(255)) << sh
+                        };
+                        c.px[o] = mix(16) | mix(8) | mix(0);
+                    }
+                }
+            }
+        }
         _ => return Err(std::io::Error::other(format!("unknown screen {what}"))),
     }
     c.write_ppm(path)
@@ -715,6 +805,7 @@ fn main() {
         screen_off: false,
         busy: false,
         gone: false,
+        perf: perf::Perf::default(),
     };
     let mut power_tried = Instant::now();
     while !quitting() {
@@ -756,6 +847,21 @@ fn main() {
             Ev::Cmd(c) => match c.as_str() {
                 "settings" => session(&mut sys, Screen::Settings, Instant::now()),
                 "power" => session(&mut sys, Screen::Power, Instant::now()),
+                // r36s-settings set (the launcher's Settings, scripts): the
+                // value goes through the settings in memory, applied and saved
+                set if set.starts_with("set ") => {
+                    let (key, value) = set[4..].split_once(' ').unwrap_or((&set[4..], ""));
+                    match sys.store.values.with(key, value.trim()) {
+                        Some(new) => {
+                            sys.store.update(|s| *s = new);
+                            log::log(STAGE, &format!("setting {key} = {}", value.trim()));
+                            if key == "perf_overlay" {
+                                sys.perf_tick(Instant::now());
+                            }
+                        }
+                        None => log::log(STAGE, &format!("setting {key}: \"{}\" refused", value.trim())),
+                    }
+                }
                 "" => {}
                 other => log::log(STAGE, &format!("{}: unknown command \"{other}\"", cmd::FIFO)),
             },

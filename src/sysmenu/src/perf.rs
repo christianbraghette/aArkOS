@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The performance overlay (setting perf_overlay): how the hardware runs
+//! while a game is on screen, read from the kernel once a second.
+//!
+//!   compact  one line: CPU MHz and load, GPU MHz, temperature, power
+//!   full     a box: also the memory (DDR) speed, the battery and RAM
+//!
+//! Lease mode only: it goes on the cursor plane over the game (display.rs
+//! keeps it there; the volume pop-up takes its place for a second). Only
+//! while the lease holder is RetroArch with a core loaded, never over a
+//! menu of ours.
+
+use std::time::{Duration, Instant};
+
+use ui::draw::Canvas;
+use ui::settings::PerfOverlay;
+use ui::style::Style;
+use ui::theme::{LAVENDER, NIGHT, SNOW, SUNSET};
+
+const EVERY: Duration = Duration::from_secs(1);
+/// from the top-left corner of the screen
+const MARGIN: i32 = 6;
+const PAD: i32 = 6;
+/// translucent background, 0-255
+const BG_ALPHA: u32 = 170;
+/// the temperature turns SUNSET from here on (degrees C)
+const HOT: i64 = 75;
+
+fn read(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+fn num(path: &str) -> Option<i64> {
+    read(path)?.split_whitespace().next()?.parse().ok()
+}
+
+/// The first entry of `dir` whose name ends with `suffix`
+fn find(dir: &str, suffix: &str) -> Option<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path().to_string_lossy().into_owned())
+        .filter(|p| p.ends_with(suffix))
+        .collect();
+    v.sort();
+    v.into_iter().next()
+}
+
+/// One reading of the hardware
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sample {
+    pub cpu_mhz: Option<i64>,
+    /// busy share of all cores since the last sample, percent
+    pub cpu_load: Option<i64>,
+    pub gpu_mhz: Option<i64>,
+    pub ddr_mhz: Option<i64>,
+    /// the hottest thermal zone, degrees C
+    pub temp: Option<i64>,
+    /// battery power, watts (charging: what goes in)
+    pub watts: Option<f64>,
+    pub battery: Option<i64>,
+    pub charging: bool,
+    /// used and total, MB
+    pub ram: Option<(i64, i64)>,
+}
+
+/// Reads the counters; keeps the CPU times of the last call for the load
+#[derive(Default)]
+pub struct Sampler {
+    cpu: Option<(u64, u64)>,
+    gpu: Option<String>,
+    bat: Option<String>,
+}
+
+/// busy and total jiffies of all CPUs (/proc/stat "cpu" line)
+fn cpu_times() -> Option<(u64, u64)> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let v: Vec<u64> = stat.lines().next()?.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+    if v.len() < 5 {
+        return None;
+    }
+    let total: u64 = v.iter().take(8).sum();
+    // idle + iowait
+    Some((total - v[3] - v[4], total))
+}
+
+impl Sampler {
+    pub fn sample(&mut self) -> Sample {
+        let mut s = Sample {
+            cpu_mhz: num("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq").map(|k| k / 1000),
+            ..Sample::default()
+        };
+        if let Some((busy, total)) = cpu_times() {
+            if let Some((b0, t0)) = self.cpu {
+                if total > t0 {
+                    s.cpu_load = Some(((busy.saturating_sub(b0)) * 100 / (total - t0)) as i64);
+                }
+            }
+            self.cpu = Some((busy, total));
+        }
+        if self.gpu.is_none() {
+            self.gpu = find("/sys/class/devfreq", ".gpu");
+        }
+        s.gpu_mhz = self.gpu.as_ref().and_then(|g| num(&format!("{g}/cur_freq"))).map(|hz| hz / 1_000_000);
+        s.ddr_mhz = num("/sys/class/devfreq/dmc/cur_freq").map(|hz| hz / 1_000_000);
+        s.temp = std::fs::read_dir("/sys/class/thermal")
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| num(&format!("{}/temp", e.path().display())))
+            .max()
+            .map(|m| m / 1000);
+        if self.bat.is_none() {
+            self.bat = std::fs::read_dir("/sys/class/power_supply").ok().and_then(|d| {
+                d.flatten()
+                    .map(|e| e.path().to_string_lossy().into_owned())
+                    .find(|p| read(&format!("{p}/type")).as_deref() == Some("Battery"))
+            });
+        }
+        if let Some(b) = &self.bat {
+            s.battery = num(&format!("{b}/capacity"));
+            s.charging = matches!(read(&format!("{b}/status")).as_deref(), Some("Charging"));
+            // µA and µV; the sign of the current differs between drivers
+            if let (Some(ua), Some(uv)) = (num(&format!("{b}/current_now")), num(&format!("{b}/voltage_now"))) {
+                s.watts = Some((ua.abs() as f64) * (uv as f64) / 1e12);
+            }
+        }
+        let (mut total, mut avail) = (None, None);
+        for l in std::fs::read_to_string("/proc/meminfo").unwrap_or_default().lines() {
+            let mut it = l.split_whitespace();
+            match (it.next(), it.next().and_then(|v| v.parse::<i64>().ok())) {
+                (Some("MemTotal:"), Some(v)) => total = Some(v),
+                (Some("MemAvailable:"), Some(v)) => avail = Some(v),
+                _ => {}
+            }
+        }
+        if let (Some(t), Some(a)) = (total, avail) {
+            s.ram = Some(((t - a.min(t)) / 1024, t / 1024));
+        }
+        s
+    }
+}
+
+fn or_dash<T: std::fmt::Display>(v: Option<T>) -> String {
+    v.map_or("-".into(), |v| v.to_string())
+}
+
+/// The lines of the overlay, with their colours
+pub fn lines(mode: PerfOverlay, s: &Sample) -> Vec<(String, u32)> {
+    let load = s.cpu_load.map_or(String::new(), |l| format!(" {l}%"));
+    let temp_col = if s.temp.is_some_and(|t| t >= HOT) { SUNSET } else { SNOW };
+    let watts = s.watts.map_or("-".into(), |w| format!("{w:.1} W"));
+    let power = if s.charging { format!("+{watts}") } else { watts };
+    match mode {
+        PerfOverlay::Off => vec![],
+        PerfOverlay::Compact => vec![(
+            format!(
+                "CPU {}{load}  GPU {}  {} C  {power}",
+                or_dash(s.cpu_mhz),
+                or_dash(s.gpu_mhz),
+                or_dash(s.temp)
+            ),
+            SNOW,
+        )],
+        PerfOverlay::Full => vec![
+            (format!("CPU  {} MHz{load}", or_dash(s.cpu_mhz)), SNOW),
+            (format!("GPU  {} MHz", or_dash(s.gpu_mhz)), SNOW),
+            (format!("DDR  {} MHz", or_dash(s.ddr_mhz)), SNOW),
+            (format!("Temp {} C", or_dash(s.temp)), temp_col),
+            (
+                format!(
+                    "Batt {}%  {power}",
+                    or_dash(s.battery)
+                ),
+                LAVENDER,
+            ),
+            (
+                format!("RAM  {}", s.ram.map_or("-".into(), |(u, t)| format!("{u} / {t} MB"))),
+                LAVENDER,
+            ),
+        ],
+    }
+}
+
+/// The overlay as a small transparent canvas, and where it goes
+pub fn draw(st: &mut Style, mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i32, i32)> {
+    let lines = lines(mode, s);
+    if lines.is_empty() {
+        return None;
+    }
+    let f = &mut st.tiny;
+    let lh = st.lh_tiny;
+    // a fixed size, the widest values: a new size each second would make
+    // the display allocate new buffers each second
+    let widest = Sample {
+        cpu_mhz: Some(8888),
+        cpu_load: Some(100),
+        gpu_mhz: Some(8888),
+        ddr_mhz: Some(8888),
+        temp: Some(188),
+        watts: Some(88.8),
+        battery: Some(100),
+        charging: true,
+        ram: Some((8888, 8888)),
+    };
+    let wide = self::lines(mode, &widest);
+    let w = lines
+        .iter()
+        .chain(wide.iter())
+        .map(|(t, _)| f.width(t))
+        .max()
+        .unwrap_or(0)
+        + 2 * PAD;
+    let h = lh * lines.len() as i32 + 2 * PAD;
+    let mut c = Canvas::transparent(w, h);
+    c.fill_blend(0, 0, w, h, NIGHT, BG_ALPHA);
+    for (i, (t, col)) in lines.iter().enumerate() {
+        f.draw(&mut c, PAD, PAD + i as i32 * lh, *col, t);
+    }
+    Some((c, MARGIN, MARGIN))
+}
+
+/// When the overlay is next due, and whether it is on screen
+#[derive(Default)]
+pub struct Perf {
+    pub sampler: Sampler,
+    next: Option<Instant>,
+    pub shown: bool,
+    /// the cursor plane refused it: off until the daemon restarts
+    pub failed: bool,
+    /// the last lessee checked, and whether it is a game
+    game: Option<(i32, bool)>,
+}
+
+impl Perf {
+    pub fn deadline(&self) -> Option<Instant> {
+        self.next
+    }
+
+    /// Check again in a second (`on`: the setting is not off)
+    pub fn schedule(&mut self, now: Instant, on: bool) {
+        self.next = on.then_some(now + EVERY);
+    }
+
+    pub fn due(&self, now: Instant) -> bool {
+        self.next.is_some_and(|t| now >= t)
+    }
+
+    /// The lease holder `pid` is a game (RetroArch with a core); remembered
+    /// per pid (the core is loaded once, reading its maps every second
+    /// would cost)
+    pub fn is_game(&mut self, pid: Option<i32>) -> bool {
+        let Some(pid) = pid else {
+            self.game = None;
+            return false;
+        };
+        match self.game {
+            Some((p, true)) if p == pid => true,
+            _ => {
+                let g = crate::procs::is_game(pid);
+                self.game = Some((pid, g));
+                g
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Sample {
+        Sample {
+            cpu_mhz: Some(1512),
+            cpu_load: Some(87),
+            gpu_mhz: Some(520),
+            ddr_mhz: Some(528),
+            temp: Some(58),
+            watts: Some(2.14),
+            battery: Some(76),
+            charging: false,
+            ram: Some((312, 981)),
+        }
+    }
+
+    #[test]
+    fn compact_is_one_line() {
+        let l = lines(PerfOverlay::Compact, &sample());
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].0, "CPU 1512 87%  GPU 520  58 C  2.1 W");
+    }
+
+    #[test]
+    fn full_has_every_value() {
+        let l: Vec<String> = lines(PerfOverlay::Full, &sample()).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(l, ["CPU  1512 MHz 87%", "GPU  520 MHz", "DDR  528 MHz", "Temp 58 C", "Batt 76%  2.1 W", "RAM  312 / 981 MB"]);
+    }
+
+    #[test]
+    fn missing_values_and_charging() {
+        let s = Sample { charging: true, watts: Some(5.0), ..Sample::default() };
+        assert_eq!(lines(PerfOverlay::Compact, &s)[0].0, "CPU -  GPU -  - C  +5.0 W");
+        assert!(lines(PerfOverlay::Off, &s).is_empty());
+    }
+
+    #[test]
+    fn hot_is_marked() {
+        let s = Sample { temp: Some(80), ..sample() };
+        assert_eq!(lines(PerfOverlay::Full, &s)[3].1, SUNSET);
+    }
+}

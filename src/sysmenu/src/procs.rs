@@ -161,6 +161,11 @@ impl Proc {
     }
 }
 
+/// `pid` is RetroArch with a core loaded (a game, not its menu alone)
+pub fn is_game(pid: i32) -> bool {
+    comm(pid) == "retroarch" && core_loaded(pid)
+}
+
 /// The game: RetroArch with a core loaded, among the paused processes
 pub fn find_game(paused: &[i32]) -> Option<Proc> {
     paused
