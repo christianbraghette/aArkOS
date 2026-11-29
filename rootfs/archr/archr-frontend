@@ -1,0 +1,110 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: archr-launcher (ArchR's game launcher) as the UI on tty1, in place
+# of Home (aarkos-home). The frontend (rootfs/frontend) runs this script
+# instead of its own loop when the launcher is installed and the BOOT
+# config.txt says ui=archr.
+#
+# ArchR's session contract (its session/archr-launcher-session): the
+# launcher writes one line to /run/archr-launcher/next and exits:
+#   game <command>   a shell command line: /usr/bin/runemu.sh ROM ... (the
+#                    aArkOS runemu.sh starts run-core with the game)
+# then the launcher starts again. The game's exit code goes to
+# /run/archr-launcher/last-exit. No file: the launcher crashed or quit.
+# RetroArch's stdin is the command FIFO /run/r36s/retroarch.cmd, as with
+# Home: the system menu (r36s-sysmenu) sends it QUIT, MENU_TOGGLE, ...
+export HOME=/root
+LOG=/usr/libexec/r36s/log	# BOOT:/logs/boot.log
+
+going_down() {
+	$LOG archr "system going down ($(cat /run/r36s/going-down /run/openrc/softlevel 2>/dev/null | tr '\n' ' '))"
+	printf '\033[2J\033[H\033[?25l' > /dev/tty1
+	fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 2>/dev/null
+	exec sleep 600
+}
+stopping() {
+	[ -e /run/r36s/going-down ] && return 0
+	case "$(cat /run/openrc/softlevel 2>/dev/null)" in
+	shutdown|reboot) return 0 ;;
+	esac
+	return 1
+}
+stopping && going_down
+
+RUN=/run/r36s
+CMD=$RUN/retroarch.cmd
+ARUN=/run/archr-launcher
+NEXT=$ARUN/next
+ALOG=$ARUN/launcher.log		# the launcher's output (this run only)
+LAUNCHER=/usr/bin/archr-launcher
+LEASE=/usr/bin/aarkos-lease-run
+[ -x $LEASE ] || LEASE=
+mkdir -p $RUN $ARUN
+
+# ArchR's layout, on the ROOT overlay: /storage/roms is our /roms
+# (EASYROMS), the launcher's settings and caches under /storage/.config
+# and /storage/.cache. Suspend through systemctl (our suspend helper):
+# without a mode the launcher would run ArchR's archr-fake-suspend.
+mkdir -p /storage/.config/system/configs /storage/.cache
+[ -L /storage/roms ] || { [ -e /storage/roms ] || ln -s /roms /storage/roms; }
+. /etc/profile.d/001-functions
+[ -n "$(get_setting system.suspendmode)" ] || set_setting system.suspendmode mem
+
+[ -p $CMD ] || { rm -f $CMD; mkfifo -m 600 $CMD; }
+exec 3<>$CMD
+
+# SDL: KMS/DRM straight on the panel (no compositor), ALSA, our pad mapping
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_AUDIODRIVER=alsa
+export SDL_GAMECONTROLLERCONFIG_FILE=/usr/share/aarkos/archr/gamecontrollerdb.txt
+# No X11/Wayland, no D-Bus session
+unset WAYLAND_DISPLAY DISPLAY
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+cd "$HOME" || exit 1
+quick=0
+while :; do
+	stopping && going_down
+	rm -f $NEXT
+	start=$(uptime_s)
+	$LOG archr "launcher started"
+	$LEASE $LAUNCHER </dev/null >$ALOG 2>&1
+	rc=$?
+	stopping && going_down
+
+	line=
+	[ -s $NEXT ] && IFS= read -r line < $NEXT
+	# consumed before it runs: a crash never starts the game again
+	rm -f $NEXT
+	case "$line" in
+	'game '*)
+		quick=0
+		start=$(uptime_s)
+		sh -c "${line#game }" <&3
+		grc=$?
+		stopping && going_down
+		$LOG frontend "game closed after $(($(uptime_s) - start)) s (exit code $grc)"
+		printf '%s\n' "$grc" > $ARUN/last-exit.tmp && mv -f $ARUN/last-exit.tmp $ARUN/last-exit
+		;;
+	'')
+		# the launcher quit without a game: a crash, or Quit. Again, unless
+		# it keeps failing right away: then Home, to keep the device usable
+		$LOG archr "launcher quit without a game (exit code $rc): $(tail -n 1 $ALOG 2>/dev/null)"
+		if [ $(($(uptime_s) - start)) -lt 5 ]; then
+			quick=$((quick + 1))
+		else
+			quick=0
+		fi
+		if [ $quick -ge 3 ]; then
+			tail -n 10 $ALOG 2>/dev/null | while IFS= read -r l; do $LOG archr "launcher: $l"; done
+			$LOG archr "launcher keeps quitting: Home instead"
+			exit 1
+		fi
+		sleep 1
+		;;
+	*)
+		$LOG archr "unknown request from the launcher: \"$line\""
+		;;
+	esac
+done

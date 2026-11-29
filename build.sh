@@ -312,7 +312,7 @@ stage_rootfs() {
 	  LINUX /SYSTEM
 	  INITRD /initramfs-stable
 	  FDT /dtbs/rk3326-r36s-clone.dtb
-	  FDTOVERLAYS /overlays/mipi-panel.dtbo
+	  FDTOVERLAYS /dtbs/mipi-panel.dtbo
 	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
 
 	# Same kernel, started from the compressed vmlinuz-stable that apk
@@ -323,7 +323,7 @@ stage_rootfs() {
 	  LINUX /vmlinuz-stable
 	  INITRD /initramfs-stable
 	  FDT /dtbs/rk3326-r36s-clone.dtb
-	  FDTOVERLAYS /overlays/mipi-panel.dtbo
+	  FDTOVERLAYS /dtbs/mipi-panel.dtbo
 	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
 	EOF
 
@@ -488,27 +488,28 @@ build_dtb() {
 	done
 	ls -l "$R/boot/dtbs"
 
-	# Panel overlays: kernel/dts/overlays/*.dtso -> /overlays/panels/ on the
-	# FAT partition; the one for this device is also /overlays/mipi-panel.dtbo,
-	# which U-Boot applies to the base tree at every boot.
-	rm -rf "$R/boot/overlays"
-	mkdir -p "$R/boot/overlays/panels"
+	# Laid out on the FAT partition as in kernel/dts: dtbs/ holds the board
+	# trees, dtbs/overlays/ the panels, dtbs/variants/ the board variants.
+	# Panel overlays: kernel/dts/overlays/*.dtso -> dtbs/overlays/; the one
+	# for this device is also dtbs/mipi-panel.dtbo, which U-Boot applies to
+	# the board tree at every boot.
+	mkdir -p "$R/boot/dtbs/overlays"
 	local o
 	for o in "$PROJ"/kernel/dts/overlays/*.dtso; do
-		dtc -q -I dts -O dtb -@ -o "$R/boot/overlays/panels/$(basename "${o%.dtso}").dtbo" "$o"
+		dtc -q -I dts -O dtb -@ -o "$R/boot/dtbs/overlays/$(basename "${o%.dtso}").dtbo" "$o"
 	done
-	cp "$R/boot/overlays/panels/$PANEL.dtbo" "$R/boot/overlays/mipi-panel.dtbo"
+	cp "$R/boot/dtbs/overlays/$PANEL.dtbo" "$R/boot/dtbs/mipi-panel.dtbo"
 	# Board variant overlays (kernel/dts/variants/<family>-<variant>.dtso,
-	# with dt-bindings macros) -> /overlays/variants/ on the FAT partition
-	mkdir -p "$R/boot/overlays/variants"
+	# with dt-bindings macros) -> dtbs/variants/
+	mkdir -p "$R/boot/dtbs/variants"
 	for o in "$PROJ"/kernel/dts/variants/*.dtso; do
 		cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I "$H/include" "$o" -o "$D/variant.pre"
 		dtc -q -I dts -O dtb -@ -Wno-gpios_property \
-			-o "$R/boot/overlays/variants/$(basename "${o%.dtso}").dtbo" "$D/variant.pre"
+			-o "$R/boot/dtbs/variants/$(basename "${o%.dtso}").dtbo" "$D/variant.pre"
 	done
-	cp "$PROJ/kernel/dts/overlays/panel-ids.txt" "$R/boot/overlays/panel-ids.txt"
+	cp "$PROJ/kernel/dts/overlays/panel-ids.txt" "$R/boot/dtbs/overlays/panel-ids.txt"
 	cp "$PROJ/kernel/dts/board-ids.txt" "$R/boot/dtbs/board-ids.txt"
-	ls -l "$R/boot/overlays" "$R/boot/overlays/panels"
+	ls -lR "$R/boot/dtbs"
 }
 
 # --------------------------------------------------------------------------
@@ -598,7 +599,7 @@ stage_image() {
 	mkfs.vfat -C -F 32 -n "$FAT_LABEL" "$FAT" $((FAT_SIZE_MB * 1024)) >/dev/null
 	mcopy -i "$FAT" "$R/boot/SYSTEM" "$R/boot/initramfs-stable" \
 		"$R/boot/vmlinuz-stable" "$R"/boot/config-* "$SQ" ::/
-	mcopy -i "$FAT" -s "$R/boot/extlinux" "$R/boot/overlays" "$R/boot/dtbs" ::/
+	mcopy -i "$FAT" -s "$R/boot/extlinux" "$R/boot/dtbs" ::/
 	mcopy -i "$FAT" "$W/firmware/FIRMWARE" ::/
 	cat > "$W/README.txt" <<-'EOF'
 	R36S - Alpine Linux
@@ -614,12 +615,13 @@ stage_image() {
 	                         original, soysauce; config.txt board=, auto:
 	                         clone), used by FIRMWARE and Alpine;
 	                         board-ids.txt: board ID resistor ranges -> board
-	overlays/mipi-panel.dtbo display panel of this device, applied by U-Boot
+	dtbs/mipi-panel.dtbo     display panel of this device, applied by U-Boot
 	                         to the board's device tree at every boot
-	overlays/panel-ids.txt   panel controller id -> panel (learnt on the device)
-	overlays/panels/         the known panels: copy one of them over
-	                         mipi-panel.dtbo to switch panel
-	overlays/variants/       board variants of a family (clone-v20: R36S V20)
+	dtbs/overlays/           the known panels: copy one of them over
+	                         mipi-panel.dtbo to switch panel;
+	                         panel-ids.txt: panel controller id -> panel
+	                         (learnt on the device)
+	dtbs/variants/           board variants of a family (clone-v20: R36S V20)
 	build.txt                build id and SHA-256 of every file of the build
 	SYSTEM, initramfs-stable Alpine kernel and initramfs (started by FIRMWARE)
 	vmlinuz-stable           Alpine kernel as installed by apk; SYSTEM is
@@ -675,9 +677,10 @@ stage_image() {
 
 	Update: unzip alpine-r36s-update.zip and copy its content onto this
 	partition, replacing the files. It leaves alone what is yours: config.txt,
-	extlinux/extlinux.conf, overlays/mipi-panel.dtbo, overlays/panel-ids.txt,
-	the logs and the ROOT and EASYROMS partitions. The loader (U-Boot, in
-	front of this partition) is only updated by writing the whole image.
+	extlinux/extlinux.conf, dtbs/mipi-panel.dtbo, dtbs/overlays/panel-ids.txt,
+	the logs and the ROOT and EASYROMS partitions. LOADER is the loader
+	(U-Boot, in front of this partition): at the next boot the firmware
+	writes it there if it differs, checks it, and deletes the file.
 
 	Boot menu:     hold VOLUME UP while powering on (entries of extlinux.conf).
 	Recovery menu: hold VOLUME DOWN while powering on
@@ -710,14 +713,17 @@ stage_image() {
 	# Update archive content: the files of the BOOT partition that belong to
 	# the build, laid out as on the partition (unzip, then copy onto BOOT).
 	# Not in it: what the user or the device changes (config.txt,
-	# extlinux.conf, mipi-panel.dtbo, panel-ids.txt, logs).
+	# extlinux.conf, mipi-panel.dtbo, panel-ids.txt, logs). LOADER: the
+	# loader (TPL + miniloader, U-Boot, BL31), which the firmware writes in
+	# front of BOOT when it differs from the one there (firmware/init).
 	local U="$W/update"
-	rm -rf "$U"; mkdir -p "$U/overlays"
+	rm -rf "$U"; mkdir -p "$U"
 	mcopy -i "$FAT" ::/FIRMWARE ::/SYSTEM ::/initramfs-stable \
 		::/vmlinuz-stable ::/rootfs.squashfs ::/README.txt ::/wipe.list "$U/"
 	mcopy -i "$FAT" "::/config-*" "$U/"
-	mcopy -i "$FAT" -s ::/overlays/panels ::/overlays/variants "$U/overlays/"
 	mcopy -i "$FAT" -s ::/dtbs "$U/"
+	rm -f "$U/dtbs/mipi-panel.dtbo" "$U/dtbs/overlays/panel-ids.txt"
+	cp "$W/uboot.bin" "$U/LOADER"
 	# build.txt: SHA-256 of every build file; the build id is the start of
 	# the SHA-256 of that list, so any changed file gives another id. Shown
 	# in the logs and in Settings > About; on BOOT and in the update.

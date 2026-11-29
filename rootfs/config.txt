@@ -4,13 +4,13 @@
 # panel: the display panel
 #
 #   auto     (default) the panel is recognised by its controller id
-#            (overlays/panel-ids.txt) or chosen with the panel search;
-#            the choice is kept in overlays/mipi-panel.dtbo
+#            (dtbs/overlays/panel-ids.txt) or chosen with the panel search;
+#            the choice is kept in dtbs/mipi-panel.dtbo
 #   search   at the next power on, try the known panels one after the other:
 #            press A when the picture is right (B = next panel). Afterwards
 #            this goes back to "auto" by itself.
 #   <name>   always use this panel, already from the first frame: the name
-#            of a file in overlays/panels/ without ".dtbo", for example
+#            of a file in dtbs/overlays/ without ".dtbo", for example
 #            panel=r36s-panel4
 #
 # Black screen and no way to edit this file? Hold VOLUME UP + VOLUME DOWN
@@ -30,7 +30,7 @@ panel=auto
 #   soysauce  Y3506 boards
 #
 # variant: a smaller difference inside the family, empty for none. The
-# name of a file in overlays/variants/ without "<board>-" and ".dtbo", for
+# name of a file in dtbs/variants/ without "<board>-" and ".dtbo", for
 # example board=clone with variant=v20 for the R36S V20 board.
 #
 # Recovery menu (hold VOLUME DOWN while powering on) -> Board tries a board

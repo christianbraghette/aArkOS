@@ -452,8 +452,8 @@ wipe_menu() {
 
 # --------------------------------------------------------------------------
 # Display panel. The panel is a device tree overlay on the FAT partition:
-#   /boot/overlays/panels/<name>.dtbo   the known panels
-#   /boot/overlays/mipi-panel.dtbo      this device's panel (U-Boot applies it)
+#   /boot/dtbs/overlays/<name>.dtbo     the known panels
+#   /boot/dtbs/mipi-panel.dtbo          this device's panel (U-Boot applies it)
 # A candidate is tried by merging it into the running device tree and
 # kexec'ing this firmware again (about a second, no power cycle):
 #   r36s.paneltry=<name>       this boot shows panel <name>: A keeps it
@@ -461,7 +461,7 @@ wipe_menu() {
 #                              tries the next panel; after a full round the
 #                              saved panel (mipi-panel.dtbo) comes back
 # Without panelscan, B or no key goes back to the saved panel.
-PANELS=$B/overlays/panels PANEL_SAVED=$B/overlays/mipi-panel.dtbo
+PANELS=$B/dtbs/overlays PANEL_SAVED=$B/dtbs/mipi-panel.dtbo
 PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
 
 panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
@@ -508,9 +508,9 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 panel_config() { v=$(config_get panel); echo "${v:-auto}"; }
 panel_forced() { case "$(panel_config)" in auto|search) return 1 ;; esac; }
 
-# overlays/panel-ids.txt: "<panel_id> <panel>" lines, learnt when a panel is
+# dtbs/overlays/panel-ids.txt: "<panel_id> <panel>" lines, learnt when a panel is
 # confirmed with A (and shipped for the panels we know)
-PANEL_IDS=$B/overlays/panel-ids.txt
+PANEL_IDS=$B/dtbs/overlays/panel-ids.txt
 panel_by_id() {
 	[ -f $PANEL_IDS ] && tr -d '\r' < $PANEL_IDS | awk -v id="$1" '$1 == id { print $2; exit }'
 }
@@ -673,7 +673,7 @@ panel_menu() {
 # display power and the PMIC are wired differently. Each board family has
 # its device tree on the FAT partition, smaller differences are overlays:
 #   /boot/dtbs/rk3326-r36s-<family>.dtb              (property r36s,board)
-#   /boot/overlays/variants/<family>-<variant>.dtbo  (r36s,board-variant)
+#   /boot/dtbs/variants/<family>-<variant>.dtbo      (r36s,board-variant)
 # U-Boot starts this firmware on the board config.txt names (board=,
 # variant=; board=auto: the default family, clone) plus the panel overlay,
 # and the system gets the same tree. A candidate is tried like a panel: its tree is
@@ -684,7 +684,7 @@ panel_menu() {
 #                                       answers is kept
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
-DTBS=$B/dtbs VARIANTS=$B/overlays/variants
+DTBS=$B/dtbs VARIANTS=$B/dtbs/variants
 BOARD_IDS=$B/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
@@ -898,6 +898,56 @@ board_menu() {
 }
 
 # --------------------------------------------------------------------------
+# Loader update: BOOT:/LOADER (from the update zip) is the loader that sits
+# in front of BOOT on the same card, from sector 64 (TPL + miniloader,
+# U-Boot, BL31; build.sh stage_uboot). When it differs from the one there it
+# is written, flushed and read back; the file is then deleted. Only onto a
+# card whose loader starts as this one does (the same TPL header, the first
+# 4 KiB): anything else there (another loader, an eMMC that boots by
+# itself) is left alone. A failed write leaves the card to be rewritten from
+# a PC (the SD card holds the loader: nothing is lost on the device).
+LOADER_SECTOR=64
+loader_update() {
+	local new=$B/LOADER dev disk size n
+	[ -f "$new" ] || return 0
+	dev=$(findfs LABEL=BOOT 2>/dev/null) || return 0
+	disk=/dev/$(basename "$(readlink -f "/sys/class/block/${dev##*/}/..")")
+	size=$(stat -c %s "$new")
+	n=$(( (size + 511) / 512 ))
+	if [ ! -b "$disk" ] || [ $((size % 512)) -ne 0 ] ||
+		[ $((LOADER_SECTOR + n)) -ge $(cat /sys/class/block/${dev##*/}/start) ]; then
+		log "loader: LOADER does not fit in front of BOOT on $disk, left alone"
+		rm -f "$new"; sync
+		return 0
+	fi
+	dd if="$new" bs=512 count=8 of=/loader.hdr 2>/dev/null
+	if ! dd if="$disk" bs=512 skip=$LOADER_SECTOR count=8 2>/dev/null | cmp -s - /loader.hdr; then
+		log "loader: the loader on $disk is not one of ours (TPL header differs), left alone"
+		rm -f "$new"; sync
+		return 0
+	fi
+	if dd if="$disk" bs=512 skip=$LOADER_SECTOR count=$n 2>/dev/null | cmp -s - "$new"; then
+		log "loader: up to date"
+		rm -f "$new"; sync
+		return 0
+	fi
+	log "loader: writing the new loader ($size bytes) to $disk ..."
+	printf '\033[2J\033[H\n   Updating the bootloader, do not power off...\n' | tty1
+	dd if="$new" of="$disk" bs=512 seek=$LOADER_SECTOR conv=fsync 2>> $LOG
+	sync
+	blockdev --flushbufs "$disk" 2>/dev/null
+	if dd if="$disk" bs=512 skip=$LOADER_SECTOR count=$n 2>/dev/null | cmp -s - "$new"; then
+		log "loader: written and checked"
+		rm -f "$new"; sync
+		printf '   Done.\n' | tty1
+	else
+		log "loader: FAILED: what was read back differs (LOADER kept, retried at the next boot)"
+		printf '   FAILED: the card may need the full image written again.\n' | tty1
+		sleep 5
+	fi
+}
+
+# --------------------------------------------------------------------------
 charge_screen() {
 	# Power key: short press = screen off/on (on again restarts the
 	#            animation), long press (~1.5 s) = boot.
@@ -1001,6 +1051,8 @@ esac
 # Board: a candidate being tried (r36s.boardtry), else log it and, with
 # board=auto, recognise it
 mount_boot quiet
+# A new loader from the update zip (BOOT:/LOADER), before anything else
+loader_update
 if [ -n "$BOARD_TRY" ]; then
 	board_try
 else

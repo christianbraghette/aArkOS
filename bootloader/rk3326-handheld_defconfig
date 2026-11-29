@@ -36,9 +36,9 @@ CONFIG_BOOTSTD_BOOTCOMMAND=y
 #   board=<family>    dtbs/rk3326-r36s-<family>.dtb (auto or unset, or the
 #                     file missing: dtbs/rk3326-r36s-clone.dtb, the
 #                     default family)
-#   variant=<name>    + overlays/variants/<family>-<name>.dtbo
-#   panel=<name>      + overlays/panels/<name>.dtbo (auto/search/unset:
-#                     overlays/mipi-panel.dtbo)
+#   variant=<name>    + dtbs/variants/<family>-<name>.dtbo
+#   panel=<name>      + dtbs/overlays/<name>.dtbo (auto/search/unset:
+#                     dtbs/mipi-panel.dtbo)
 # An overlay that fails to apply reloads the board tree without it. The
 # firmware passes the resulting tree on to the system it boots.
 # Boot LED: the blue one of the clone and Soysauce boards (gpio0 PA0) is
@@ -50,7 +50,7 @@ CONFIG_BOOTSTD_BOOTCOMMAND=y
 # keeps the order). Never otherwise: on the clone boards (ADC ~510) that
 # pin is the L3 button.
 # extlinux.conf only as a fallback.
-CONFIG_BOOTCOMMAND="led r36s:blue on; for d in 1 0; do if load mmc ${d}:1 ${kernel_addr_r} FIRMWARE; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:1 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb dtbs/rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb dtbs/rk3326-r36s-${board}.dtb; fi; if load mmc ${d}:1 ${fdt_addr_r} ${dtb}; then setenv dtbok 1; else setenv dtb dtbs/rk3326-r36s-clone.dtb; setenv variant; load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && load mmc ${d}:1 ${fdtoverlay_addr_r} overlays/variants/${board}-${variant}.dtbo; then fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; setenv ovl overlays/mipi-panel.dtbo; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x; then setenv ovl overlays/panels/${panel}.dtbo; fi; if load mmc ${d}:1 ${fdtoverlay_addr_r} ${ovl} || load mmc ${d}:1 ${fdtoverlay_addr_r} overlays/mipi-panel.dtbo; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done; bootflow scan -lb"
+CONFIG_BOOTCOMMAND="led r36s:blue on; for d in 1 0; do if load mmc ${d}:1 ${kernel_addr_r} FIRMWARE; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:1 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb dtbs/rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb dtbs/rk3326-r36s-${board}.dtb; fi; if load mmc ${d}:1 ${fdt_addr_r} ${dtb}; then setenv dtbok 1; else setenv dtb dtbs/rk3326-r36s-clone.dtb; setenv variant; load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/variants/${board}-${variant}.dtbo; then fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; setenv ovl dtbs/mipi-panel.dtbo; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x; then setenv ovl dtbs/overlays/${panel}.dtbo; fi; if load mmc ${d}:1 ${fdtoverlay_addr_r} ${ovl} || load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/mipi-panel.dtbo; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done; bootflow scan -lb"
 CONFIG_DISTRO_DEFAULTS=y
 # CONFIG_ANDROID_BOOT_IMAGE is not set
 CONFIG_FIT=y
