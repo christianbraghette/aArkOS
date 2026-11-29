@@ -1,0 +1,5 @@
+parallel-n64-cpucore = "dynamic_recompiler"
+parallel-n64-gfxplugin = "rice"
+parallel-n64-rspplugin = "hle"
+parallel-n64-screensize = "320x240"
+parallel-n64-framerate = "original"

@@ -26,6 +26,14 @@ export QT_QPA_PLATFORM=offscreen
 export MESA_NO_ERROR=1
 mountpoint -q /boot && mkdir -p /boot/logs || log=/tmp/retroarch.log
 [ -f "$cfg" ] || { mkdir -p "${cfg%/*}" && cp /usr/share/r36s/retroarch.cfg "$cfg"; }
+# Default core options (rootfs/core-options): only for a core that has none
+# yet, so what the user picks in Core Options stays
+for d in /usr/share/r36s/core-options/*/; do
+	[ -d "$d" ] || continue
+	n=${d%/}; n=${n##*/}
+	[ -e "${cfg%/*}/config/$n/$n.opt" ] ||
+		{ mkdir -p "${cfg%/*}/config/$n" && cp "$d$n.opt" "${cfg%/*}/config/$n/"; }
+done
 echo "=== RetroArch started $(date '+%Y-%m-%d %H:%M:%S') ($(cut -d' ' -f1 /proc/uptime) s after Alpine's kernel)" >> "$log"
 [ $# -gt 0 ] && set -- -L "/usr/lib/libretro/${1}_libretro.so" "$2"
 # The display's real refresh rate, from the panel's default mode in the

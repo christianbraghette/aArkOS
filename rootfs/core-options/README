@@ -1,0 +1,8 @@
+Default core options of aArkOS, one folder per core as RetroArch keeps them
+(~/.config/retroarch/config/<core name>/<core name>.opt). rootfs/run-core
+copies a core's file there only when it is missing (first start of that
+core): afterwards the user's choices in Quick Menu -> Core Options stay.
+
+ParaLLEl N64: Rice video, HLE RSP, 320x240, dynamic recompiler, original
+frame rate. Glide64 at 640x480 (the core's default) lagged with broken
+sound on the R36S; with these settings Mario Kart 64 is very playable.

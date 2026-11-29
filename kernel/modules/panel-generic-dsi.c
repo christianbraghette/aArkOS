@@ -740,6 +740,43 @@ static unsigned int panel_simple_get_timings_modes(struct generic_panel *ctx,
 	return 0;
 }
 
+/*
+ * A 50 Hz mode for PAL games, next to the default one: the same pixel clock
+ * and lines, with a longer vertical front porch (more blank lines after the
+ * picture), as the factory firmwares of other handhelds do. RetroArch's
+ * "Automatic Refresh Rate Switch" picks it when the core runs at 50 fps
+ * (the DRM context takes the connector mode closest to the wanted rate).
+ * Not preferred: Home and the boot keep the default mode.
+ */
+static void generic_panel_add_50hz(struct generic_panel *ctx,
+                struct drm_connector *connector,
+                const struct drm_display_mode *def)
+{
+    struct drm_display_mode *mode;
+    int vtotal, extra;
+
+    if (drm_mode_vrefresh(def) < 55 || !def->htotal)
+        return;
+    vtotal = DIV_ROUND_CLOSEST(def->clock * 1000, def->htotal * 50);
+    extra = vtotal - def->vtotal;
+    if (extra <= 0)
+        return;
+
+    mode = drm_mode_duplicate(connector->dev, def);
+    if (!mode)
+        return;
+    mode->vsync_start += extra;
+    mode->vsync_end += extra;
+    mode->vtotal = vtotal;
+    mode->type = DRM_MODE_TYPE_DRIVER;
+    drm_mode_set_name(mode);
+    drm_mode_probed_add(connector, mode);
+    dev_info_once(ctx->dev, "50 Hz mode: vtotal %d (+%d lines), %d.%03d Hz\n",
+                  vtotal, extra,
+                  (int)(def->clock * 1000LL / (def->htotal * vtotal)),
+                  (int)(def->clock * 1000000LL / (def->htotal * vtotal) % 1000));
+}
+
 static int generic_panel_get_modes(struct drm_panel *panel,
                 struct drm_connector *connector)
 {
@@ -793,6 +830,9 @@ static int generic_panel_get_modes(struct drm_panel *panel,
         if (genmode->is_default && !ctx->num_timings) { mode->type |= DRM_MODE_TYPE_PREFERRED; };
 
         drm_mode_probed_add(connector, mode);
+
+        if (genmode->is_default)
+            generic_panel_add_50hz(ctx, connector, mode);
 
         genmode = genmode->prev;
     }

@@ -381,6 +381,10 @@ stage_rootfs() {
 	# settings aArkOS relies on (applied at every start, --appendconfig)
 	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$HERE/rootfs/retroarch-aarkos.cfg" \
 		"$R/usr/share/r36s/"
+	# Default core options (rootfs/core-options/README), copied by run-core
+	rm -rf "$R/usr/share/r36s/core-options"
+	cp -r "$HERE/rootfs/core-options" "$R/usr/share/r36s/core-options"
+	rm -f "$R/usr/share/r36s/core-options/README"
 	# The sound card's mixer: dmix at 44100 Hz (see rootfs/asound.conf)
 	install -m 0644 "$HERE/rootfs/asound.conf" "$R/etc/asound.conf"
 	# aArkOS theme of RetroArch's menu (RGUI): colours from the theme file
