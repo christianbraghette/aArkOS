@@ -1,6 +1,7 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Christian Braghette# R36S: the data partition (ROOT, ext4: /data) and EASYROMS (exFAT, /roms)
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# R36S: the data partition (ROOT, ext4: /data) and EASYROMS (exFAT, /roms)
 # clean at power off and reboot. ROOT holds the overlay's upper layer, so
 # it can only go read-only after / (the overlay) did: OpenRC's mount-ro
 # tries /data first and fails (busy), and the next boot had to replay

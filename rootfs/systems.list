@@ -1,4 +1,5 @@
-# SPDX-FileCopyrightText: 2026 Christian Braghette# aArkOS systems: ROM folder (/roms/<folder> on EASYROMS) | system name
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# aArkOS systems: ROM folder (/roms/<folder> on EASYROMS) | system name
 # libretro database name (thumbnails: thumbnails/<database>/Named_Boxarts/) |
 # file extensions | RetroArch core (/usr/lib/libretro/<core>_libretro.so).
 # Read by aarkos-home (its lists; the name after the first " - " is shown)

@@ -1,4 +1,5 @@
-# SPDX-FileCopyrightText: 2026 Christian Braghette# Out-of-tree modules for the R36S that Alpine's linux-stable does not ship
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# Out-of-tree modules for the R36S that Alpine's linux-stable does not ship
 # (or ships without the fixes the R36S needs).
 # The in-tree sources are fetched by build.sh for the exact kernel version.
 obj-m += panel-generic-dsi.o	# ArchR/ROCKNIX generic MIPI-DSI panel driver

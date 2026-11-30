@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Christian Braghette//! The programs on tty1: pausing them while the menu is open, finding the
+// SPDX-FileCopyrightText: 2026 Christian Braghette
+//! The programs on tty1: pausing them while the menu is open, finding the
 //! game (RetroArch with a core loaded), watching it quit.
 
 use std::time::{Duration, Instant};

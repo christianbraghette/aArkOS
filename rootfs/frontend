@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Christian Braghette# aArkOS frontend on tty1, started by /etc/inittab (respawned when it exits).
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# aArkOS frontend on tty1, started by /etc/inittab (respawned when it exits).
 # An empty file named "no-frontend" on the BOOT (FAT) partition gives the
 # console login back instead.
 #

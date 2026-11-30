@@ -1,4 +1,5 @@
-SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-3.0-or-later
 
 Mupen64Plus-Next (libretro N64 core) for aArkOS: parked. build.sh builds it
 only with MUPEN=1 (OpenGL ES 3, new_dynarec, no ParaLLEl RDP/RSP); the N64

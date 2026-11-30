@@ -1,7 +1,8 @@
 aArkOS: RetroArch restores the original refresh rate after the core is
 unloaded, not at the start of retroarch_main_quit().
 
-SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-3.0-or-later
 
 With Automatic Refresh Rate Switch a PAL game runs at 50 Hz; on quit
 retroarch_main_quit() restored 60 Hz first. On KMS the display server does

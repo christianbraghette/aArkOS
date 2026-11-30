@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Christian Braghette# aArkOS: start RetroArch with a game and its core, or without a game (its
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# aArkOS: start RetroArch with a game and its core, or without a game (its
 # own menu: Home -> Advanced). The frontend runs it, stdin = command FIFO.
 # Usage: run-core <core> <rom>   (core = /usr/lib/libretro/<core>_libretro.so)
 #        run-core                (RetroArch's menu, no game)
