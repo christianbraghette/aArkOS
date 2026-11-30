@@ -1,7 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-# R36S initramfs init
+# SPDX-FileCopyrightText: 2026 Christian Braghette# R36S initramfs init
 #
 #   p1 FAT   "BOOT"       firmware, kernel, initramfs, dtb, extlinux,
 #                         rootfs.squashfs, logs/

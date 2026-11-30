@@ -1,7 +1,6 @@
 aArkOS: the PX30/RK3326 DDR monitor (DFI) in rockchip-dfi, for px30-ddr.
 
-SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-SPDX-License-Identifier: GPL-2.0-only
+SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-2.0-only
 
 --- a/rockchip-dfi.c
 +++ b/rockchip-dfi.c

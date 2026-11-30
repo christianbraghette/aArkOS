@@ -1,8 +1,7 @@
 aArkOS: GLideN64 fills the window with the active video area (Overscan
 disabled).
 
-SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-3.0-or-later
 
 GLideN64 places the picture where the N64's VI puts it inside a whole TV
 frame: 288 lines on PAL, 240 on NTSC, with the blanking margins left and

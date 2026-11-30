@@ -1,7 +1,6 @@
 aArkOS: GLideN64 survives a GL context reset before the plugin started.
 
-SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-3.0-or-later
 
 RetroArch's Automatic Refresh Rate Switch moves the display to 50 Hz as
 soon as a PAL game is loaded, and starts its video driver again for it:

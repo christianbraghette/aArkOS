@@ -2,8 +2,7 @@ aArkOS: the Rockchip display driver changes the refresh rate (the panel's
 50 Hz mode, a longer vertical blank) on the vertical blank, without a
 modeset, so the panel does not blink.
 
-SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-SPDX-License-Identifier: GPL-2.0-only
+SPDX-FileCopyrightText: 2026 Christian BraghetteSPDX-License-Identifier: GPL-2.0-only
 
 --- a/dw-mipi-dsi-rockchip.c
 +++ b/dw-mipi-dsi-rockchip.c

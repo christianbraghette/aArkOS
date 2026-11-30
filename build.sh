@@ -1,7 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-# aArkOS: build a bootable Alpine Linux (edge, linux-stable) SD image for the R36S.
+# SPDX-FileCopyrightText: 2026 Christian Braghette# aArkOS: build a bootable Alpine Linux (edge, linux-stable) SD image for the R36S.
 #
 # Run as root on Debian/Ubuntu (WSL works):  bash build.sh [stage...]
 # Stages: uboot rootfs modules firmware image   (default: all, in that order)

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-//! r36s-sysmenu: the aArkOS system menu daemon, drawn over whatever is on
+// SPDX-FileCopyrightText: 2026 Christian Braghette//! r36s-sysmenu: the aArkOS system menu daemon, drawn over whatever is on
 //! screen (docs/plan-phase2.md, docs/plan-phase3.md).
 //!
 //!   FN (press and release)       quick menu (Home) or game menu (a game)

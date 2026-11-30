@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-/*
+// SPDX-FileCopyrightText: 2026 Christian Braghette/*
  * aArkOS: the PX30/RK3326 DDR rate through Rockchip's BL31: set at boot, and
  * then, with a range, scaled with the memory traffic (devfreq).
  *

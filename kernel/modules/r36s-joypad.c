@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
-/*
+// SPDX-FileCopyrightText: 2026 Christian Braghette/*
  * aArkOS: the R36S controls as one gamepad, "R36S Gamepad": the buttons
  * (GPIOs), the analog sticks (IIO channels, behind the io-channel-mux of the
  * device tree) and the rumble motor (PWM).
