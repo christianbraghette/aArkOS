@@ -15,13 +15,15 @@
 //!
 //! Launching (contract C2, docs/plan-home-ui.md): Home writes one line to
 //! /run/r36s/launch and exits with 0; the frontend runs it and then starts
-//! Home again, which reopens where it was (home.state).
+//! Home again, which reopens where it was (home.state). A game, or a
+//! plugin's own program (its `run` reply, Request::Run).
 //!
 //! Signals (docs/plan-phase2.md):
 //!   SIGUSR1  the settings changed (C8): read the menu sounds setting again
 //!            and redraw
-//!   SIGUSR2  the daemon wrote "retroarch" to /run/r36s/launch: exit 0
-//!            without writing it (C9)
+//!   SIGUSR2  the daemon wrote /run/r36s/launch ("retroarch", or a
+//!            plugin's program from Settings): exit 0 without writing it
+//!            (C9)
 //!
 //!   aarkos-home                               the home screen
 //!   aarkos-home --preview <out.ppm> [keys]    no display, no buttons: the
@@ -52,7 +54,7 @@ use ui::input::{self, Event, Input};
 use ui::kms::Output;
 use ui::log::log;
 use ui::pocket::page::{Key, Place, Ui};
-use ui::pocket::registry::Registry;
+use ui::pocket::registry::{Registry, Request};
 use ui::pocket::parts::Status;
 use ui::pocket::sound::{Sound, Sounds};
 use ui::pocket::{self, paint};
@@ -117,8 +119,10 @@ fn start(cfg: Config, sounds: Sounds) -> (Rc<Shared>, Ui<HomeAction>) {
 }
 
 fn describe(l: &Launch) -> String {
-    let Launch::Game { core, rom } = l;
-    format!("game {} ({core})", rom.display())
+    match l {
+        Launch::Game { core, rom } => format!("game {} ({core})", rom.display()),
+        Launch::Program(argv) => format!("program {}", argv.join(" ")),
+    }
 }
 
 /// Remember where we are (home.state); not fatal: Home just starts at the
@@ -181,7 +185,7 @@ fn run() -> i32 {
         if RETROARCH.swap(false, Ordering::SeqCst) {
             // the daemon has written the launch file: just leave
             save_position(&sh, &ui);
-            log(STAGE, "RetroArch requested by the system menu, exiting");
+            log(STAGE, "the system menu wrote the launch file, exiting");
             return 0;
         }
         if RELOAD.swap(false, Ordering::SeqCst) {
@@ -220,14 +224,18 @@ fn run() -> i32 {
                 let Some(key) = Key::from_code(k) else { continue };
                 let (redraw, act) = ui.key(key);
                 dirty |= redraw;
-                if let Some(HomeAction::Request(r)) = &act {
-                    // a plugin starting a program needs a launch contract
-                    // of its own with the frontend: not there yet
-                    log(STAGE, &format!("plugin request not handled: {r:?}"));
-                    ui.toast("Not possible from here yet", SUNSET);
-                    ui.play(Sound::Error);
-                    dirty = true;
-                }
+                let act = match act {
+                    // a plugin's program: the frontend runs it as a game
+                    Some(HomeAction::Request(Request::Run(argv))) => Some(HomeAction::Launch(Launch::Program(argv))),
+                    Some(HomeAction::Request(r)) => {
+                        log(STAGE, &format!("plugin request not handled: {r:?}"));
+                        ui.toast("Not possible from here yet", SUNSET);
+                        ui.play(Sound::Error);
+                        dirty = true;
+                        None
+                    }
+                    a => a,
+                };
                 if let Some(HomeAction::Launch(l)) = act {
                     match launch(&sh, &ui, &l) {
                         Ok(()) => {
@@ -253,7 +261,12 @@ fn preview(path: &str, keys: &str) -> Result<(), String> {
     let (_sh, mut ui) = start(Config::from_env(), Sounds::new(false));
     for k in keys.split(',').filter(|k| !k.trim().is_empty()) {
         let key = Key::from_name(&k.trim().to_ascii_lowercase()).ok_or_else(|| format!("unknown key \"{k}\""))?;
-        if let (_, Some(HomeAction::Launch(l))) = ui.key(key) {
+        let l = match ui.key(key).1 {
+            Some(HomeAction::Launch(l)) => Some(l),
+            Some(HomeAction::Request(Request::Run(argv))) => Some(Launch::Program(argv)),
+            _ => None,
+        };
+        if let Some(l) = l {
             let line = l.line().unwrap_or_default();
             println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
         }

@@ -4,7 +4,8 @@
 //! - `<home dir>/recents` (read only): `<core>\t<rom path>` per line, the
 //!   most recent first, written by the frontend before it starts a game;
 //! - `<run dir>/launch` (written, then Home exits): one line,
-//!   `game\t<core>\t<rom path>` (Home writes only games);
+//!   `game\t<core>\t<rom path>`, or `program\t<path>[\t<arg>...]` (a
+//!   plugin's own program, rootfs/frontend);
 //! - `<home dir>/home.state`: where Home was (format below).
 
 use std::ffi::OsString;
@@ -13,30 +14,33 @@ use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// What the frontend runs once Home has exited. Home only starts games:
-/// `retroarch` is written by the system menu daemon (contract C9), and the
-/// Tools scripts have no entry any more (their jobs are in the FN menu and
-/// Settings).
+/// What the frontend runs once Home has exited: games, and plugins' own
+/// programs. `retroarch` is written by the system menu daemon (contract
+/// C9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launch {
     /// `run-core <core> <rom>`
     Game { core: String, rom: PathBuf },
+    /// a plugin's program (Request::Run): its absolute path, then its
+    /// arguments
+    Program(Vec<String>),
 }
 
 impl Launch {
-    /// The line of /run/r36s/launch, without the newline; None if a path
-    /// would break the format (a tab or a newline in it)
+    /// The line of /run/r36s/launch, without the newline; None if a field
+    /// would break the format (a tab or a newline in it, an empty one)
     pub fn line(&self) -> Option<Vec<u8>> {
-        let Launch::Game { core, rom } = self;
-        let mut out = b"game\t".to_vec();
-        out.extend_from_slice(core.as_bytes());
-        out.push(b'\t');
-        let p = rom.as_os_str().as_bytes();
-        if p.iter().any(|&b| b == b'\t' || b == b'\n') || out.contains(&b'\n') {
+        let fields: Vec<&[u8]> = match self {
+            Launch::Game { core, rom } => vec![b"game", core.as_bytes(), rom.as_os_str().as_bytes()],
+            Launch::Program(argv) if !argv.is_empty() => {
+                std::iter::once(&b"program"[..]).chain(argv.iter().map(|a| a.as_bytes())).collect()
+            }
+            Launch::Program(_) => return None,
+        };
+        if fields.iter().any(|f| f.is_empty() || f.iter().any(|&b| b == b'\t' || b == b'\n')) {
             return None;
         }
-        out.extend_from_slice(p);
-        Some(out)
+        Some(fields.join(&b'\t'))
     }
 }
 
@@ -152,5 +156,8 @@ mod tests {
         assert_eq!(g.line().as_deref(), Some(&b"game\tmgba\t/roms/gba/A B.gba"[..]));
         let bad = Launch::Game { core: "mgba".into(), rom: "/roms/a\tb.gba".into() };
         assert_eq!(bad.line(), None);
+        let p = Launch::Program(vec!["/roms/plugins/w/bin/scan".into(), "-a".into()]);
+        assert_eq!(p.line().as_deref(), Some(&b"program\t/roms/plugins/w/bin/scan\t-a"[..]));
+        assert_eq!(Launch::Program(vec![]).line(), None);
     }
 }

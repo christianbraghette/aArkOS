@@ -107,6 +107,9 @@ pub enum After {
     MenuToggle,
     /// RetroArch without a game (RetroArch settings over Home, C9)
     RetroArch,
+    /// a plugin's program (Request::Run, over Home only): the frontend runs
+    /// it, as for RetroArch
+    Program(Vec<String>),
     /// a shell command (power off, reboot): the game quits first
     Run(&'static str),
 }
@@ -468,11 +471,11 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
         }
         (After::RetroArch, _) => {
             log::log(STAGE, "menu closed: RetroArch settings");
-            match std::fs::write(LAUNCH, "retroarch\n") {
-                Ok(()) if procs::signal_home(libc::SIGUSR2) => {}
-                Ok(()) => log::log(STAGE, "Home is not running"),
-                Err(e) => log::log(STAGE, &format!("{LAUNCH}: {e}")),
-            }
+            hand_to_frontend("retroarch\n".into());
+        }
+        (After::Program(argv), _) => {
+            log::log(STAGE, &format!("menu closed: program {}", argv.join(" ")));
+            hand_to_frontend(format!("program\t{}\n", argv.join("\t")));
         }
         (After::Run(cmd), game) => {
             log::log(STAGE, &format!("menu closed: {cmd}"));
@@ -506,6 +509,16 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
         }
         // game entries exist only with a game
         (_, None) => log::log(STAGE, "menu closed"),
+    }
+}
+
+/// Write the launch line for the frontend and make Home exit (C9): the
+/// frontend then runs it
+fn hand_to_frontend(line: String) {
+    match std::fs::write(LAUNCH, line) {
+        Ok(()) if procs::signal_home(libc::SIGUSR2) => {}
+        Ok(()) => log::log(STAGE, "Home is not running"),
+        Err(e) => log::log(STAGE, &format!("{LAUNCH}: {e}")),
     }
 }
 

@@ -137,7 +137,10 @@ pub enum Reply {
     /// open one of your pages
     Open(Open),
     Close,
-    /// start a program (needs the "run" permission)
+    /// start one of your own programs (needs the "run" permission): a path
+    /// relative to your folder ("bin/scan"), then its arguments, none empty
+    /// or with a tab or a newline. Home closes, the program gets the
+    /// screen, Home comes back when it exits. Not during a game.
     Run(Vec<String>),
 }
 

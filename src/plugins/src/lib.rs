@@ -46,6 +46,28 @@ fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("AARKOS_PLUGIN_DATA").unwrap_or_else(|_| DATA.into()))
 }
 
+/// A plugin's `{"run":[program, args..]}` as the command for
+/// `Request::Run`: the program is a file of its own folder (a relative
+/// path, no "..") and becomes absolute; nothing can hold a tab or a newline
+/// (the launch line, C2) or be empty
+fn program(folder: &Path, mut args: Vec<String>) -> Result<Vec<String>, String> {
+    let rel = args.first().ok_or("no program")?;
+    let p = Path::new(rel);
+    let inside = p.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if rel.is_empty() || !inside {
+        return Err(format!("\"{rel}\" is not a file of the plugin's folder"));
+    }
+    if args.iter().any(|a| a.is_empty() || a.contains(['\t', '\n'])) {
+        return Err("an empty argument, or a tab or a newline in one".into());
+    }
+    let full = folder.join(p);
+    if !full.is_file() {
+        return Err(format!("no program \"{rel}\""));
+    }
+    args[0] = full.to_str().ok_or("not a UTF-8 path")?.to_string();
+    Ok(args)
+}
+
 /// The icons of a plugin's icons.txt ("icon <name>", then 24 rows)
 fn load_icons(p: &Path) -> HashMap<String, Rc<Pixmap>> {
     let Ok(text) = std::fs::read_to_string(p) else { return HashMap::new() };
@@ -236,9 +258,13 @@ impl Provider for Plugin {
                     wire::Layout::Grid => page::Layout::Grid { cols: 3 },
                 },
             }),
-            Ok(wire::Reply::Run(args)) if self.manifest.may(Permission::Run) && !args.is_empty() => {
-                Reply::Request(Request::Run(args))
-            }
+            Ok(wire::Reply::Run(args)) if self.manifest.may(Permission::Run) => match program(&self.folder, args) {
+                Ok(cmd) => Reply::Request(Request::Run(cmd)),
+                Err(e) => {
+                    log("plugin", &format!("{name}: run: {e}"));
+                    Reply::Error(format!("Plugin {name}: {e}"))
+                }
+            },
             Ok(wire::Reply::Run(_)) => Reply::Error(format!("Plugin {name} may not start programs")),
             Err(e) => {
                 self.fail(&format!("reply: {e}"));
@@ -317,6 +343,21 @@ mod tests {
         assert_eq!(r, Reply::Error("Plugin t stopped".into()));
         assert!(p.failed.is_some());
         assert!(p.items("settings").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn programs_only_from_its_own_folder() {
+        let d = std::env::temp_dir().join(format!("aarkos-plugin-run-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        std::fs::write(d.join("bin/scan"), "#!/bin/sh\n").unwrap();
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let full = d.join("bin/scan").to_str().unwrap().to_string();
+        assert_eq!(program(&d, s(&["bin/scan", "-a"])), Ok(vec![full, "-a".into()]));
+        for bad in [&["../x"][..], &["/bin/sh"], &["bin/../bin/scan"], &["bin/none"], &[], &["bin/scan", ""], &["bin/scan", "a\tb"]]
+        {
+            assert!(program(&d, s(bad)).is_err(), "{bad:?}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

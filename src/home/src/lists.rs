@@ -65,7 +65,7 @@ impl Entry {
     pub fn rom(&self) -> Option<&Path> {
         match &self.action {
             Action::Launch(Launch::Game { rom, .. }) => Some(rom),
-            Action::Open(_) => None,
+            Action::Launch(Launch::Program(_)) | Action::Open(_) => None,
         }
     }
 }

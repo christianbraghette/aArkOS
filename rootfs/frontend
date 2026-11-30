@@ -13,6 +13,11 @@
 #   retroarch                  RetroArch's own menu, no game (Settings ›
 #                              Emulation › RetroArch settings: written by
 #                              r36s-sysmenu, which then makes Home exit)
+#   program<TAB><path>[<TAB><arg>...]
+#                              a plugin's own program (a plugin with the
+#                              "run" permission, from Home or from Settings
+#                              over Home): only a file inside a plugin's
+#                              folder, EASYROMS:/plugins/<name>/
 # No file: Home crashed; it starts again.
 # RetroArch's stdin is a FIFO (/run/r36s/retroarch.cmd, stdin_cmd_enable):
 # the system menu (r36s-sysmenu) sends it commands (QUIT, MENU_TOGGLE, ...).
@@ -64,6 +69,8 @@ HOMELOG=$RUN/home.log		# Home's output (this run only; its last line is logged o
 LEASE=/usr/bin/aarkos-lease-run
 [ -x $LEASE ] || LEASE=
 RECENTS=$HOME/.config/aarkos/recents
+PLUGINS=/roms/plugins
+PROGLOG=$RUN/program.log	# a plugin program's output (the last one only)
 mkdir -p $RUN "${RECENTS%/*}"
 # This shell's own messages (such as "Segmentation fault" when a game
 # crashes) to a file, not to tty1: fbcon showed them over the splash at
@@ -162,6 +169,38 @@ while :; do
 		rc=$?
 		stopping && going_down
 		$LOG frontend "RetroArch menu closed (exit code $rc)"
+		;;
+	program)
+		# Home and the plugin host checked it already; again here, on the
+		# real path (no link out of the folder): a file of
+		# $PLUGINS/<name>/, executable. $b: its arguments, tab-separated.
+		prog=$(realpath "$a" 2>/dev/null)
+		case "$prog" in
+		"$PLUGINS"/?*/?*) ;;
+		*)
+			$LOG frontend "cannot start \"$a\": not a plugin's program"
+			continue
+			;;
+		esac
+		if [ ! -f "$prog" ] || [ ! -x "$prog" ]; then
+			$LOG frontend "cannot start \"$prog\": not an executable file"
+			continue
+		fi
+		plugin=${prog#"$PLUGINS"/}
+		$LOG frontend "program ${prog##*/} (plugin ${plugin%%/*})"
+		start=$(uptime_s)
+		sync
+		# in its folder, the display handed over as for a game
+		(
+			cd "${prog%/*}" || exit 1
+			set -f
+			IFS=$TAB
+			# shellcheck disable=SC2086 # the arguments are split on tabs
+			exec $LEASE "$prog" $b
+		) </dev/null >$PROGLOG 2>&1
+		rc=$?
+		stopping && going_down
+		$LOG frontend "program closed after $(($(uptime_s) - start)) s (exit code $rc)$([ $rc -ne 0 ] && echo ": $(tail -n 1 $PROGLOG 2>/dev/null)")"
 		;;
 	'')
 		# Home quit without a choice (a crash?): start it again, unless it

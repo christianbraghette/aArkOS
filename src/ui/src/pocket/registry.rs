@@ -73,7 +73,9 @@ pub enum Reply {
 /// manifest says what it may ask)
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
-    /// run a program with these arguments (the screen is handed over)
+    /// run a program (an absolute path, then its arguments; none empty or
+    /// with a tab or a newline): the screen is handed over, Home comes back
+    /// when it exits. Only plugins ask it (their own programs).
     Run(Vec<String>),
     /// close the menu, back to the game or Home
     CloseMenu,

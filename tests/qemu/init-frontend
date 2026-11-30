@@ -26,6 +26,9 @@
 #   recents: most recent first, no duplicates, at most 20 lines
 #   advanced: "retroarch" -> retroarch without -L; QUIT -> Home again
 #   crash: Home exits 1 without a launch file -> Home starts again
+#   program: "program<TAB>/roms/plugins/demo/bin/prog<TAB>one<TAB>two words"
+#     -> run in its folder with those two arguments, then Home again; a
+#     program outside /roms/plugins/<name>/, or a link out of it, is not run
 # Checks (real Home): started by the frontend; A, A (Recents, first entry)
 #   starts the most recent game; Quit game -> the real Home again.
 # Frames: frontend-advanced, frontend-home, frontend-game-menu,
@@ -143,6 +146,27 @@ check "advanced: back to Home" 'home_runs 6'
 # --- Home crashes
 order crash
 check "crash: Home started again" 'home_runs 7'
+
+# --- a plugin's program (Request::Run)
+PROG=/roms/plugins/demo/bin/prog
+mkdir -p ${PROG%/*}
+for p in $PROG /tmp/outside; do
+	cat > $p <<-EOF
+	#!/bin/sh
+	{ pwd; for a in "\$@"; do echo "\$a"; done; } > /tmp/ran-${p##*/}
+	EOF
+	chmod 755 $p
+done
+ln -sf /tmp/outside /roms/plugins/demo/bin/link
+order "program$TAB$PROG${TAB}one${TAB}two words"
+check "program: run in its folder with its arguments" \
+	"wait_for '[ -s /tmp/ran-prog ]' 10 && [ \"\$(tr '\n' '|' < /tmp/ran-prog)\" = '${PROG%/*}|one|two words|' ]"
+check "program: back to Home" 'home_runs 8'
+order "program$TAB/tmp/outside"
+home_runs 9
+order "program$TAB/roms/plugins/demo/bin/link"
+check "program: one outside the plugins' folders is not run" \
+	'home_runs 10 && [ ! -e /tmp/ran-outside ]'
 
 # --- the real Home
 if [ -x $REAL ]; then

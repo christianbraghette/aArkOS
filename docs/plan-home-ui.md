@@ -106,7 +106,10 @@ con GPLv3 (MIT/Apache/Zlib); `Cargo.lock` nel repo.
 
 - `game<TAB><core><TAB><percorso rom>`: il frontend avvia
   `run-core <core> <rom>` e al ritorno riavvia Home.
-- `tool<TAB><percorso script>`: eseguito su tty1 come oggi.
+- `program<TAB><percorso>[<TAB><argomento>...]`: il programma di un plugin
+  (permesso `run`), solo un file dentro `/roms/plugins/<nome>/` (il
+  frontend lo ricontrolla sul percorso reale); gira nella sua cartella con
+  il display ceduto come per un gioco, poi Home riparte.
 - `retroarch`: RetroArch senza gioco con il menu visibile ("Impostazioni
   avanzate" da Home).
 - File assente all'uscita = Home riavviata (crash): il frontend la riavvia,

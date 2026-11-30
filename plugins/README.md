@@ -34,10 +34,23 @@ slots = ["settings", "home"]    # where its items go
 | permission | gives |
 |------------|-------|
 | `store`    | its own saved values (`/var/lib/r36s/plugins/<name>`) |
-| `run`      | start a program (the screen is handed over, as for a game) |
+| `run`      | start one of its own programs (the screen is handed over, as for a game) |
 
 Slots: `settings`, `home`, `game-menu`, `tools`, `about`. Its own pages are
 the slots `<name>/<page>`; they need not be listed.
+
+## Programs
+
+A plugin with the `run` permission can start programs it carries in its
+folder: the reply `{"run": ["bin/scan", "--fast"]}` (in Rust:
+`Reply::Run`) starts `EASYROMS/plugins/<name>/bin/scan --fast`. Only files
+inside its own folder (a link out of it is refused), and only from Home
+or from Settings over Home, never during a game. Home closes, the program
+gets the screen (it draws itself, a 640x480 DRM display, and reads the
+buttons from `/dev/input`), its working directory is the program's
+folder, and Home comes back when it exits. It must be built for
+aarch64 Linux (static, or for Alpine's musl); its output goes to
+`/run/r36s/program.log`.
 
 ## Write one in Rust
 

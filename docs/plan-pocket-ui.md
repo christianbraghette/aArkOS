@@ -70,9 +70,13 @@ handed to `aplay` before Home exits (`Sounds::play_detached`).
       (a Settings tile with its own page, an entry on the home row) and the
       authors' guide `plugins/README.md`. Wired into Home (the home row)
       and the system menu (Settings).
-- [ ] `{"run":[..]}` from a plugin: needs its own launch contract with the
-      frontend; for now the menus answer "Not possible from here yet".
+- [x] `{"run":[..]}` from a plugin: a program of its own folder (relative
+      path, checked by the host and again by the frontend on the real
+      path). Launch line `program<TAB><path>[<TAB><arg>...]` (C2), written
+      by Home, or by r36s-sysmenu from Settings over Home (then SIGUSR2,
+      as for "retroarch"); refused during a game. QEMU: init-frontend.
 - [ ] `files` and `net` permissions.
+- [ ] The system menu over a plugin's program (FN), on the device.
 - [ ] On the device: the menus over a game on the overlay plane, the
       sounds through dmix while RetroArch is paused.
 
@@ -113,7 +117,7 @@ plugin's Settings page shows them):
 |------------|-------|
 | `store`    | its own key/value file (`/var/lib/r36s/plugins/<name>`) |
 | `files`    | read-only access to the games card (`/roms`) (later) |
-| `run`      | `Request::Run`: start a program (the screen is handed over, as for a game) (the host does not carry it out yet) |
+| `run`      | `Request::Run`: start a program of its own folder (the screen is handed over, as for a game; over Home only) |
 | `net`      | HTTP GET through the host (later) |
 
 **ABI** (one module = one `Provider` in the registry): JSON messages in
