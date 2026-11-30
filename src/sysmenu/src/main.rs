@@ -683,6 +683,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
                 battery: Some(76),
                 charging: false,
                 ram: Some((312, 981)),
+                swap: Some(0),
             };
             if let Some((h, x0, y0)) = perf::draw(&mut s, mode, &sample) {
                 let alpha = h.alpha.as_ref().expect("a transparent canvas");

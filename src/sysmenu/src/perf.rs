@@ -3,7 +3,8 @@
 //! while a game is on screen, read from the kernel once a second.
 //!
 //!   compact  one line: CPU MHz and load, GPU MHz, temperature, power
-//!   full     a box: also the memory (DDR) speed, the battery and RAM
+//!   full     a box: also the memory (DDR) speed, the battery, RAM and
+//!            the swap (zram) in use
 //!
 //! The CPU load is the share of all cores, then that of the busiest core
 //! ("25% max 98%": an emulator on one core shows 25% overall on four).
@@ -67,6 +68,8 @@ pub struct Sample {
     pub charging: bool,
     /// used and total, MB
     pub ram: Option<(i64, i64)>,
+    /// swap (zram) in use, MB
+    pub swap: Option<i64>,
 }
 
 /// Busy and total jiffies of a /proc/stat line ("cpu" or "cpuN")
@@ -147,17 +150,22 @@ impl Sampler {
                 s.watts = Some((ua.abs() as f64) * (uv as f64) / 1e12);
             }
         }
-        let (mut total, mut avail) = (None, None);
+        let (mut total, mut avail, mut swap_total, mut swap_free) = (None, None, None, None);
         for l in std::fs::read_to_string("/proc/meminfo").unwrap_or_default().lines() {
             let mut it = l.split_whitespace();
             match (it.next(), it.next().and_then(|v| v.parse::<i64>().ok())) {
                 (Some("MemTotal:"), Some(v)) => total = Some(v),
                 (Some("MemAvailable:"), Some(v)) => avail = Some(v),
+                (Some("SwapTotal:"), Some(v)) => swap_total = Some(v),
+                (Some("SwapFree:"), Some(v)) => swap_free = Some(v),
                 _ => {}
             }
         }
         if let (Some(t), Some(a)) = (total, avail) {
             s.ram = Some(((t - a.min(t)) / 1024, t / 1024));
+        }
+        if let (Some(t), Some(f)) = (swap_total, swap_free) {
+            s.swap = Some((t - f.min(t)) / 1024);
         }
         s
     }
@@ -198,7 +206,11 @@ pub fn lines(mode: PerfOverlay, s: &Sample) -> Vec<(String, u32)> {
                 LAVENDER,
             ),
             (
-                format!("RAM  {}", s.ram.map_or("-".into(), |(u, t)| format!("{u} / {t} MB"))),
+                format!(
+                    "RAM  {}  swap {}",
+                    s.ram.map_or("-".into(), |(u, t)| format!("{u} / {t} MB")),
+                    s.swap.map_or("-".into(), |v| format!("{v} MB"))
+                ),
                 LAVENDER,
             ),
         ],
@@ -226,6 +238,7 @@ pub fn draw(st: &mut Style, mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i3
         battery: Some(100),
         charging: true,
         ram: Some((8888, 8888)),
+        swap: Some(8888),
     };
     let wide = self::lines(mode, &widest);
     let w = lines
@@ -305,6 +318,7 @@ mod tests {
             battery: Some(76),
             charging: false,
             ram: Some((312, 981)),
+            swap: Some(0),
         }
     }
 
@@ -320,7 +334,7 @@ mod tests {
         let l: Vec<String> = lines(PerfOverlay::Full, &sample()).into_iter().map(|(t, _)| t).collect();
         assert_eq!(
             l,
-            ["CPU  1512 MHz 27% max 98%", "GPU  520 MHz", "DDR  528 MHz", "Temp 58 C", "Batt 76%  2.1 W", "RAM  312 / 981 MB"]
+            ["CPU  1512 MHz 27% max 98%", "GPU  520 MHz", "DDR  528 MHz", "Temp 58 C", "Batt 76%  2.1 W", "RAM  312 / 981 MB  swap 0 MB"]
         );
     }
 
