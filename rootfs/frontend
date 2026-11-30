@@ -17,7 +17,16 @@
 # RetroArch's stdin is a FIFO (/run/r36s/retroarch.cmd, stdin_cmd_enable):
 # the system menu (r36s-sysmenu) sends it commands (QUIT, MENU_TOGGLE, ...).
 export HOME=/root
-[ -e /boot/no-frontend ] && exec /sbin/getty 38400 tty1
+# tty1's cursor is off from the kernel command line
+# (vt.global_cursor_default=0): only the console login turns it on
+console_login() {
+	{
+		printf '\033[2J\033[H\033[?25h'
+		[ -n "$1" ] && echo "$1"
+	} > /dev/tty1
+	exec /sbin/getty 38400 tty1
+}
+[ -e /boot/no-frontend ] && console_login
 # DRM lease experiment (src/lease/lease-test): an empty file named
 # "lease-test" on BOOT runs it once, before Home takes the display
 if [ -e /boot/lease-test ] && [ -x /usr/libexec/r36s/lease-test/lease-test ]; then
@@ -72,7 +81,6 @@ exec 3<>$CMD
 TAB=$(printf '\t')
 
 uptime_s() { cut -d. -f1 /proc/uptime; }
-clear_tty() { printf '\033[2J\033[H\033[?25l' > /dev/tty1; }
 
 # recent <core> <rom>: the game at the top of the recents (one line per
 # game, "<core><TAB><rom>", at most 20), replaced in one step
@@ -166,9 +174,7 @@ while :; do
 		fi
 		if [ $quick -ge 3 ]; then
 			$LOG frontend "Home keeps quitting: console login instead"
-			clear_tty
-			echo "Home keeps quitting: see BOOT:/logs/boot.log" > /dev/tty1
-			exec /sbin/getty 38400 tty1
+			console_login "Home keeps quitting: see BOOT:/logs/boot.log"
 		fi
 		sleep 1
 		;;

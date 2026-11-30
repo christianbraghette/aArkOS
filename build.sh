@@ -485,7 +485,6 @@ stage_rootfs() {
 	no_umounts="/data:/boot:/media/root-ro"
 	EOF
 	install -m 0755 "$HERE/rootfs/logs.start" "$R/etc/local.d/90-logs.start"
-	install -m 0755 "$HERE/rootfs/splash-end.start" "$R/etc/local.d/99-splash-end.start"
 	printf 'auto lo\niface lo inet loopback\n' > "$R/etc/network/interfaces"
 	cp "$HERE/rootfs/modules" "$R/etc/modules"
 	mkdir -p "$R/etc/rc.conf.d"

@@ -17,8 +17,12 @@
 #   c7: "power" on /run/r36s/sysmenu.cmd opens the power menu; B closes
 #   power_key=menu: the daemon restarted with power_key=menu in the
 #     settings file: a short press opens the power menu, no suspend
-# Reboot and Power off are not pressed (they would end the boot).
-# Frames: power-menu, power-quick, power-c7.
+#   poweroff: Power off runs poweroff (a stub in /usr/sbin); no "console
+#     splash:" error; with the daemon stopped and the app killed (what
+#     OpenRC does) the kernel's console framebuffer is on screen: the
+#     splash (NIGHT: the harness has no splash.ppm), no cursor over it
+# Reboot is not pressed.
+# Frames: power-menu, power-quick, power-c7, power-poweroff.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
 #   - power menu rows: Sleep, Reboot, Power off, Cancel; it opens on Sleep
@@ -28,6 +32,7 @@
 #   - quick menu: Power is the 4th row (DOWN x3 from Brightness).
 . /test/lib.sh
 GO_CANCEL="$UP"
+GO_POWEROFF="$DOWN $DOWN"  # from Sleep
 QUICK_GO_POWER="$(repeat 3 $DOWN)"
 suspends() { nlines /tmp/suspend; }
 
@@ -138,5 +143,33 @@ fi
 close_menus $APP
 check "power_key=menu: the app runs at the end" '! paused $APP'
 
-dump /tmp/suspend $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log
+# --- Power off (a stub poweroff, first in PATH), then what OpenRC does:
+# the daemon stopped (TERM), the paused app killed: the last DRM file
+# closes and the kernel shows its console framebuffer again
+cat > /usr/sbin/poweroff <<'EOF'
+#!/bin/sh
+echo "poweroff $*" >> /tmp/poweroff
+EOF
+chmod 755 /usr/sbin/poweroff
+power_long; sleep 1
+if expect_menu "poweroff: the power menu opens" $APP; then
+	keys $GO_POWEROFF $A
+	wait_for '[ -s /tmp/poweroff ]' 10
+	check "poweroff: Power off runs poweroff" '[ -s /tmp/poweroff ]'
+	check "poweroff: the splash is in the console framebuffer, tty1 in graphics mode" \
+		'! grep -q "console splash:" /boot/logs/boot.log'
+	grep "console splash:" /boot/logs/boot.log | sed 's/^/INFO /'
+	kill $SYSMENU
+	wait_for '! alive $SYSMENU' 5 || kill -9 $SYSMENU
+	kill -9 $APP
+	sleep 1.5
+	grab poweroff
+	check "poweroff: the console framebuffer shows the splash (NIGHT here: >= 99 %, got $(night_share) %)" \
+		'[ $(night_share) -ge 99 ]'
+	sleep 1
+	check "poweroff: nothing drawn over it a second later (no cursor, got $(night_share) %)" \
+		'[ $(night_share) -ge 99 ]'
+fi
+
+dump /tmp/suspend /tmp/poweroff $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log
 finish

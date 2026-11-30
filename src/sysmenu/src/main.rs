@@ -41,6 +41,7 @@
 mod audio;
 mod clock;
 mod cmd;
+mod console;
 mod display;
 mod idle;
 mod menu;
@@ -561,9 +562,14 @@ pub fn splash() -> Option<Canvas> {
 /// tty1 paused, so Home doesn't sit frozen on screen while OpenRC stops
 /// the services. Nothing is resumed or restored: the system is going down.
 /// Lease mode: the lease is revoked and the splash put on the primary
-/// plane; borrow mode: the splash is drawn into Home's frame.
+/// plane; borrow mode: the splash is drawn into Home's frame. Either way
+/// also in the console's framebuffer, which the kernel shows once the last
+/// DRM file is closed, with tty1 in graphics mode (console.rs).
 fn show_splash(disp: &mut Display) {
     procs::pause_tty1(disp.leases.is_none());
+    if let Err(e) = console::hold_splash(splash().as_ref()) {
+        log::log(STAGE, &format!("console splash: {e}"));
+    }
     if disp.splash() {
         log::log(STAGE, "display: splash on screen");
         return;

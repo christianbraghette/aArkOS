@@ -36,6 +36,6 @@ mod pixelfont_data;
 pub mod settings;
 pub mod status;
 pub mod style;
-mod sys;
+pub mod sys;
 pub mod theme;
 pub mod widgets;

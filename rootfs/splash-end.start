@@ -1,4 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
-# Boot is done: clear the splash and give tty1 its cursor back for login.
-printf '\033[2J\033[H\033[?25h' > /dev/tty1
