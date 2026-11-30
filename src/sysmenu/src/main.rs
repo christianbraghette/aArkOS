@@ -674,7 +674,8 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             let mode = if entry == Some(1) { PerfOverlay::Full } else { PerfOverlay::Compact };
             let sample = perf::Sample {
                 cpu_mhz: Some(1512),
-                cpu_load: Some(87),
+                cpu_load: Some(27),
+                cpu_max: Some(98),
                 gpu_mhz: Some(520),
                 ddr_mhz: Some(528),
                 temp: Some(58),

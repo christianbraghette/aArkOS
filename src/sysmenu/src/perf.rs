@@ -5,6 +5,9 @@
 //!   compact  one line: CPU MHz and load, GPU MHz, temperature, power
 //!   full     a box: also the memory (DDR) speed, the battery and RAM
 //!
+//! The CPU load is the share of all cores, then that of the busiest core
+//! ("25% max 98%": an emulator on one core shows 25% overall on four).
+//!
 //! Lease mode only: it goes on the cursor plane over the game (display.rs
 //! keeps it there; the volume pop-up takes its place for a second). Only
 //! while the lease holder is RetroArch with a core loaded, never over a
@@ -52,6 +55,8 @@ pub struct Sample {
     pub cpu_mhz: Option<i64>,
     /// busy share of all cores since the last sample, percent
     pub cpu_load: Option<i64>,
+    /// the same for the busiest core
+    pub cpu_max: Option<i64>,
     pub gpu_mhz: Option<i64>,
     pub ddr_mhz: Option<i64>,
     /// the hottest thermal zone, degrees C
@@ -64,24 +69,43 @@ pub struct Sample {
     pub ram: Option<(i64, i64)>,
 }
 
+/// Busy and total jiffies of a /proc/stat line ("cpu" or "cpuN")
+type Times = (String, u64, u64);
+
 /// Reads the counters; keeps the CPU times of the last call for the load
 #[derive(Default)]
 pub struct Sampler {
-    cpu: Option<(u64, u64)>,
+    cpu: Vec<Times>,
     gpu: Option<String>,
     bat: Option<String>,
 }
 
-/// busy and total jiffies of all CPUs (/proc/stat "cpu" line)
-fn cpu_times() -> Option<(u64, u64)> {
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let v: Vec<u64> = stat.lines().next()?.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
-    if v.len() < 5 {
-        return None;
-    }
-    let total: u64 = v.iter().take(8).sum();
-    // idle + iowait
-    Some((total - v[3] - v[4], total))
+/// The "cpu" lines of /proc/stat: all CPUs first, then each online core
+fn cpu_times(stat: &str) -> Vec<Times> {
+    stat.lines()
+        .take_while(|l| l.starts_with("cpu"))
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let name = it.next()?.to_string();
+            let v: Vec<u64> = it.filter_map(|x| x.parse().ok()).collect();
+            if v.len() < 5 {
+                return None;
+            }
+            let total: u64 = v.iter().take(8).sum();
+            // idle + iowait
+            Some((name, total - v[3] - v[4], total))
+        })
+        .collect()
+}
+
+/// Busy percent of each line of `now` since the same line in `before`
+fn loads(before: &[Times], now: &[Times]) -> Vec<(String, i64)> {
+    now.iter()
+        .filter_map(|(name, busy, total)| {
+            let (_, b0, t0) = before.iter().find(|(n, _, _)| n == name)?;
+            (total > t0).then(|| (name.clone(), (busy.saturating_sub(*b0) * 100 / (total - t0)) as i64))
+        })
+        .collect()
 }
 
 impl Sampler {
@@ -90,14 +114,11 @@ impl Sampler {
             cpu_mhz: num("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq").map(|k| k / 1000),
             ..Sample::default()
         };
-        if let Some((busy, total)) = cpu_times() {
-            if let Some((b0, t0)) = self.cpu {
-                if total > t0 {
-                    s.cpu_load = Some(((busy.saturating_sub(b0)) * 100 / (total - t0)) as i64);
-                }
-            }
-            self.cpu = Some((busy, total));
-        }
+        let now = cpu_times(&std::fs::read_to_string("/proc/stat").unwrap_or_default());
+        let l = loads(&self.cpu, &now);
+        s.cpu_load = l.iter().find(|(n, _)| n == "cpu").map(|(_, p)| *p);
+        s.cpu_max = l.iter().filter(|(n, _)| n != "cpu").map(|(_, p)| *p).max();
+        self.cpu = now;
         if self.gpu.is_none() {
             self.gpu = find("/sys/class/devfreq", ".gpu");
         }
@@ -148,7 +169,8 @@ fn or_dash<T: std::fmt::Display>(v: Option<T>) -> String {
 
 /// The lines of the overlay, with their colours
 pub fn lines(mode: PerfOverlay, s: &Sample) -> Vec<(String, u32)> {
-    let load = s.cpu_load.map_or(String::new(), |l| format!(" {l}%"));
+    let load = s.cpu_load.map_or(String::new(), |l| format!(" {l}%"))
+        + &s.cpu_max.map_or(String::new(), |m| format!(" max {m}%"));
     let temp_col = if s.temp.is_some_and(|t| t >= HOT) { SUNSET } else { SNOW };
     let watts = s.watts.map_or("-".into(), |w| format!("{w:.1} W"));
     let power = if s.charging { format!("+{watts}") } else { watts };
@@ -196,6 +218,7 @@ pub fn draw(st: &mut Style, mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i3
     let widest = Sample {
         cpu_mhz: Some(8888),
         cpu_load: Some(100),
+        cpu_max: Some(100),
         gpu_mhz: Some(8888),
         ddr_mhz: Some(8888),
         temp: Some(188),
@@ -273,7 +296,8 @@ mod tests {
     fn sample() -> Sample {
         Sample {
             cpu_mhz: Some(1512),
-            cpu_load: Some(87),
+            cpu_load: Some(27),
+            cpu_max: Some(98),
             gpu_mhz: Some(520),
             ddr_mhz: Some(528),
             temp: Some(58),
@@ -288,13 +312,40 @@ mod tests {
     fn compact_is_one_line() {
         let l = lines(PerfOverlay::Compact, &sample());
         assert_eq!(l.len(), 1);
-        assert_eq!(l[0].0, "CPU 1512 87%  GPU 520  58 C  2.1 W");
+        assert_eq!(l[0].0, "CPU 1512 27% max 98%  GPU 520  58 C  2.1 W");
     }
 
     #[test]
     fn full_has_every_value() {
         let l: Vec<String> = lines(PerfOverlay::Full, &sample()).into_iter().map(|(t, _)| t).collect();
-        assert_eq!(l, ["CPU  1512 MHz 87%", "GPU  520 MHz", "DDR  528 MHz", "Temp 58 C", "Batt 76%  2.1 W", "RAM  312 / 981 MB"]);
+        assert_eq!(
+            l,
+            ["CPU  1512 MHz 27% max 98%", "GPU  520 MHz", "DDR  528 MHz", "Temp 58 C", "Batt 76%  2.1 W", "RAM  312 / 981 MB"]
+        );
+    }
+
+    #[test]
+    fn busiest_core() {
+        // one core fully busy, three idle: 25% overall, max 100%
+        let stat = |busy: [u64; 4]| {
+            let mut s = format!("cpu  {} 0 0 {} 0 0 0 0 0 0\n", busy.iter().sum::<u64>(), 400 - busy.iter().sum::<u64>());
+            for (i, b) in busy.iter().enumerate() {
+                s += &format!("cpu{i} {b} 0 0 {} 0 0 0 0 0 0\n", 100 - b);
+            }
+            s + "intr 0\n"
+        };
+        let before = cpu_times(&stat([0, 0, 0, 0]));
+        let now: Vec<Times> = cpu_times(&stat([0, 0, 0, 0]))
+            .into_iter()
+            .map(|(n, b, t)| match n.as_str() {
+                "cpu" => (n, b + 100, t + 400),
+                "cpu2" => (n, b + 100, t + 100),
+                _ => (n, b, t + 100),
+            })
+            .collect();
+        let l = loads(&before, &now);
+        assert_eq!(l.iter().find(|(n, _)| n == "cpu").map(|p| p.1), Some(25));
+        assert_eq!(l.iter().filter(|(n, _)| n != "cpu").map(|p| p.1).max(), Some(100));
     }
 
     #[test]
