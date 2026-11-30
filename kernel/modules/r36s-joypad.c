@@ -47,8 +47,8 @@
  *	};
  *
  * The name and ids are those of the uinput gamepad that r36s-gamepad made
- * before this driver, so the SDL mapping and the RetroArch autoconfig
- * (rootfs/archr/gamecontrollerdb.txt, rootfs/R36S-Gamepad.cfg) match it.
+ * before this driver, so the RetroArch autoconfig (rootfs/R36S-Gamepad.cfg)
+ * matches it.
  */
 #include <linux/gpio/consumer.h>
 #include <linux/iio/consumer.h>

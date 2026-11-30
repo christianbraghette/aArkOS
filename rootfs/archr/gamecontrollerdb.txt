@@ -1,6 +1,0 @@
-# SDL game controller mappings for archr-launcher on aArkOS
-# (SDL_GAMECONTROLLERCONFIG_FILE, set by archr-frontend).
-# "R36S Gamepad" is the pad of the r36s-joypad driver (bus 0x19, vendor 0x5233,
-# product 0x3653, version 1). Button numbers follow the key codes
-# (rootfs/R36S-Gamepad.cfg); a/b/x/y by label, as ArchR maps its R36S pads.
-19000000335200005336000001000000,R36S Gamepad,platform:Linux,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,leftstick:b11,rightstick:b12,dpup:b13,dpdown:b14,dpleft:b15,dpright:b16,leftx:a0,lefty:a1,rightx:a2,righty:a3,
