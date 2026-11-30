@@ -10,10 +10,12 @@
  *   r36s-input clock            seconds since power on (ARM generic timer)
  *   r36s-input powerkey [ms]    watch the power key: prints "short" on a
  *                               short press, "long" once held <ms> (2000)
- *   r36s-input battery <pct> <blink> [background.ppm]
+ *   r36s-input battery <charging|full|error> <pct> <frame> [background.ppm]
  *                               draw the battery level on /dev/fb0 inside the
  *                               outline of charge.ppm: 10 segments + percent;
- *                               blink=1 also lights the next segment (charging)
+ *                               frame = animation step: charging, the empty
+ *                               segments fill up one per frame; error, a
+ *                               red "!" blinks over the battery
  *
  * Key codes are the Linux input codes, e.g. 114 KEY_VOLUMEDOWN,
  * 115 KEY_VOLUMEUP, 116 KEY_POWER, 304 BTN_SOUTH (B), 305 BTN_EAST (A),
@@ -210,30 +212,41 @@ static int cmd_clock(void)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Battery drawing. Geometry must match make-images.py (charge.ppm).       */
+/* Battery drawing: pixel art on a 320x240 grid, each logical pixel 2x2  */
+/* (as the splash). Geometry and colours must match make-images.py.      */
 
-#define BX0 200
-#define BY0 160
-#define BX1 440
-#define BY1 290
-#define PAD 12
+#define LS 2			/* screen pixels per logical pixel */
 #define SEGS 10
-#define SEG_GAP 5
-#define TEXT_Y 318		/* top of the percent digits */
-#define SCALE 7			/* 5x7 font -> 35x49 px per glyph */
+#define SX0 106			/* first segment, logical */
+#define SEG_W 9
+#define SEG_GAP 2
+#define SY0 74
+#define SY1 130
+#define TEXT_Y 147		/* top of the percent digits, logical */
+#define TSCALE 4		/* 5x7 font -> 20x28 logical px per glyph */
+#define TADV 7			/* glyph advance in font columns (2 apart) */
+#define BLUE 0x2878ff		/* letter outlines of the splash */
+#define EDGE 0x0a1e50		/* their dark edge */
+#define RED 0xf0465a		/* the same for the charge error */
+#define RED_EDGE 0x3c0a14
+#define SLOT 0x101830		/* an empty segment */
 
-static const unsigned char font5x7[11][7] = {
+/* the pixel font of the splash (make-images.py GLYPHS): digits, %, ! */
+#define G_PERCENT 10
+#define G_BANG 11
+static const unsigned char font5x7[12][7] = {
 	{ 0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e },	/* 0 */
 	{ 0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e },	/* 1 */
-	{ 0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f },	/* 2 */
-	{ 0x1f, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0e },	/* 3 */
-	{ 0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02 },	/* 4 */
-	{ 0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e },	/* 5 */
-	{ 0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e },	/* 6 */
-	{ 0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },	/* 7 */
+	{ 0x1e, 0x01, 0x01, 0x0e, 0x10, 0x10, 0x1f },	/* 2 */
+	{ 0x1e, 0x01, 0x01, 0x0e, 0x01, 0x01, 0x1e },	/* 3 */
+	{ 0x11, 0x11, 0x11, 0x1f, 0x01, 0x01, 0x01 },	/* 4 */
+	{ 0x1f, 0x10, 0x10, 0x1e, 0x01, 0x01, 0x1e },	/* 5 */
+	{ 0x0e, 0x10, 0x10, 0x1e, 0x11, 0x11, 0x0e },	/* 6 */
+	{ 0x1f, 0x01, 0x02, 0x04, 0x04, 0x04, 0x04 },	/* 7 */
 	{ 0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e },	/* 8 */
-	{ 0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c },	/* 9 */
-	{ 0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03 },	/* % */
+	{ 0x0e, 0x11, 0x11, 0x0f, 0x01, 0x01, 0x0e },	/* 9 */
+	{ 0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13 },	/* % */
+	{ 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x00, 0x0e },	/* ! (bold, for the warning) */
 };
 
 struct fb {
@@ -258,14 +271,83 @@ static void fb_rect(struct fb *fb, int x0, int y0, int x1, int y1,
 	}
 }
 
-static void fb_glyph(struct fb *fb, int x, int y, int idx,
-		     unsigned r, unsigned g, unsigned b)
+/* a rectangle of logical pixels, colour 0xRRGGBB */
+static void lrect(struct fb *fb, int x0, int y0, int x1, int y1, unsigned rgb)
 {
-	for (int row = 0; row < 7; row++)
-		for (int col = 0; col < 5; col++)
-			if (font5x7[idx][row] & (0x10 >> col))
-				fb_rect(fb, x + col * SCALE, y + row * SCALE,
-					x + (col + 1) * SCALE, y + (row + 1) * SCALE, r, g, b);
+	fb_rect(fb, x0 * LS, y0 * LS, x1 * LS, y1 * LS, rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
+}
+
+/* rgb moved toward `to` by a/256 */
+static unsigned mix(unsigned rgb, unsigned to, int a)
+{
+	unsigned out = 0;
+
+	for (int sh = 0; sh <= 16; sh += 8) {
+		int c = (rgb >> sh) & 0xff, t = (to >> sh) & 0xff;
+
+		out |= (unsigned)(c + (t - c) * a / 256) << sh;
+	}
+	return out;
+}
+
+/* segment i in colour base: a light top row, a darker bottom */
+static void segment(struct fb *fb, int i, unsigned base)
+{
+	int x0 = SX0 + i * (SEG_W + SEG_GAP), x1 = x0 + SEG_W;
+
+	lrect(fb, x0, SY0, x1, SY1, base);
+	if (base == SLOT)
+		return;
+	lrect(fb, x0, SY0, x1, SY0 + 1, mix(base, 0xffffff, 115));
+	lrect(fb, x0, SY1 - 2, x1, SY1, mix(base, 0x000000, 90));
+}
+
+/*
+ * txt centred on x = cx, top at y (logical) in the splash's letter style:
+ * the glyphs in `fill` (black: hollow), an outline around them in `line`
+ * and an edge around that in `edge`
+ */
+#define TW 116
+#define TH 34
+static void hollow_text(struct fb *fb, const char *txt, int cx, int y,
+			unsigned fill, unsigned line, unsigned edge)
+{
+	static unsigned char m[TH][TW];	/* 1 glyph, 2 outline, 3 edge */
+	int n = strlen(txt), tw = (n * TADV - 2) * TSCALE, ox, oy;
+
+	memset(m, 0, sizeof(m));
+	for (int i = 0; i < n && i < 4; i++) {
+		int idx = txt[i] == '%' ? G_PERCENT : txt[i] == '!' ? G_BANG : txt[i] - '0';
+
+		for (int row = 0; row < 7; row++)
+			for (int col = 0; col < 5; col++)
+				if (font5x7[idx][row] & (0x10 >> col))
+					for (int dy = 0; dy < TSCALE; dy++)
+						for (int dx = 0; dx < TSCALE; dx++)
+							m[2 + row * TSCALE + dy][2 + (i * TADV + col) * TSCALE + dx] = 1;
+	}
+	/* outline: next to a glyph pixel; edge: next to the outline */
+	for (int pass = 2; pass <= 3; pass++)
+		for (int y = 1; y < TH - 1; y++)
+			for (int x = 1; x < TW - 1; x++) {
+				if (m[y][x])
+					continue;
+				for (int k = 0; k < 9; k++) {
+					unsigned char v = m[y - 1 + k / 3][x - 1 + k % 3];
+
+					if (v && v < pass) {
+						m[y][x] = pass;
+						break;
+					}
+				}
+			}
+	ox = cx - tw / 2 - 2;
+	oy = y - 2;
+	for (int j = 0; j < TH; j++)
+		for (int i = 0; i < TW; i++)
+			if (m[j][i])
+				lrect(fb, ox + i, oy + j, ox + i + 1, oy + j + 1,
+				      m[j][i] == 1 ? fill : m[j][i] == 2 ? line : edge);
 }
 
 /* Copy rows [y0, y1) of a binary PPM (P6, 8 bit) back onto the framebuffer */
@@ -295,7 +377,9 @@ static void fb_restore_rows(struct fb *fb, const char *ppm, int y0, int y1)
 	fclose(f);
 }
 
-static int cmd_battery(int pct, int blink, const char *bg)
+enum charge_state { CHARGING, FULL, ERROR };
+
+static int cmd_battery(enum charge_state state, int pct, int frame, const char *bg)
 {
 	struct fb_var_screeninfo var;
 	struct fb_fix_screeninfo fix;
@@ -304,8 +388,8 @@ static int cmd_battery(int pct, int blink, const char *bg)
 	const char *test = getenv("R36S_FB_FILE");
 	int fd = open(test ? test : "/dev/fb0", O_RDWR);
 	char txt[8];
-	int lit, n, x, seg_w, inner_w;
-	unsigned r, g, b;
+	int lit, fill;
+	unsigned base;
 
 	if (fd < 0)
 		return 1;
@@ -333,33 +417,31 @@ static int cmd_battery(int pct, int blink, const char *bg)
 		pct = 0;
 	if (pct > 100)
 		pct = 100;
-	if (pct <= 15) {
-		r = 225; g = 70; b = 60;
-	} else if (pct <= 40) {
-		r = 240; g = 185; b = 60;
-	} else {
-		r = 90; g = 205; b = 110;
-	}
+	base = pct <= 15 ? 0xf0465a : pct <= 40 ? 0xffc83c : 0x50d778;
 
-	/* 10 segments: lit = ceil(pct / 10), the next one blinks while charging */
-	inner_w = (BX1 - BX0) - 2 * PAD;
-	seg_w = (inner_w - (SEGS - 1) * SEG_GAP) / SEGS;
+	/*
+	 * 10 segments: lit = ceil(pct / 10).
+	 * charging: the empty ones fill up one per frame in a dim colour, then
+	 *           start again;
+	 * error:    the level in the dim colour, and every other frame a red
+	 *           "!" in the empty battery instead
+	 */
 	lit = (pct + 9) / 10;
-	for (int i = 0; i < SEGS; i++) {
-		int sx = BX0 + PAD + i * (seg_w + SEG_GAP);
-
-		if (i < lit || (blink && i == lit))
-			fb_rect(&fb, sx, BY0 + PAD, sx + seg_w, BY1 - PAD, r, g, b);
-		else
-			fb_rect(&fb, sx, BY0 + PAD, sx + seg_w, BY1 - PAD, 28, 44, 64);
+	fill = state == CHARGING && lit < SEGS ? lit + frame % (SEGS - lit + 1) : lit;
+	if (state == ERROR)
+		base = mix(base, 0x000000, 140);
+	if (state == ERROR && frame % 2 == 0) {
+		lrect(&fb, SX0, SY0, SX0 + SEGS * (SEG_W + SEG_GAP) - SEG_GAP, SY1, 0);
+		hollow_text(&fb, "!", 160, (SY0 + SY1) / 2 - 7 * TSCALE / 2, RED, RED, RED_EDGE);
+	} else {
+		for (int i = 0; i < SEGS; i++)
+			segment(&fb, i, i < lit ? base : i < fill ? mix(base, 0x000000, 140) : SLOT);
 	}
 
-	/* percent text, centred */
-	n = snprintf(txt, sizeof(txt), "%d%%", pct);
-	x = (fb.w - (n * 6 - 1) * SCALE) / 2;
-	fb_restore_rows(&fb, bg, TEXT_Y - 4, TEXT_Y + 7 * SCALE + 4);
-	for (int i = 0; i < n; i++, x += 6 * SCALE)
-		fb_glyph(&fb, x, TEXT_Y, txt[i] == '%' ? 10 : txt[i] - '0', 235, 242, 250);
+	/* percent, centred: its rows from the background first */
+	snprintf(txt, sizeof(txt), "%d%%", pct);
+	fb_restore_rows(&fb, bg, (TEXT_Y - 2) * LS, (TEXT_Y - 2 + TH) * LS);
+	hollow_text(&fb, txt, 160, TEXT_Y, 0, BLUE, EDGE);
 
 	munmap(fb.mem, fix.smem_len);
 	close(fd);
@@ -368,9 +450,13 @@ static int cmd_battery(int pct, int blink, const char *bg)
 
 int main(int argc, char **argv)
 {
-	if (argc >= 4 && !strcmp(argv[1], "battery"))
-		return cmd_battery(atoi(argv[2]), atoi(argv[3]),
-				   argc >= 5 ? argv[4] : "/charge.ppm");
+	if (argc >= 5 && !strcmp(argv[1], "battery")) {
+		enum charge_state st = !strcmp(argv[2], "full") ? FULL :
+				       !strcmp(argv[2], "error") ? ERROR : CHARGING;
+
+		return cmd_battery(st, atoi(argv[3]), atoi(argv[4]),
+				   argc >= 6 ? argv[5] : "/charge.ppm");
+	}
 	if (argc >= 3 && !strcmp(argv[1], "pressed"))
 		return cmd_pressed(atoi(argv[2]));
 	if (argc >= 3 && !strcmp(argv[1], "wait"))
@@ -381,7 +467,7 @@ int main(int argc, char **argv)
 		return cmd_clock();
 	if (argc >= 2 && !strcmp(argv[1], "powerkey"))
 		return cmd_powerkey(argc >= 3 ? atoi(argv[2]) : 2000);
-	fprintf(stderr, "usage: %s pressed <code> | wait <ms> | onsource | clock | powerkey [hold_ms] | battery <pct> <blink>\n",
+	fprintf(stderr, "usage: %s pressed <code> | wait <ms> | onsource | clock | powerkey [hold_ms] | battery <charging|full|error> <pct> <frame> [bg]\n",
 		argv[0]);
 	return 2;
 }

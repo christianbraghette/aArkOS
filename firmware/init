@@ -956,11 +956,13 @@ charge_screen() {
 	bat=$(ls -d /sys/class/power_supply/*battery* 2>/dev/null | head -1)
 	chg=$(ls -d /sys/class/power_supply/*charger* 2>/dev/null | head -1)
 	bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -1)
-	screen=on idle=0 blink=0 bg=""
+	screen=on idle=0 frame=0 bg="" state=charging logged="" bad=0
 	wait_input
 
 	while :; do
 		cap=$(cat $bat/capacity 2>/dev/null || echo 0)
+		# unreadable when the PMIC reports a fault (USB over-voltage,
+		# battery temperature, charge timer)
 		status=$(cat $bat/status 2>/dev/null)
 		online=$(cat $chg/online 2>/dev/null || echo 1)
 		if [ "$online" = 0 ]; then
@@ -968,26 +970,47 @@ charge_screen() {
 			off poweroff
 		fi
 
-		if [ $screen = on ]; then
-			want=/charge.ppm full=no
-			if [ "$status" = Full ] || [ "$cap" -ge 100 ]; then
-				want=/charge-full.ppm full=yes
-			fi
-			if [ "$want" != "$bg" ]; then
-				show $want
-				bg=$want blink=0
-			fi
-			# while charging the next segment blinks (one step per second)
-			if [ $full = yes ]; then blink=0; else blink=$((1 - blink)); fi
-			r36s-input battery "$cap" $blink $bg
+		# charging, full or error: error once the battery has not been
+		# charging for 6 reads in a row (3 s with the screen on: right
+		# after plugging in, the average current can still be negative,
+		# "Discharging")
+		if [ "$status" = Full ] || [ "$cap" -ge 100 ]; then
+			state=full bad=0
+		elif [ "$status" = Charging ]; then
+			state=charging bad=0
+		else
+			bad=$((bad + 1))
+			[ $bad -ge 6 ] && state=error
+		fi
+		if [ "$state" != "$logged" ]; then
+			log "charge screen: $state (battery status ${status:-unreadable}, $cap%, present $(cat $bat/present 2>/dev/null || echo ?))"
+			logged=$state
 		fi
 
-		key=$(r36s-input wait 1000)
+		if [ $screen = on ]; then
+			case $state in
+			full) want=/charge-full.ppm ;;
+			error) want=/charge-error.ppm ;;
+			*) want=/charge.ppm ;;
+			esac
+			if [ "$want" != "$bg" ]; then
+				show $want
+				bg=$want frame=0
+			fi
+			# the animation: charging, the empty segments fill up one
+			# per step; error, the "!" blinks
+			if [ $state = full ]; then frame=0; else frame=$((frame + 1)); fi
+			r36s-input battery $state "$cap" $frame $bg
+		fi
+
+		# a step every 0.5 s while the screen is on
+		if [ $screen = on ]; then tick=500; else tick=1000; fi
+		key=$(r36s-input wait $tick)
 		case "$key" in
 		timeout)
 			if [ $screen = on ]; then
 				idle=$((idle + 1))
-				if [ $idle -ge 30 ]; then
+				if [ $idle -ge 60 ]; then
 					[ -n "$bl" ] && echo 4 > $bl/bl_power
 					screen=off
 				fi

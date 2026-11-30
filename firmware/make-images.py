@@ -1,43 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Images for the R36S firmware (640x480, written as PPM for fbsplash).
+All pixel art at 320x240, scaled 2x.
 
-  splash.ppm         boot splash: "GAME CONSOLE" + "R36S" (pixel art)
-  charge.ppm         charging screen background: battery outline; the
-                     segments and the percentage are drawn on top by
-                     "r36s-input battery" (same geometry as BX0..BY1 here)
-  charge-full.ppm    same, "battery full" label
+  splash.ppm         boot splash: "GAME CONSOLE" + "R36S"
+  charge.ppm         charging screen background: "R36S", the battery
+                     outline, "CHARGING"; the segments and the percentage
+                     are drawn on top by "r36s-input battery" (same
+                     geometry and colours as here: keep in sync)
+  charge-full.ppm    same, "FULL"
+  charge-error.ppm   same in red, "NOT CHARGING" (charger plugged in, the
+                     battery does not charge)
 
 Usage: make-images.py <outdir>
 """
 import os
 import sys
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image
 
 W, H = 640, 480
-BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 out = sys.argv[1] if len(sys.argv) > 1 else "."
 os.makedirs(out, exist_ok=True)
 
-# Battery geometry: keep in sync with BX0..BY1 in r36s-input.c
-BX0, BY0, BX1, BY1 = 200, 160, 440, 290      # body outline
+# Colours of the splash: letter outlines and their dark edge; the same in
+# red for the charge error
+BLUE, EDGE = (40, 120, 255), (10, 30, 80)
+RED, RED_EDGE = (240, 70, 90), (60, 10, 20)
 
-
-def background():
-    img = Image.new("RGB", (W, H))
-    px = img.load()
-    top, bottom = (14, 30, 52), (4, 8, 16)
-    for y in range(H):
-        t = y / (H - 1)
-        c = tuple(round(a + (b - a) * t) for a, b in zip(top, bottom))
-        for x in range(W):
-            px[x, y] = c
-    glow = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(glow).ellipse((150, 60, 490, 360), fill=70)
-    glow = glow.filter(ImageFilter.GaussianBlur(60))
-    img.paste(Image.new("RGB", (W, H), (40, 110, 170)), (0, 0), glow)
-    return img
+# Charge screen geometry, logical pixels (320x240); keep in sync with
+# r36s-input.c. The battery body: its blue outline is 2 px wide, from
+# BX0..BX1 x BY0..BY1 (exclusive), with a dark edge outside and inside it;
+# the segments sit one pixel inside that inner edge.
+BX0, BY0, BX1, BY1 = 102, 70, 218, 134
+NX0, NY0, NX1, NY1 = 218, 92, 224, 112        # the terminal (nub)
+LABEL_Y = 192                                 # top of CHARGING / FULL
 
 
 # Pixel font (5x7) of the splash
@@ -52,6 +48,12 @@ GLYPHS = {
     "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
     "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
     "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "I": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
+    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
     "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
     "6": [".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."],
 }
@@ -104,21 +106,45 @@ def splash():
     return img.resize((W, H), Image.NEAREST)
 
 
-def charge(label, color):
-    img = background()
-    d = ImageDraw.Draw(img)
-    d.text((W // 2, 80), "R36S", font=ImageFont.truetype(BOLD, 44),
-           fill=(240, 246, 252), anchor="mm")
-    d.rounded_rectangle((BX0, BY0, BX1, BY1), radius=12, outline=(200, 220, 240), width=5)
-    d.rounded_rectangle((BX1 + 2, BY0 + 38, BX1 + 20, BY1 - 38), radius=4, fill=(200, 220, 240))
-    d.text((W // 2, 420), label, font=ImageFont.truetype(REG, 30), fill=color, anchor="mm")
-    return img
+def rect(x0, y0, x1, y1):
+    """The pixels of the rectangle x0..x1 x y0..y1 (exclusive)"""
+    return {(x, y) for x in range(x0, x1) for y in range(y0, y1)}
+
+
+def charge(label, color, line=BLUE, edge=EDGE):
+    """The charge screen background, the style of the splash: "R36S" in
+    rainbow stripes; the battery as an outline (blue, red on errors) with a
+    dark edge on both sides (the segments go inside); the label in the
+    pixel font"""
+    lw, lh = W // 2, H // 2
+    img = Image.new("RGB", (lw, lh))
+    px = img.load()
+
+    def put(pts, color, ox=0, oy=0):
+        for x, y in pts:
+            if 0 <= ox + x < lw and 0 <= oy + y < lh:
+                px[ox + x, oy + y] = color(x, y) if callable(color) else color
+
+    small = 4
+    r36s, rw, rh = text_pixels("R36S", small)
+    put({p for p in r36s if p[1] % small != small - 1}, lambda x, y: RAINBOW[y // small],
+        (lw - rw) // 2, 22)
+    # body and nub: 2 px outlines, the nub's left side is the body's wall
+    body = rect(BX0, BY0, BX1, BY1) - rect(BX0 + 2, BY0 + 2, BX1 - 2, BY1 - 2)
+    nub = rect(NX0, NY0, NX1, NY1) - rect(NX0, NY0 + 2, NX1 - 2, NY1 - 2)
+    outline = body | nub
+    put(ring(outline), edge)
+    put(outline, line)
+    lab, lab_w, _ = text_pixels(label, 2)
+    put(lab, color, (lw - lab_w) // 2, LABEL_Y)
+    return img.resize((W, H), Image.NEAREST)
 
 
 splash().save(os.path.join(out, "splash.ppm"), "PPM")
-charge("Charging", (130, 200, 255)).save(os.path.join(out, "charge.ppm"), "PPM")
-charge("Fully charged", (120, 230, 140)).save(os.path.join(out, "charge-full.ppm"), "PPM")
+charge("CHARGING", (130, 200, 255)).save(os.path.join(out, "charge.ppm"), "PPM")
+charge("FULL", (90, 220, 120)).save(os.path.join(out, "charge-full.ppm"), "PPM")
+charge("NOT CHARGING", RED, RED, RED_EDGE).save(os.path.join(out, "charge-error.ppm"), "PPM")
 # Preview PNGs (not used on the device)
-for name in ("splash", "charge", "charge-full"):
+for name in ("splash", "charge", "charge-full", "charge-error"):
     Image.open(os.path.join(out, name + ".ppm")).save(os.path.join(out, name + ".png"))
 print("images written to", out)

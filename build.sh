@@ -988,7 +988,7 @@ stage_firmware() {
 	chroot_umount
 	trap - EXIT
 	install -m 0755 "$HERE/firmware/init" "$IR/init"
-	# splash.ppm ("R36S"), charge.ppm, charge-full.ppm
+	# splash.ppm ("R36S"), charge.ppm, charge-full.ppm, charge-error.ppm
 	python3 "$HERE/firmware/make-images.py" "$MW/images" >/dev/null
 	cp "$MW"/images/*.ppm "$IR/"
 	# The firmware's own identity (its logs say which firmware ran, without
