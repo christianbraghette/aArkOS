@@ -50,17 +50,23 @@ handed to `aplay` before Home exits (`Sounds::play_detached`).
       game again, L2/R2 by letter, home.state and the launch contract
       unchanged (tests/qemu/init-home expectations hold: A opens the first
       entry, DOWN + A launches the second game).
-- [ ] System menu (`r36s-sysmenu`): quick menu, game menu (Grid with its own
-      `draw_info`: slot picture, slot choice, levels), Settings (the
-      `settings` slot: built-in groups as a provider), Power (Dialog), the
-      volume OSD (`parts::osd`), the charge/splash screens stay as they
-      are. It draws over a game: `Ui::backdrop` = the borrowed frame,
-      veiled; the logical canvas can be a transparent layer
-      (`Canvas::transparent`), `present` keeps the alpha.
-- [ ] Remove `ui::widgets`, `ui::style`, the DejaVu fonts and the `font`
-      setting once nothing uses them (alpha: no compatibility kept).
+- [x] System menu (`r36s-sysmenu`, `src/sysmenu/src/session.rs`): one
+      loop for every menu. Quick menu over Home (a List: Brightness,
+      Volume, Settings, Power; the panel: clock, battery, levels); game
+      menu (a 4-column Grid with its own `draw_info`: slot picture, slot
+      choice with L1/R1, levels; Restart and Quit game want a second A);
+      Settings (the `settings` slot: the built-in groups are the
+      `system` provider, settings_ui.rs; Date and time is a page of
+      choices and "Set the clock"); Power (a Dialog); the volume OSD and
+      the performance overlay in the pocket font. Lease mode: a
+      transparent logical layer on the overlay plane; borrow mode: the
+      paused frame scaled down and veiled.
+- [x] Removed `ui::widgets`, `ui::style`, `ui::font` (DejaVu, fontdue),
+      `ui::pixelfont` (RGUI) and the `font` setting; the fonts are no longer
+      installed. Home gets SIGUSR1 when `menu_sounds` changes (C8).
 - [ ] Plugin host (below).
-- [ ] QEMU suite (UI change): `tests/qemu/run.sh` once sysmenu is ported.
+- [ ] On the device: the menus over a game on the overlay plane, the
+      sounds through dmix while RetroArch is paused.
 
 ## Plugins (WebAssembly)
 

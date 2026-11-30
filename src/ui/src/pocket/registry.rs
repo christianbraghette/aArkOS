@@ -77,6 +77,9 @@ pub enum Request {
     Run(Vec<String>),
     /// close the menu, back to the game or Home
     CloseMenu,
+    /// something only the program knows how to do (built-in providers:
+    /// "retroarch-settings")
+    Action(String),
 }
 
 pub trait Provider {
@@ -88,6 +91,11 @@ pub trait Provider {
     /// The information panel of one of its items (None: the usual one)
     fn info(&mut self, _slot: &str, _id: &str) -> Option<Info> {
         None
+    }
+    /// Its items in `slot` change by themselves (About): asked again
+    /// about once a second while shown
+    fn live(&self, _slot: &str) -> bool {
+        false
     }
     fn event(&mut self, slot: &str, id: &str, ev: &Event) -> Reply;
 }
@@ -130,6 +138,11 @@ impl Registry {
         self.providers.iter_mut().find(|p| p.name() == name).map(|p| (p, id))
     }
 
+    /// A provider in `slot` has live items
+    pub fn live(&self, slot: &str) -> bool {
+        self.providers.iter().any(|p| p.live(slot))
+    }
+
     pub fn info(&mut self, slot: &str, full: &str) -> Option<Info> {
         let (p, id) = self.split(full)?;
         p.info(slot, id)
@@ -154,9 +167,19 @@ pub struct SlotScreen {
 impl SlotScreen {
     pub fn new(reg: Rc<RefCell<Registry>>, slot: &str, title: &str, layout: Layout) -> SlotScreen {
         let items = reg.borrow_mut().items(slot);
-        let page = Page::new(title, layout, items)
-            .hint("B", "Back", Side::Left)
-            .hint("A", "Open", Side::Right);
+        // "<> Change" where something on the page changes with LEFT/RIGHT
+        let changes = matches!(layout, Layout::List { .. })
+            && items.iter().any(|i| {
+                matches!(i.control, Control::Choice { .. } | Control::Level { .. } | Control::Toggle(_))
+            });
+        let mut page = Page::new(title, layout, items).hint("B", "Back", Side::Left);
+        if changes {
+            page = page.hint("<>", "Change", Side::Centre);
+        }
+        page = page.hint("A", "Select", Side::Right);
+        if matches!(page.layout, Layout::Grid { .. } | Layout::Carousel { .. }) {
+            page.hints.last_mut().unwrap().label = "Open".into();
+        }
         SlotScreen { slot: slot.into(), page, reg }
     }
 
@@ -212,6 +235,14 @@ impl<A: From<Request>> Screen<A> for SlotScreen {
             }
             Reply::Request(r) => Response::App(A::from(r)),
         }
+    }
+
+    fn tick(&mut self) -> bool {
+        if self.reg.borrow().live(&self.slot) {
+            self.refresh();
+            return true;
+        }
+        false
     }
 }
 

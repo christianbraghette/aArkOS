@@ -25,14 +25,14 @@
 # Frames: power-menu, power-quick, power-c7, power-poweroff.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - power menu rows: Sleep, Reboot, Power off, Cancel; it opens on Sleep
-#     and wraps (UP from Sleep = Cancel); A acts, B closes;
+#   - power menu tiles (docs/mockups/pocket 06): Sleep, Restart, Power off,
+#     side by side; it opens on Sleep; A acts, B cancels;
 #   - the menu opens while POWER is still held (after 1 s); the release
 #     does nothing more;
 #   - quick menu: Power is the 4th row (DOWN x3 from Brightness).
 . /test/lib.sh
-GO_CANCEL="$UP"
-GO_POWEROFF="$DOWN $DOWN"  # from Sleep
+GO_CANCEL="$B"             # the A after it goes to the app, which ignores it
+GO_POWEROFF="$RIGHT $RIGHT"  # from Sleep
 QUICK_GO_POWER="$(repeat 3 $DOWN)"
 suspends() { nlines /tmp/suspend; }
 

@@ -32,14 +32,6 @@ pub enum Profile {
     Performance,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FontStyle {
-    /// RetroArch's RGUI bitmap font ([`crate::pixelfont`])
-    Pixel,
-    /// DejaVu Sans ([`crate::font`])
-    Smooth,
-}
-
 /// What a short press of the power key does (held 1 s: always the power menu)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerKey {
@@ -70,7 +62,6 @@ pub struct Settings {
     pub screen_off: u32,
     /// halve the brightness 15 s before the screen goes off
     pub dim: bool,
-    pub font: FontStyle,
     /// minutes without a button press before suspending, 0 = never
     pub sleep_after: u32,
     pub power_key: PowerKey,
@@ -87,7 +78,6 @@ impl Default for Settings {
             profile: Profile::Balanced,
             screen_off: 5,
             dim: true,
-            font: FontStyle::Pixel,
             sleep_after: 10,
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
@@ -109,7 +99,6 @@ macro_rules! names {
     };
 }
 names!(Profile { Powersave = "powersave", Balanced = "balanced", Performance = "performance" });
-names!(FontStyle { Pixel = "pixel", Smooth = "smooth" });
 names!(PowerKey { Sleep = "sleep", Menu = "menu" });
 names!(PerfOverlay { Off = "off", Compact = "compact", Full = "full" });
 
@@ -148,7 +137,6 @@ impl Settings {
                 "profile" => s.profile = Profile::from_name(v).unwrap_or(s.profile),
                 "screen_off" => s.screen_off = num().map_or(s.screen_off, |n| n.max(0) as u32),
                 "dim" => s.dim = num().map_or(s.dim, |n| n != 0),
-                "font" => s.font = FontStyle::from_name(v).unwrap_or(s.font),
                 "sleep_after" => s.sleep_after = num().map_or(s.sleep_after, |n| n.max(0) as u32),
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
@@ -161,13 +149,12 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
             self.screen_off,
             self.dim as u8,
-            self.font.name(),
             self.sleep_after,
             self.power_key.name(),
             self.perf_overlay.name(),
@@ -444,7 +431,6 @@ mod tests {
             profile: Profile::Performance,
             screen_off: 2,
             dim: false,
-            font: FontStyle::Smooth,
             sleep_after: 0,
             power_key: PowerKey::Menu,
             perf_overlay: PerfOverlay::Full,
@@ -471,7 +457,6 @@ mod tests {
         let d = Settings::default();
         assert_eq!(s.volume, d.volume);
         assert_eq!(s.brightness, BRIGHTNESS_MIN);
-        assert_eq!(s.font, d.font);
         assert_eq!(s.profile, d.profile);
         assert_eq!(Settings::parse(""), d);
     }

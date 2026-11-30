@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The power key and the power menu (docs/mockups 05).
+//! The power key and the power menu (docs/mockups/pocket 06).
 //!
 //! A short press does what the "Power key" setting says (sleep, or this
 //! menu); holding the key for a second opens the menu from anywhere. The
@@ -7,19 +7,17 @@
 //! ignored until the uptime that /usr/libexec/r36s/suspend writes to
 //! /run/r36s-resumed.
 
-use ui::draw::Canvas;
-use ui::input::{self, BTN_A};
+use ui::pocket::page::{Control, Cursor, Item, Layout, Outcome, Page, Response, Screen};
+use ui::pocket::parts::Side;
 use ui::settings::PowerKey;
-use ui::style::Style;
-use ui::theme::*;
-use ui::widgets as w;
 
 use crate::overlay::Overlay;
-use crate::{After, Ev, Sys};
+use crate::session::{self, Act};
+use crate::{After, Sys};
 
 const RESUMED: &str = "/run/r36s-resumed";
-pub const VEIL: u32 = 170;
-const ITEMS: [&str; 4] = ["Sleep", "Reboot", "Power off", "Cancel"];
+/// The power menu's place (session.rs: the power key doesn't open it twice)
+pub const ID: &str = "power";
 
 fn first_num(path: &str) -> Option<f64> {
     std::fs::read_to_string(path).ok()?.split_whitespace().next()?.parse().ok()
@@ -33,71 +31,56 @@ pub fn waking_press() -> bool {
     }
 }
 
-/// The power key while a menu is open: the power menu (None: it was
-/// cancelled, the menu below stays), or sleep (the menus close)
-pub fn key(sys: &mut Sys, ov: &mut Overlay, held: bool) -> Option<After> {
-    if held || sys.store.values.power_key == PowerKey::Menu {
-        run(sys, ov)
+/// The power key with the screen borrowed (the volume pop-up): the power
+/// menu, or sleep
+pub fn key(sys: &mut Sys, ov: &mut Overlay, held: bool) -> After {
+    if held || sys.store.borrow().values.power_key == PowerKey::Menu {
+        let veil = if ov.game.is_some() { session::VEIL_GAME } else { session::VEIL_HOME };
+        let in_game = ov.game.is_some();
+        session::run(sys, ov, Box::new(PowerDialog::new()), veil, in_game)
     } else {
         sys.suspend();
-        Some(After::Nothing)
+        After::Nothing
     }
 }
 
-pub fn draw(c: &mut Canvas, s: &mut Style, bg: &Canvas, sel: usize) {
-    c.copy_from(bg);
-    let (pw, ph) = (300, 230);
-    let (px, py) = ((c.w - pw) / 2, (c.h - ph) / 2);
-    let cx = c.w / 2;
-    w::panel(c, px, py, pw, ph, 16);
-    w::title(c, s, cx, py + 16, "Power");
-    let mut y = py + 56;
-    for (i, it) in ITEMS.iter().enumerate() {
-        w::choice(c, s, px + 14, y, pw - 28, w::PILL, it, i == sel);
-        y += 40;
-    }
-    w::text_c(c, &mut *s.small, cx, py + ph + 14, LAVENDER, "Hold POWER to open this menu anywhere");
+/// Sleep, Restart, Power off in a box over the screen below
+pub struct PowerDialog {
+    page: Page,
 }
 
-/// The power menu until a choice; None: Cancel (back to what was below)
-pub fn run(sys: &mut Sys, ov: &mut Overlay) -> Option<After> {
-    let mut sel = 0;
-    let mut canvas = Canvas::new(ov.w, ov.h);
-    loop {
-        if crate::quitting() || sys.gone {
-            return Some(After::Nothing);
+impl PowerDialog {
+    pub fn new() -> PowerDialog {
+        let items = vec![
+            Item::new("sleep", "Sleep", Control::Action).icon("sleep"),
+            Item::new("reboot", "Restart", Control::Action).icon("restart"),
+            Item::new("poweroff", "Power off", Control::Action).icon("power"),
+        ];
+        let mut page = Page::new("Power", Layout::Dialog, items).hint("B", "Cancel", Side::Centre);
+        page.note = Some("Hold POWER to open this menu anywhere".into());
+        PowerDialog { page }
+    }
+}
+
+impl Screen<Act> for PowerDialog {
+    fn page(&self) -> &Page {
+        &self.page
+    }
+    fn page_mut(&mut self) -> &mut Page {
+        &mut self.page
+    }
+    fn event(&mut self, o: Outcome, _: &Cursor) -> Response<Act> {
+        match o {
+            Outcome::Back => Response::Pop,
+            Outcome::Moved => Response::Redraw,
+            // the game stays paused while the device sleeps
+            Outcome::Activate(id) if id == "sleep" => Response::App(Act::Suspend),
+            Outcome::Activate(id) if id == "reboot" => Response::App(Act::Close(After::Run("reboot"))),
+            Outcome::Activate(id) if id == "poweroff" => Response::App(Act::Close(After::Run("poweroff"))),
+            _ => Response::None,
         }
-        draw(&mut canvas, &mut sys.style, ov.veiled(VEIL), sel);
-        ov.show(&mut sys.disp, &canvas);
-        let key = match sys.next(-1, false) {
-            Ev::Gone => return Some(After::Nothing),
-            Ev::FnUp if !sys.inp.fn_used() => return None,
-            // held again: already here; short: sleep if that is its job
-            Ev::Power(false) if sys.store.values.power_key == PowerKey::Sleep => {
-                sys.suspend();
-                return Some(After::Nothing);
-            }
-            Ev::Press(k) => k,
-            _ => continue,
-        };
-        match key {
-            input::BTN_B => return None,
-            input::BTN_UP => sel = (sel + ITEMS.len() - 1) % ITEMS.len(),
-            input::BTN_DOWN => sel = (sel + 1) % ITEMS.len(),
-            input::KEY_VOLUMEUP | input::KEY_VOLUMEDOWN => sys.volume_key(key),
-            BTN_A => {
-                return match sel {
-                    0 => {
-                        // the game stays paused while the device sleeps
-                        sys.suspend();
-                        Some(After::Nothing)
-                    }
-                    1 => Some(After::Run("reboot")),
-                    2 => Some(After::Run("poweroff")),
-                    _ => None,
-                }
-            }
-            _ => {}
-        }
+    }
+    fn state_id(&self) -> Option<String> {
+        Some(ID.into())
     }
 }

@@ -542,17 +542,14 @@ stage_rootfs() {
 	# key (short press: sleep or the power menu; held: the power menu), the
 	# volume pop-up, dim / screen off / sleep timers. It keeps the settings
 	# in memory and saves them; r36s-settings restores them at boot. The UI
-	# programs are Rust (src/), with the DejaVu fonts of the build host
-	# (fonts-dejavu-core).
+	# programs are Rust (src/): the pocket kit (ui::pocket), its pixel font
+	# and icons built in; the menu sounds go through aplay (alsa-utils).
 	build_rust
 	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
 	# The display goes through r36s-sysmenu (DRM master): the frontend starts
 	# Home and RetroArch with a DRM lease (docs/plan-phase3.md, C10/C11)
 	install -m 0755 "$RUST_OUT/aarkos-lease-run" "$R/usr/bin/aarkos-lease-run"
-	install -D -m 0644 -t "$R/usr/share/aarkos/fonts" \
-		/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
-		/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-sysmenu.initd" "$R/etc/init.d/r36s-sysmenu"

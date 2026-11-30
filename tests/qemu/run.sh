@@ -33,7 +33,7 @@
 #                    "Power" / C7 "power" open the power menu, Cancel,
 #                    Sleep, power_key=menu
 #   init-settings    every Settings page, each value saved, C8 (SIGUSR1 on
-#                    font change), Reset RetroArch settings, C9
+#                    menu sounds change), Reset RetroArch settings, C9
 #   init-idle        dim, screen off, swallowed waking press, sleep (short
 #                    timeouts with AARKOS_IDLE_SCALE=1)
 #   init-home        aarkos-home alone: lists, navigation, /run/r36s/launch
@@ -67,7 +67,6 @@
 #   /usr/libexec/r36s/suspend                   stub: "<ms> suspend" lines in
 #                                               /tmp/suspend, writes
 #                                               /run/r36s-resumed as the real one
-#   /usr/share/aarkos/fonts                     DejaVu Sans (fonts-dejavu-core)
 #   /usr/lib/libretro/<core>_libretro.so        a small fake file for every
 #                                               core of systems.list
 #   /roms (tmpfs, copied from /test/roms)       gba: Alpha Quest, Beta Racer,
@@ -124,8 +123,8 @@
 #   AARKOS_HOME_BIN  a prebuilt aarch64 aarkos-home to use instead of src/'s
 #
 # Needs: a previous build.sh, qemu-system-aarch64, gcc-aarch64-linux-gnu,
-# Rust with the aarch64-unknown-linux-musl target, python3-pil,
-# fonts-dejavu-core; for vkms also the Alpine chroot (LEASE_CHROOT).
+# Rust with the aarch64-unknown-linux-musl target, python3-pil; for vkms
+# also the Alpine chroot (LEASE_CHROOT).
 set -euo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$T/../.." && pwd)"
@@ -182,7 +181,7 @@ K="$(cat "$B/kver")"
 rm -rf "$W"
 IR="$W/ir"
 mkdir -p "$IR"/{bin,sbin,usr/sbin,lib,usr/bin,usr/lib/libretro,usr/libexec/r36s,usr/share/r36s} \
-	"$IR"/{usr/share/aarkos/fonts,dev,proc,sys,test,etc} "$OUT"
+	"$IR"/{dev,proc,sys,test,etc} "$OUT"
 cp "$R/boot/SYSTEM" "$W/Image"
 cp "$R/bin/busybox" "$IR/bin/"
 ln -s busybox "$IR/bin/sh"
@@ -252,8 +251,6 @@ else
 fi
 echo "run.sh: $HOME_NOTE"
 
-cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf \
-	"$IR/usr/share/aarkos/fonts/" || die "DejaVu fonts missing (fonts-dejavu-core)"
 install -m 755 "$T/r36s-settings-stub" "$IR/usr/bin/r36s-settings"
 
 # the system scripts, where build.sh installs them

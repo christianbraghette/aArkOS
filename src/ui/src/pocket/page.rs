@@ -28,7 +28,7 @@ use crate::draw::Canvas;
 use crate::theme::*;
 
 use super::art::{self, Face, Icon};
-use super::paint::{self, framed_image, Frame};
+use super::paint::{framed_image, Frame};
 use super::parts::{self, Hint, Side, Status, TileText, Value};
 use super::sound::{Sound, Sounds};
 use super::{H, W};
@@ -469,6 +469,12 @@ pub trait Screen<A> {
     fn state_id(&self) -> Option<String> {
         None
     }
+
+    /// Called by the program now and then (about once a second while a
+    /// menu is open) for screens that show changing values; true: redraw
+    fn tick(&mut self) -> bool {
+        false
+    }
 }
 
 /// One open screen, for remembering where we are
@@ -487,11 +493,24 @@ pub struct Ui<A> {
     pub backdrop: Canvas,
     toast: Option<(String, u32)>,
     pub sounds: Sounds,
+    /// the root screen asked to close (B on it): the program decides
+    left: bool,
 }
 
 impl<A> Ui<A> {
     pub fn new(root: Box<dyn Screen<A>>, backdrop: Canvas, sounds: Sounds) -> Ui<A> {
-        Ui { stack: vec![(root, Cursor::default())], backdrop, toast: None, sounds }
+        Ui { stack: vec![(root, Cursor::default())], backdrop, toast: None, sounds, left: false }
+    }
+
+    /// The root screen answered B with [`Response::Pop`] (a menu closes);
+    /// cleared by reading it
+    pub fn left_root(&mut self) -> bool {
+        std::mem::take(&mut self.left)
+    }
+
+    /// The top screen's [`Screen::tick`]; true: redraw
+    pub fn tick(&mut self) -> bool {
+        self.top().tick()
     }
 
     /// Play a sound (the program's own: Launch)
@@ -582,9 +601,11 @@ impl<A> Ui<A> {
                 redraw = true;
             }
             Response::Pop => {
+                sound = Some(Sound::Back);
                 if self.pop() {
-                    sound = Some(Sound::Back);
                     redraw = true;
+                } else {
+                    self.left = true;
                 }
             }
             Response::Toast(m, c) => {
@@ -628,7 +649,8 @@ impl<A> Ui<A> {
 fn draw_at<A>(stack: &mut [(Box<dyn Screen<A>>, Cursor)], i: usize, back: &Canvas, c: &mut Canvas, st: &Status) {
     if stack[i].0.page().layout == Layout::Dialog && i > 0 {
         draw_at(stack, i - 1, back, c, st);
-        paint::veil(c, 0, 0, W, H, NIGHT, 170);
+        // keeps the coverage right on a transparent layer (a plane)
+        c.fill_blend(0, 0, W, H, NIGHT, 170);
     } else {
         c.copy_from(back);
     }

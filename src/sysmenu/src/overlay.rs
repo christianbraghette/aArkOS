@@ -10,8 +10,6 @@ use std::time::Instant;
 
 use ui::draw::Canvas;
 use ui::kms::{Borrowed, Plane};
-use ui::theme::NIGHT;
-use ui::widgets;
 
 use crate::display::Display;
 use crate::procs::{self, Proc};
@@ -30,8 +28,6 @@ pub struct Overlay {
     pub h: i32,
     /// the game among the paused processes
     pub game: Option<Proc>,
-    /// backgrounds by veil strength: computed once per strength
-    veiled: Vec<(u32, Canvas)>,
     /// timing of the opening, logged with the first frame
     t0: Instant,
     /// "menu" or "pop-up": the timing line says which
@@ -72,7 +68,7 @@ impl Overlay {
         };
         let game = procs::find_game(&paused);
         times.push(("game", ms(t0)));
-        Some(Overlay { paused, kind, w, h, game, veiled: Vec::new(), t0, what, times })
+        Some(Overlay { paused, kind, w, h, game, t0, what, times })
     }
 
     pub fn paused(&self) -> usize {
@@ -92,28 +88,6 @@ impl Overlay {
         if !self.times.is_empty() {
             self.times.push((name, ms(self.t0)));
         }
-    }
-
-    /// The background of a menu with a veil of strength `a` (0-255): the
-    /// saved frame darkened, or a translucent NIGHT layer for the plane
-    pub fn veiled(&mut self, a: u32) -> &Canvas {
-        if let Some(i) = self.veiled.iter().position(|(k, _)| *k == a) {
-            return &self.veiled[i].1;
-        }
-        let c = match &self.kind {
-            Kind::Borrow { orig, .. } => {
-                let mut c = orig.clone();
-                widgets::veil(&mut c, a);
-                c
-            }
-            Kind::Plane => {
-                let mut c = Canvas::transparent(self.w, self.h);
-                c.fill_blend(0, 0, self.w, self.h, NIGHT, a);
-                c
-            }
-        };
-        self.veiled.push((a, c));
-        &self.veiled.last().unwrap().1
     }
 
     /// Show `c`; the first frame logs the timing line

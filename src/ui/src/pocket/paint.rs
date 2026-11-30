@@ -281,9 +281,57 @@ pub fn present(logical: &Canvas, out: &mut Canvas) {
     }
 }
 
+/// Draw a small logical layer at 2x onto `out` at x,y (screen pixels):
+/// its transparent pixels leave `out` as it is (a pop-up over a frame)
+pub fn present_over(layer: &Canvas, out: &mut Canvas, x: i32, y: i32) {
+    for ly in 0..layer.h {
+        for lx in 0..layer.w {
+            let i = (ly * layer.w + lx) as usize;
+            let a = layer.alpha.as_ref().map_or(255, |al| al[i] as u32);
+            if a == 0 {
+                continue;
+            }
+            // un-premultiply for Canvas::put (which mixes a plain colour)
+            let p = layer.px[i];
+            let un = |s: u32| ((p >> s & 255) * 255 / a).min(255);
+            let col = un(16) << 16 | un(8) << 8 | un(0);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                out.put(x + 2 * lx + dx, y + 2 * ly + dy, col, a);
+            }
+        }
+    }
+}
+
+/// A logical canvas holding `frame` (any size) scaled down to 320x240 and
+/// veiled toward NIGHT by `a` (0-255): the backdrop of a menu over a game
+pub fn veiled_frame(frame: &Canvas, a: i32) -> Canvas {
+    let mut c = Canvas::new(W, H);
+    c.blit_scaled(frame, 0, 0, W, H);
+    veil(&mut c, 0, 0, W, H, NIGHT, a);
+    c
+}
+
+/// A transparent logical layer, NIGHT at coverage `a`: the backdrop of a
+/// menu on a hardware plane over the running program
+pub fn veil_layer(a: u32) -> Canvas {
+    let mut c = Canvas::transparent(W, H);
+    c.fill_blend(0, 0, W, H, NIGHT, a);
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_go_over_frames() {
+        let mut l = Canvas::transparent(2, 1);
+        l.fill(1, 0, 1, 1, 0xffffff);
+        let mut o = Canvas::new(4, 2);
+        o.clear(0x123456);
+        present_over(&l, &mut o, 0, 0);
+        assert_eq!(o.px, vec![0x123456, 0x123456, 0xffffff, 0xffffff, 0x123456, 0x123456, 0xffffff, 0xffffff]);
+    }
 
     #[test]
     fn shapes_have_stepped_corners() {

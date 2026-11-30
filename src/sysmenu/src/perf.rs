@@ -18,13 +18,14 @@ use std::time::{Duration, Instant};
 
 use ui::draw::Canvas;
 use ui::settings::PerfOverlay;
-use ui::style::Style;
+use ui::pocket::art::{self, Face};
+use ui::pocket::paint;
 use ui::theme::{LAVENDER, NIGHT, SNOW, SUNSET};
 
 const EVERY: Duration = Duration::from_secs(1);
-/// from the top-left corner of the screen
-const MARGIN: i32 = 6;
-const PAD: i32 = 6;
+/// from the top-left corner of the screen (logical pixels, shown at 2x)
+const MARGIN: i32 = 3;
+const PAD: i32 = 3;
 /// translucent background, 0-255
 const BG_ALPHA: u32 = 170;
 /// the temperature turns SUNSET from here on (degrees C)
@@ -217,14 +218,15 @@ pub fn lines(mode: PerfOverlay, s: &Sample) -> Vec<(String, u32)> {
     }
 }
 
-/// The overlay as a small transparent canvas, and where it goes
-pub fn draw(st: &mut Style, mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i32, i32)> {
+/// The overlay as a small transparent canvas (screen pixels: the pocket
+/// font drawn at 2x), and where it goes
+pub fn draw(mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i32, i32)> {
     let lines = lines(mode, s);
     if lines.is_empty() {
         return None;
     }
-    let f = &mut st.tiny;
-    let lh = st.lh_tiny;
+    // logical pixels (shown at 2x)
+    let lh = Face::Regular.height() + 1;
     // a fixed size, the widest values: a new size each second would make
     // the display allocate new buffers each second
     let widest = Sample {
@@ -244,17 +246,19 @@ pub fn draw(st: &mut Style, mode: PerfOverlay, s: &Sample) -> Option<(Canvas, i3
     let w = lines
         .iter()
         .chain(wide.iter())
-        .map(|(t, _)| f.width(t))
+        .map(|(t, _)| art::width(Face::Regular, t))
         .max()
         .unwrap_or(0)
         + 2 * PAD;
-    let h = lh * lines.len() as i32 + 2 * PAD;
+    let h = lh * lines.len() as i32 + 2 * PAD - 1;
     let mut c = Canvas::transparent(w, h);
     c.fill_blend(0, 0, w, h, NIGHT, BG_ALPHA);
     for (i, (t, col)) in lines.iter().enumerate() {
-        f.draw(&mut c, PAD, PAD + i as i32 * lh, *col, t);
+        art::text(&mut c, PAD, PAD + i as i32 * lh, t, *col, Face::Regular);
     }
-    Some((c, MARGIN, MARGIN))
+    let mut out = Canvas::transparent(2 * w, 2 * h);
+    paint::present(&c, &mut out);
+    Some((out, 2 * MARGIN, 2 * MARGIN))
 }
 
 /// When the overlay is next due, and whether it is on screen

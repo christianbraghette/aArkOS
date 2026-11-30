@@ -2,7 +2,7 @@
 # aArkOS user interface programs (Rust). Built by build.sh for
 # aarch64-unknown-linux-musl as static binaries.
 #
-#   ui       shared library: drawing, fonts, input, KMS, system status
+#   ui       shared library: drawing, the pocket UI kit, input, KMS, status
 #   sysmenu  the system menu (FN), r36s-sysmenu
 #   home     the home screen (launcher), aarkos-home
 #   leaserun runs a command with a DRM lease from r36s-sysmenu, aarkos-lease-run
@@ -17,7 +17,6 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 libc = "0.2"
-fontdue = "0.9"
 png = "0.17"
 
 [profile.release]

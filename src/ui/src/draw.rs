@@ -8,7 +8,6 @@
 //! directly (image blits, wallpaper copies) only belongs on parts that are
 //! already opaque.
 
-use crate::font::Font;
 
 #[derive(Clone)]
 pub struct Canvas {
@@ -155,34 +154,6 @@ impl Canvas {
                 self.put(x0 + x, y0 + y, col, a as u32);
             }
         }
-    }
-
-    /// Text with its top-left corner at x,y; returns the pen position after it
-    pub fn text(&mut self, f: &mut Font, x: i32, y: i32, col: u32, s: &str) -> i32 {
-        let mut pen = x;
-        let ascent = f.ascent;
-        for ch in s.chars() {
-            let g = f.glyph(ch);
-            let top = y + ascent - g.ymax;
-            for gy in 0..g.h {
-                for gx in 0..g.w {
-                    let a = g.alpha[(gy * g.w + gx) as usize] as u32;
-                    self.put(pen + g.xmin + gx, top + gy, col, a);
-                }
-            }
-            pen += g.adv;
-        }
-        pen
-    }
-
-    pub fn text_right(&mut self, f: &mut Font, x1: i32, y: i32, col: u32, s: &str) {
-        let w = f.width(s);
-        self.text(f, x1 - w, y, col, s);
-    }
-
-    pub fn text_centre(&mut self, f: &mut Font, cx: i32, y: i32, col: u32, s: &str) {
-        let w = f.width(s);
-        self.text(f, cx - w / 2, y, col, s);
     }
 
     /// 640x480 PPM (P6) file: previews and tests

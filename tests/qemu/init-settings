@@ -10,15 +10,15 @@
 # Checks (each value is read back from /var/lib/r36s/settings):
 #   open: "settings" on the FIFO pauses tty1, shown in < 300 ms
 #   display: Brightness RIGHT -> 85; Screen off after RIGHT -> 10; Dim
-#     RIGHT -> 0; Font RIGHT -> smooth
-#   sound: Volume RIGHT -> 65
+#     LEFT -> 0 (a switch: LEFT off, RIGHT on)
+#   sound: Volume RIGHT -> 65; Menu sounds LEFT -> 0
 #   system: Performance RIGHT -> performance; Sleep after RIGHT -> 15;
 #     Power key RIGHT -> menu; Performance overlay RIGHT -> compact; Date
 #     and time A opens its editor, B leaves
 #     it with the clock unchanged (no value saved)
 #   emulation, about: open and close
-#   c8: after Settings closes, Home got exactly one SIGUSR1 (font changed);
-#     opening and closing Settings with no font change sends none
+#   c8: after Settings closes, Home got exactly one SIGUSR1 (menu sounds
+#     changed); opening and closing Settings without that change sends none
 #   reset: Emulation > Reset RetroArch settings, A, A (confirm) -> the
 #     user's retroarch.cfg is /usr/share/r36s/retroarch.cfg again
 #   c9: Emulation > RetroArch settings with no game -> /run/r36s/launch is
@@ -27,20 +27,23 @@
 #   -date, -emulation, -about, -reset.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - rows: Display, Sound, System, Emulation, About (opens on Display);
-#     A opens a page, B goes back one level, B on the first level closes
-#     Settings; every page opens on its first row; DOWN moves by one;
+#   - tiles, 3 a row: Display, Sound, System / Emulation, About (opens on
+#     Display; the pocket kit's grid: DOWN from a tile with nothing below
+#     goes to the last one); A opens a page, B goes back one level (to the
+#     same tile), B on the first level closes Settings; every page opens on
+#     its first row; DOWN moves by one;
 #   - LEFT/RIGHT change the selected value (choices in the order of the
 #     plan's table: screen off never,1,2,5,10; sleep never,5,10,15,30;
 #     performance powersave,balanced,performance; power key sleep,menu;
-#     performance overlay off,compact,full; font pixel,smooth; dim on,off);
+#     performance overlay off,compact,full); switches (dim, menu sounds):
+#     LEFT off, RIGHT on;
 #   - Reset RetroArch settings asks first: A on the row, A confirms;
 #   - the daemon finds Home by its process name "aarkos-home".
 . /test/lib.sh
-GO_SOUND="$DOWN"            # from Display, on the first level
-GO_SYSTEM="$DOWN"           # from Sound
-GO_EMULATION="$DOWN"        # from System
-GO_ABOUT="$DOWN"            # from Emulation
+GO_SOUND="$RIGHT"           # from Display, on the first level (tiles, 3 a row)
+GO_SYSTEM="$RIGHT"          # from Sound
+GO_EMULATION="$DOWN $LEFT"  # from System: DOWN lands on About (the short row)
+GO_ABOUT="$RIGHT"           # from Emulation
 GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
 CONFIRM_RESET="$A"
 CFG=/root/.config/retroarch/retroarch.cfg
@@ -72,12 +75,12 @@ if open_settings "open"; then
 	grab display
 	keys $RIGHT; sleep 0.3                      # Brightness 80 -> 85
 	keys $DOWN $RIGHT; sleep 0.3                # Screen off 5 -> 10
-	keys $DOWN $RIGHT; sleep 0.3                # Dim on -> off
-	keys $DOWN $RIGHT; sleep 1.5                # Font pixel -> smooth
+	keys $DOWN $LEFT; sleep 1.5                 # Dim on -> off
 	grab display-changed
 	keys $B; sleep 1
 	keys $GO_SOUND $A; sleep 1.5
 	keys $RIGHT; sleep 0.5                      # Volume 60 -> 65
+	keys $DOWN $LEFT; sleep 0.5                 # Menu sounds on -> off
 	grab sound
 	keys $B; sleep 1
 	keys $GO_SYSTEM $A; sleep 1.5
@@ -104,22 +107,22 @@ close_menus $APP
 check_setting "display" brightness 85
 check_setting "display" screen_off 10
 check_setting "display" dim 0
-check_setting "display" font smooth
 check_setting "sound" volume 65
+check_setting "sound" menu_sounds 0
 check_setting "system" profile performance
 check_setting "system" sleep_after 15
 check_setting "system" power_key menu
 check_setting "system" perf_overlay compact
 wait_for '[ "$(usr1)" -ge 1 ]' 3
-check "c8: one SIGUSR1 to Home after the font change ($(usr1))" '[ "$(usr1)" = 1 ]'
+check "c8: one SIGUSR1 to Home after the menu sounds change ($(usr1))" '[ "$(usr1)" = 1 ]'
 
-# --- no font change: no SIGUSR1
+# --- no menu sounds change: no SIGUSR1
 if open_settings "c8 again"; then
 	keys $GO_SOUND $A; sleep 1
 	keys $LEFT; sleep 0.5                       # Volume 65 -> 60
 	close_menus $APP
 	sleep 1.5
-	check "c8: no SIGUSR1 without a font change ($(usr1))" '[ "$(usr1)" = 1 ]'
+	check "c8: no SIGUSR1 without a menu sounds change ($(usr1))" '[ "$(usr1)" = 1 ]'
 	check_setting "sound" volume 60
 fi
 close_menus $APP

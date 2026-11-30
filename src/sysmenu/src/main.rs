@@ -29,14 +29,16 @@
 //! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm> <quick|game|power|osd|perf> [<entry> [<slot>]]
+//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|osd|perf> [<entry> [<slot>]]
 //!                                 draw a screen into a 640x480 PPM file
 //!                                 (no device needed). Background:
-//!                                 AARKOS_WALLPAPER, else a test pattern;
-//!                                 AARKOS_FONT=smooth: DejaVu (AARKOS_FONTS
-//!                                 = their folder), else the pixel font.
-//!                                 game: entry 3 = Save (default), 4 = Load,
+//!                                 AARKOS_WALLPAPER, else a test pattern.
+//!                                 entry: the selected item (settings: the
+//!                                 group opened); game: 1 = Save, 2 = Load,
 //!                                 <slot> 0-3 chosen; perf: entry 1 = full
+//!
+//! The menus are pages of the pocket kit (ui::pocket, session.rs); the
+//! Settings groups are a provider of its "settings" slot (settings_ui.rs).
 
 mod audio;
 mod clock;
@@ -51,22 +53,27 @@ mod perf;
 mod power;
 mod procs;
 mod retroarch;
+mod session;
 mod settings_ui;
 
+use std::cell::RefCell;
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ui::draw::Canvas;
 use ui::input::{self, Event, Input};
-use ui::settings::{Apply, FontStyle, PerfOverlay, PowerKey, Settings, Store};
-use ui::style::Style;
-use ui::{log, widgets};
+use ui::log;
+use ui::pocket::page::Screen;
+use ui::pocket::registry::Registry;
+use ui::settings::{Apply, PerfOverlay, PowerKey, Store};
 
 use display::Display;
 use idle::{Action, Idle};
 use overlay::Overlay;
 use retroarch::{Game, SlotTracker, AUTO, SLOTS};
+use session::{Act, SharedStore};
 
 pub const STAGE: &str = "sysmenu";
 const SUSPEND: &str = "/usr/libexec/r36s/suspend";
@@ -88,6 +95,7 @@ pub fn quitting() -> bool {
 }
 
 /// What to do once the menus are closed and tty1 continues
+#[derive(Debug)]
 pub enum After {
     Nothing,
     SaveState(i32),
@@ -120,11 +128,10 @@ pub enum Ev {
 /// The daemon's state, shared by every screen
 pub struct Sys {
     pub inp: Input,
-    pub store: Store,
-    pub style: Style,
+    /// shared with the Settings pages while a menu is open
+    pub store: SharedStore,
     pub idle: Idle,
     pub tracker: SlotTracker,
-    pub wallpaper: Option<Canvas>,
     pub disp: Display,
     fifo: Option<cmd::Fifo>,
     /// the backlight is off (idle): the gamepad is grabbed
@@ -152,7 +159,7 @@ impl Sys {
             }
             let now = Instant::now();
             // the performance overlay turned on: its first check in a second
-            if self.perf.deadline().is_none() && self.store.values.perf_overlay != PerfOverlay::Off {
+            if self.perf.deadline().is_none() && self.store.borrow().values.perf_overlay != PerfOverlay::Off {
                 self.perf.schedule(now, true);
             }
             let mut t: i64 = if timeout_ms < 0 {
@@ -160,8 +167,9 @@ impl Sys {
             } else {
                 (timeout_ms as i64 - start.elapsed().as_millis() as i64).max(0)
             };
+            let idle_due = self.idle.next_deadline(now, &self.store.borrow().values);
             let due = [
-                self.idle.next_deadline(now, &self.store.values),
+                idle_due,
                 self.disp.deadline().map(|d| d.saturating_duration_since(now)),
                 self.perf.deadline().map(|d| d.saturating_duration_since(now)),
             ];
@@ -213,7 +221,7 @@ impl Sys {
     /// The performance overlay, once a second while it is on: drawn over a
     /// game, taken away otherwise (no game, a menu open, the screen off)
     fn perf_tick(&mut self, now: Instant) {
-        let mode = self.store.values.perf_overlay;
+        let mode = self.store.borrow().values.perf_overlay;
         self.perf.schedule(now, mode != PerfOverlay::Off);
         let pid = self.disp.lessee_pid();
         let show = mode != PerfOverlay::Off
@@ -223,7 +231,7 @@ impl Sys {
             && self.perf.is_game(pid);
         if show {
             let s = self.perf.sampler.sample();
-            if let Some(hud) = perf::draw(&mut self.style, mode, &s) {
+            if let Some(hud) = perf::draw(mode, &s) {
                 match self.disp.hud(Some(hud)) {
                     Ok(()) => {
                         if !self.perf.shown {
@@ -255,35 +263,39 @@ impl Sys {
     fn idle_tick(&mut self, now: Instant) {
         // a few at most (dim and screen off can be due together)
         for _ in 0..4 {
-            let Some(a) = self.idle.tick(now, &self.store.values) else { break };
+            let a = self.idle.tick(now, &self.store.borrow().values);
+            let Some(a) = a else { break };
             self.idle_action(a);
         }
     }
 
     fn idle_action(&mut self, a: Action) {
-        let b = self.store.values.brightness;
+        let b = self.store.borrow().values.brightness;
+        let store = self.store.borrow();
         match a {
             Action::Dim => {
                 log::log(STAGE, "idle: dim");
-                self.store.apply_now(Apply::Brightness((b / 2).max(1)));
+                store.apply_now(Apply::Brightness((b / 2).max(1)));
             }
             Action::ScreenOff => {
                 log::log(STAGE, "idle: screen off");
-                self.store.apply_now(Apply::Backlight(false));
+                store.apply_now(Apply::Backlight(false));
                 // the press that wakes it must not reach the game
                 self.inp.grab(true);
                 self.screen_off = true;
             }
             Action::Wake => {
                 log::log(STAGE, "idle: wake");
-                self.store.apply_now(Apply::Backlight(true));
-                self.store.apply_now(Apply::Brightness(b));
+                store.apply_now(Apply::Backlight(true));
+                store.apply_now(Apply::Brightness(b));
+                drop(store);
                 if std::mem::take(&mut self.screen_off) && !self.busy {
                     self.inp.wait_released();
                     self.inp.grab(false);
                 }
             }
             Action::Sleep => {
+                drop(store);
                 log::log(STAGE, "idle: sleep");
                 self.suspend();
             }
@@ -309,65 +321,30 @@ impl Sys {
         let t0 = Instant::now();
         let d = if k == input::KEY_VOLUMEUP { STEP } else { -STEP };
         let bright = self.inp.fn_held();
-        if bright {
-            self.store.step_brightness(d);
-        } else {
-            self.store.step_volume(d);
-        }
+        let (label, pct) = {
+            let mut store = self.store.borrow_mut();
+            if bright {
+                ("Brightness", store.step_brightness(d))
+            } else {
+                ("Volume", store.step_volume(d))
+            }
+        };
         if self.disp.leases.is_some() {
-            let v = &self.store.values;
-            let (label, pct) = if bright { ("Brightness", v.brightness) } else { ("Volume", v.volume) };
-            osd::popup(&mut self.disp, &mut self.style, label, pct, t0);
-        }
-    }
-
-    /// The typefaces of the font setting (it may have changed in the file)
-    fn ensure_style(&mut self) {
-        if self.style.font == self.store.values.font {
-            return;
-        }
-        match Style::load(self.store.values.font) {
-            Ok(s) => self.style = s,
-            Err(e) => log::log(STAGE, &format!("cannot load the {} font: {e}", self.store.values.font.name())),
+            osd::popup(&mut self.disp, label, pct, t0);
         }
     }
 }
 
-/// Settings (agent C's screens) over the borrowed screen; None: back to
-/// the menu below
-pub fn settings(sys: &mut Sys, ov: &mut Overlay, in_game: bool) -> Option<After> {
-    // Settings covers the whole screen: an opaque canvas
-    let mut canvas = Canvas::new(ov.w, ov.h);
-    let disp = &mut sys.disp;
-    let mut present = |c: &Canvas| ov.show(disp, c);
-    let exit = {
-        let mut ctx = settings_ui::Ctx {
-            canvas: &mut canvas,
-            present: &mut present,
-            inp: &mut sys.inp,
-            style: &mut sys.style,
-            store: &mut sys.store,
-            wallpaper: sys.wallpaper.as_ref(),
-            in_game,
-        };
-        settings_ui::run(&mut ctx)
-    };
-    // presses in Settings did not go through Sys::next
-    let _ = sys.idle.input(Instant::now());
-    match exit {
-        settings_ui::Exit::Back => None,
-        settings_ui::Exit::RetroArchSettings => Some(if in_game { After::MenuToggle } else { After::RetroArch }),
-        settings_ui::Exit::Quit => {
-            if !quitting() {
-                sys.gone = true;
-            }
-            Some(After::Nothing)
-        }
-    }
+/// The registry of a session: the built-in Settings groups (plugins will
+/// be registered here too)
+fn registry(store: &SharedStore, in_game: bool) -> Rc<RefCell<Registry>> {
+    let reg = Registry::new();
+    reg.borrow_mut().register(Box::new(settings_ui::SystemSettings::new(store.clone(), in_game)));
+    reg
 }
 
 /// The first screen of a session over the borrowed screen
-enum Screen {
+enum First {
     /// FN: the quick menu or the game menu
     Menu,
     Power,
@@ -391,38 +368,49 @@ fn log_open(ov: &Overlay, game: &Option<Game>, tracker: &mut SlotTracker) {
 
 /// Borrow the screen, run `first` (and whatever it leads to), give the
 /// screen back and do what was chosen. `t0`: the key that opened it.
-fn session(sys: &mut Sys, first: Screen, t0: Instant) {
-    let what = if matches!(first, Screen::Osd) { "pop-up" } else { "menu" };
+fn session(sys: &mut Sys, first: First, t0: Instant) {
+    let what = if matches!(first, First::Osd) { "pop-up" } else { "menu" };
     let Some(mut ov) = Overlay::open(&sys.disp, t0, what) else { return };
     sys.inp.grab(true);
     sys.busy = true;
     // never over our menus (it comes back within a second of closing)
     sys.perf_hide();
-    if sys.store.reload_if_changed() {
+    if sys.store.borrow_mut().reload_if_changed() {
         log::log(STAGE, "settings file changed, read again");
     }
-    sys.ensure_style();
     ov.stage("settings");
-    let font = sys.store.values.font;
+    let sounds = sys.store.borrow().values.menu_sounds;
     let game = ov.game.map(Game::new);
-    if !matches!(first, Screen::Osd) {
+    if !matches!(first, First::Osd) {
         log_open(&ov, &game, &mut sys.tracker);
     }
 
     let mut screen = first;
     let after = loop {
         match screen {
-            Screen::Osd => match osd::run(sys, &mut ov) {
+            First::Osd => match osd::run(sys, &mut ov) {
                 osd::End::Done => break After::Nothing,
                 osd::End::Menu => {
                     log_open(&ov, &game, &mut sys.tracker);
-                    screen = Screen::Menu;
+                    screen = First::Menu;
                 }
-                osd::End::Power(held) => break power::key(sys, &mut ov, held).unwrap_or(After::Nothing),
+                osd::End::Power(held) => break power::key(sys, &mut ov, held),
             },
-            Screen::Menu => break menu::run(sys, &mut ov, game.as_ref()),
-            Screen::Power => break power::run(sys, &mut ov).unwrap_or(After::Nothing),
-            Screen::Settings => break settings(sys, &mut ov, game.is_some()).unwrap_or(After::Nothing),
+            first => {
+                let in_game = game.is_some();
+                let reg = registry(&sys.store, in_game);
+                let veil = if in_game { session::VEIL_GAME } else { session::VEIL_HOME };
+                let root: Box<dyn Screen<Act>> = match (first, &game) {
+                    (First::Menu, Some(g)) => {
+                        let view = menu::GameView::new(g, sys.tracker.current(g.proc));
+                        Box::new(menu::GameMenu::new(view, sys.store.clone(), reg))
+                    }
+                    (First::Menu, None) => Box::new(menu::QuickMenu::new(sys.store.clone(), reg)),
+                    (First::Power, _) => Box::new(power::PowerDialog::new()),
+                    (_, _) => menu::settings_screen(&reg),
+                };
+                break session::run(sys, &mut ov, root, veil, in_game);
+            }
         }
     };
 
@@ -434,8 +422,8 @@ fn session(sys: &mut Sys, first: Screen, t0: Instant) {
     }
     sys.busy = false;
     ov.close(&mut sys.disp);
-    if sys.store.values.font != font {
-        log::log(STAGE, "font changed: Home reloads it");
+    if sys.store.borrow().values.menu_sounds != sounds {
+        log::log(STAGE, "menu sounds changed: Home reads the settings again");
         procs::signal_home(libc::SIGUSR1);
     }
     finish(sys, after, game.map(|g| g.proc));
@@ -610,62 +598,68 @@ fn fake_thumb(hue: u32) -> Canvas {
     c
 }
 
-fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> std::io::Result<()> {
-    let font = match std::env::var("AARKOS_FONT").as_deref() {
-        Ok("smooth") => FontStyle::Smooth,
-        _ => FontStyle::Pixel,
-    };
-    let mut s = Style::load(font)?;
-    let screen = widgets::load_wallpaper(640, 480).unwrap_or_else(|| {
-        let mut c = Canvas::new(640, 480);
-        for y in 0..480 {
-            for x in 0..640 {
-                c.px[(y * 640 + x) as usize] = if (x / 40 + y / 40) % 2 == 1 { 0x406080 } else { 0xc08040 };
-            }
-        }
-        c
-    });
-    let values = Settings::default();
+/// What is under the menus in a preview: the wallpaper (AARKOS_WALLPAPER)
+/// or a test pattern
+fn preview_screen() -> Canvas {
     let mut c = Canvas::new(640, 480);
-    let veiled = |a: u32| {
-        let mut b = screen.clone();
-        widgets::veil(&mut b, a);
-        b
-    };
-    match what {
-        "quick" | "game" => {
-            let view = (what == "game").then(|| {
-                let t = menu::now_secs() - 1200;
-                let slot = slot.unwrap_or(2);
-                menu::GameView {
-                    name: "Metroid Fusion".to_string(),
-                    system: "Game Boy Advance".to_string(),
-                    known: true,
-                    slots: vec![
-                        menu::Slot::new(Some(t - 86_400), Some(fake_thumb(0x10))),
-                        menu::Slot::new(None, None),
-                        menu::Slot::new(Some(t - 3 * 86_400), None),
-                        menu::Slot::new(Some(t), Some(fake_thumb(0x400000))),
-                        menu::Slot::new(None, None),
-                    ],
-                    save: slot.clamp(0, SLOTS - 1),
-                    load: slot.clamp(AUTO, SLOTS - 1),
+    let path = std::env::var("AARKOS_WALLPAPER").unwrap_or_default();
+    match ui::image::load_png(&path) {
+        Ok(img) => c.blit_scaled(&img, 0, 0, 640, 480),
+        Err(_) => {
+            for y in 0..480 {
+                for x in 0..640 {
+                    c.px[(y * 640 + x) as usize] = if (x / 40 + y / 40) % 2 == 1 { 0x406080 } else { 0xc08040 };
                 }
-            });
-            let mut m = menu::Menu::new(view);
-            if m.game.is_some() {
-                m.sel = entry.unwrap_or(3);
-            } else if let Some(e) = entry {
-                m.sel = e;
             }
-            m.sel = m.sel.min(m.items.len() - 1);
-            let veil = if m.game.is_some() { menu::VEIL_GAME } else { menu::VEIL_QUICK };
-            menu::draw(&mut c, &mut s, &veiled(veil), &mut m, &values);
         }
-        "power" => power::draw(&mut c, &mut s, &veiled(power::VEIL), entry.unwrap_or(0)),
+    }
+    c
+}
+
+/// A screen into a 640x480 PPM file: quick, game, power, settings (entry:
+/// the group to open), osd, perf (entry 1: full)
+fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> std::io::Result<()> {
+    use ui::pocket::page::{Key, Ui};
+    use ui::pocket::parts::Status;
+    use ui::pocket::sound::Sounds;
+    use ui::pocket::{paint, W};
+
+    let screen = preview_screen();
+    let mut c = Canvas::new(640, 480);
+    let store: SharedStore = Rc::new(RefCell::new(Store::open()));
+    let in_game = what == "game";
+    let reg = registry(&store, in_game);
+    let root: Box<dyn Screen<Act>> = match what {
+        "quick" => Box::new(menu::QuickMenu::new(store.clone(), reg.clone())),
+        "game" => {
+            let t = menu::now_secs() - 1200;
+            let slot = slot.unwrap_or(2);
+            let view = menu::GameView {
+                name: "Metroid Fusion".to_string(),
+                system: "Game Boy Advance".to_string(),
+                folder: Some("gba".into()),
+                known: true,
+                slots: vec![
+                    menu::Slot::new(Some(t - 86_400), Some(fake_thumb(0x10))),
+                    menu::Slot::new(None, None),
+                    menu::Slot::new(Some(t - 3 * 86_400), None),
+                    menu::Slot::new(Some(t), Some(fake_thumb(0x400000))),
+                    menu::Slot::new(None, None),
+                ],
+                save: slot.clamp(0, SLOTS - 1),
+                load: slot.clamp(AUTO, SLOTS - 1),
+            };
+            Box::new(menu::GameMenu::new(view, store.clone(), reg.clone()))
+        }
+        "power" => Box::new(power::PowerDialog::new()),
+        "settings" => menu::settings_screen(&reg),
         "osd" => {
             c.copy_from(&screen);
-            widgets::osd(&mut c, &mut s, "Volume", values.volume);
+            let v = store.borrow().values.volume;
+            let mut l = Canvas::transparent(W, 36);
+            ui::pocket::parts::osd(&mut l, "Volume", v);
+            paint::present_over(&l, &mut c, 0, 0);
+            return c.write_ppm(path);
         }
         // the performance overlay over the screen, as the cursor plane
         // blends it (premultiplied colour over); entry 1 = full
@@ -685,7 +679,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
                 ram: Some((312, 981)),
                 swap: Some(0),
             };
-            if let Some((h, x0, y0)) = perf::draw(&mut s, mode, &sample) {
+            if let Some((h, x0, y0)) = perf::draw(mode, &sample) {
                 let alpha = h.alpha.as_ref().expect("a transparent canvas");
                 for y in 0..h.h {
                     for x in 0..h.w {
@@ -701,9 +695,33 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
                     }
                 }
             }
+            return c.write_ppm(path);
         }
         _ => return Err(std::io::Error::other(format!("unknown screen {what}"))),
+    };
+    let veil = if in_game { session::VEIL_GAME } else { session::VEIL_HOME };
+    let mut ui: Ui<Act> = Ui::new(root, paint::veiled_frame(&screen, veil as i32), Sounds::new(false));
+    if what == "settings" {
+        if let Some(e) = entry {
+            ui.select(e, false);
+            ui.key(Key::A);
+        }
+    } else if let (true, Some(e)) = (in_game, entry) {
+        // moved there with a key: the game menu's hints follow the tile
+        if e > 0 {
+            ui.select(e - 1, false);
+            ui.key(Key::Right);
+        } else {
+            ui.select(1, false);
+            ui.key(Key::Left);
+        }
+    } else if let Some(e) = entry {
+        ui.select(e, false);
     }
+    let st = Status { battery: Some((82, false)), clock: "21:47".into() };
+    let mut l = ui::pocket::canvas();
+    ui.draw(&mut l, &st);
+    paint::present(&l, &mut c);
     c.write_ppm(path)
 }
 
@@ -711,8 +729,6 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
 
 extern "C" fn on_signal(_: libc::c_int) {
     QUIT.store(true, Ordering::Relaxed);
-    // Settings runs its own input loop: tell it to stop too
-    settings_ui::STOP.store(true, Ordering::Relaxed);
 }
 
 fn install_signals() {
@@ -779,14 +795,7 @@ fn main() {
     install_signals();
     // speaker / headphones: the codec's output follows the jack
     audio::start();
-    let store = Store::open();
-    let style = match Style::load(store.values.font) {
-        Ok(s) => s,
-        Err(e) => {
-            log::log(STAGE, &format!("cannot load the fonts: {e}"));
-            std::process::exit(1);
-        }
-    };
+    let store = Rc::new(RefCell::new(Store::open()));
     let fifo = match cmd::Fifo::open() {
         Ok(f) => Some(f),
         Err(e) => {
@@ -804,10 +813,8 @@ fn main() {
     let mut sys = Sys {
         inp,
         store,
-        style,
         idle: Idle::new(Instant::now()),
         tracker: SlotTracker::default(),
-        wallpaper: widgets::load_wallpaper(640, 480),
         disp,
         fifo,
         screen_off: false,
@@ -836,32 +843,33 @@ fn main() {
         }
         let timeout = if has_power { -1 } else { POWER_RETRY.as_millis() as i32 };
         match sys.next(timeout, true) {
-            Ev::FnUp if !sys.inp.fn_used() => session(&mut sys, Screen::Menu, Instant::now()),
+            Ev::FnUp if !sys.inp.fn_used() => session(&mut sys, First::Menu, Instant::now()),
             Ev::Press(k @ (input::KEY_VOLUMEUP | input::KEY_VOLUMEDOWN)) => {
                 let t0 = Instant::now();
                 sys.volume_key(k);
                 // lease mode: the pop-up is already on the cursor plane
                 if sys.disp.leases.is_none() {
-                    session(&mut sys, Screen::Osd, t0);
+                    session(&mut sys, First::Osd, t0);
                 }
             }
             Ev::Power(held) => {
-                if held || sys.store.values.power_key == PowerKey::Menu {
-                    session(&mut sys, Screen::Power, Instant::now());
+                if held || sys.store.borrow().values.power_key == PowerKey::Menu {
+                    session(&mut sys, First::Power, Instant::now());
                 } else {
                     sys.suspend();
                 }
             }
             Ev::Cmd(c) => match c.as_str() {
-                "settings" => session(&mut sys, Screen::Settings, Instant::now()),
-                "power" => session(&mut sys, Screen::Power, Instant::now()),
+                "settings" => session(&mut sys, First::Settings, Instant::now()),
+                "power" => session(&mut sys, First::Power, Instant::now()),
                 // r36s-settings set (the launcher's Settings, scripts): the
                 // value goes through the settings in memory, applied and saved
                 set if set.starts_with("set ") => {
                     let (key, value) = set[4..].split_once(' ').unwrap_or((&set[4..], ""));
-                    match sys.store.values.with(key, value.trim()) {
+                    let new = sys.store.borrow().values.with(key, value.trim());
+                    match new {
                         Some(new) => {
-                            sys.store.update(|s| *s = new);
+                            sys.store.borrow_mut().update(|s| *s = new);
                             log::log(STAGE, &format!("setting {key} = {}", value.trim()));
                             if key == "perf_overlay" {
                                 sys.perf_tick(Instant::now());

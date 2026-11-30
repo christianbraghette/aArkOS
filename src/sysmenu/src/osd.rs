@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The volume pop-up (docs/mockups 11): the volume keys outside the menus.
+//! The volume pop-up (docs/mockups/pocket 07): the volume keys outside the
+//! menus.
 //!
 //! Lease mode: the pop-up is drawn on the cursor plane over whatever runs,
 //! which is not paused, and taken away 1 s after the last key
@@ -14,8 +15,7 @@ use std::time::{Duration, Instant};
 
 use ui::draw::Canvas;
 use ui::input;
-use ui::style::Style;
-use ui::widgets as w;
+use ui::pocket::{paint, parts, W};
 
 use crate::display::Display;
 use crate::overlay::Overlay;
@@ -23,21 +23,29 @@ use crate::{Ev, Sys};
 
 const SHOW: Duration = Duration::from_secs(1);
 
-/// The rectangle widgets::osd draws on a `sw` wide screen: the 320x46
-/// pill at y 16 and its 2 px border
-fn rect(sw: i32) -> (i32, i32, i32, i32) {
-    ((sw - 320) / 2 - 2, 14, 324, 50)
+/// Where parts::osd draws, in logical pixels: its frame and the shadow
+/// under it
+const RECT: (i32, i32, i32, i32) = ((W - 150) / 2, 8, 150, 28);
+
+/// The pop-up as a small transparent layer (logical pixels) and its place
+/// on the screen (screen pixels, for a `sw` x `sh` screen)
+fn layer(label: &str, pct: i32, sw: i32, sh: i32) -> (Canvas, i32, i32) {
+    let (x, y, w, h) = RECT;
+    let mut c = Canvas::transparent(W, y + h);
+    parts::osd(&mut c, label, pct);
+    let l = c.crop(x, y, w, h);
+    // the logical screen is centred at 2x on the panel
+    let (ox, oy) = ((sw - 2 * W) / 2, (sh - 2 * ui::pocket::H) / 2);
+    (l, ox + 2 * x, oy + 2 * y)
 }
 
 /// Lease mode: show the pop-up on the cursor plane (its key already
 /// applied); `t0`: the key press, for the timing line
-pub fn popup(disp: &mut Display, s: &mut Style, label: &str, pct: i32, t0: Instant) {
-    let Some(sw) = disp.leases.as_ref().map(|l| l.master.w) else { return };
-    let (x, y, pw, ph) = rect(sw);
-    // drawn where widgets::osd puts it, then only its rectangle is kept
-    let mut c = Canvas::transparent(sw, y + ph);
-    w::osd(&mut c, s, label, pct);
-    let c = c.crop(x, y, pw, ph);
+pub fn popup(disp: &mut Display, label: &str, pct: i32, t0: Instant) {
+    let Some((sw, sh)) = disp.leases.as_ref().map(|l| (l.master.w, l.master.h)) else { return };
+    let (l, x, y) = layer(label, pct, sw, sh);
+    let mut c = Canvas::transparent(2 * l.w, 2 * l.h);
+    paint::present(&l, &mut c);
     let drawn = t0.elapsed().as_millis();
     match disp.popup(&c, x, y) {
         Ok(()) => ui::log::log(
@@ -70,9 +78,16 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay) -> End {
         if let Some(orig) = ov.orig() {
             canvas.copy_from(orig);
         }
-        let v = &sys.store.values;
-        let (label, pct) = if bright { ("Brightness", v.brightness) } else { ("Volume", v.volume) };
-        w::osd(&mut canvas, &mut sys.style, label, pct);
+        let (label, pct) = {
+            let v = &sys.store.borrow().values;
+            if bright {
+                ("Brightness", v.brightness)
+            } else {
+                ("Volume", v.volume)
+            }
+        };
+        let (l, x, y) = layer(label, pct, ov.w, ov.h);
+        paint::present_over(&l, &mut canvas, x, y);
         ov.show(&mut sys.disp, &canvas);
         let left = SHOW.saturating_sub(last.elapsed());
         if left.is_zero() {
@@ -98,8 +113,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn popup_rectangle_holds_the_osd_panel() {
-        // widgets::osd: 320x46 at ((640-320)/2, 16), border 2 px
-        assert_eq!(rect(640), (158, 14, 324, 50));
+    fn popup_sits_at_the_top_centre() {
+        let (l, x, y) = layer("Volume", 60, 640, 480);
+        assert_eq!((l.w, l.h, x, y), (150, 28, 170, 16));
+        // the frame is opaque, the corners are not
+        assert_eq!(l.argb(0) >> 24, 0);
+        assert_eq!(l.argb(10 * 150 + 5) >> 24, 255);
     }
 }
