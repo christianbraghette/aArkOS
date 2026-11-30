@@ -34,6 +34,9 @@
 #                    Sleep, power_key=menu
 #   init-settings    every Settings page, each value saved, C8 (SIGUSR1 on
 #                    font change), Reset RetroArch settings, C9
+#   init-tweaks      Settings > Tweaks writes config.txt and restarts; the
+#                    tweaks test screen, a trial that passes (kept) and one
+#                    that fails (good values back, restart)
 #   init-idle        dim, screen off, swallowed waking press, sleep (short
 #                    timeouts with AARKOS_IDLE_SCALE=1)
 #   init-home        aarkos-home alone: lists, navigation, /run/r36s/launch
@@ -257,7 +260,7 @@ cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dej
 install -m 755 "$T/r36s-settings-stub" "$IR/usr/bin/r36s-settings"
 
 # the system scripts, where build.sh installs them
-for f in frontend run-core log; do
+for f in frontend run-core log tweak-test; do
 	[ -f "$ROOTFS/$f" ] && install -m 755 "$ROOTFS/$f" "$IR/usr/libexec/r36s/$f"
 done
 cat > "$IR/usr/libexec/r36s/suspend" <<'EOF'

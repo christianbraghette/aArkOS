@@ -27,7 +27,8 @@
 #   -date, -emulation, -about, -reset.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - rows: Display, Sound, System, Emulation, About (opens on Display);
+#   - rows: Display, Sound, System, Tweaks, Emulation, About (opens on
+#     Display; Tweaks is init-tweaks');
 #     A opens a page, B goes back one level, B on the first level closes
 #     Settings; every page opens on its first row; DOWN moves by one;
 #   - LEFT/RIGHT change the selected value (choices in the order of the
@@ -39,7 +40,7 @@
 . /test/lib.sh
 GO_SOUND="$DOWN"            # from Display, on the first level
 GO_SYSTEM="$DOWN"           # from Sound
-GO_EMULATION="$DOWN"        # from System
+GO_EMULATION="$DOWN $DOWN"  # from System (Tweaks between: init-tweaks)
 GO_ABOUT="$DOWN"            # from Emulation
 GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
 CONFIRM_RESET="$A"

@@ -9,7 +9,8 @@
 //!   POWER                        sleep or the power menu ("Power key");
 //!                                held 1 s: the power menu
 //!   /run/r36s/sysmenu.cmd        "settings", "power", "set KEY VALUE"
-//!                                (contract C7)
+//!                                (contract C7), "tweak-test" (the test of
+//!                                new performance tweaks, tweaks.rs)
 //!   /run/r36s/display.sock       DRM leases for the program on screen
 //!                                (contract C10, lease mode)
 //!
@@ -52,6 +53,8 @@ mod power;
 mod procs;
 mod retroarch;
 mod settings_ui;
+mod tweak_test;
+mod tweaks;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -357,6 +360,7 @@ pub fn settings(sys: &mut Sys, ov: &mut Overlay, in_game: bool) -> Option<After>
     match exit {
         settings_ui::Exit::Back => None,
         settings_ui::Exit::RetroArchSettings => Some(if in_game { After::MenuToggle } else { After::RetroArch }),
+        settings_ui::Exit::Restart => Some(After::Run("reboot")),
         settings_ui::Exit::Quit => {
             if !quitting() {
                 sys.gone = true;
@@ -374,6 +378,8 @@ enum Screen {
     Settings,
     /// volume pop-up (the key is already applied)
     Osd,
+    /// the test of new performance tweaks (tweaks.rs)
+    TweakTest,
 }
 
 fn log_open(ov: &Overlay, game: &Option<Game>, tracker: &mut SlotTracker) {
@@ -423,6 +429,7 @@ fn session(sys: &mut Sys, first: Screen, t0: Instant) {
             Screen::Menu => break menu::run(sys, &mut ov, game.as_ref()),
             Screen::Power => break power::run(sys, &mut ov).unwrap_or(After::Nothing),
             Screen::Settings => break settings(sys, &mut ov, game.is_some()).unwrap_or(After::Nothing),
+            Screen::TweakTest => break tweak_test::run(sys, &mut ov),
         }
     };
 
@@ -855,6 +862,8 @@ fn main() {
             Ev::Cmd(c) => match c.as_str() {
                 "settings" => session(&mut sys, Screen::Settings, Instant::now()),
                 "power" => session(&mut sys, Screen::Power, Instant::now()),
+                // the frontend runs the test of new tweaks (rootfs/tweak-test)
+                "tweak-test" => session(&mut sys, Screen::TweakTest, Instant::now()),
                 // r36s-settings set (the launcher's Settings, scripts): the
                 // value goes through the settings in memory, applied and saved
                 set if set.starts_with("set ") => {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Settings (docs/mockups 06-10): Display, Sound, System, Emulation, About,
-//! and the date and time page under System.
+//! Settings (docs/mockups 06-10): Display, Sound, System, Tweaks,
+//! Emulation, About, and the date and time page under System. Tweaks
+//! (memory speed, undervolt) live in config.txt and take effect after a
+//! restart and a test (tweaks.rs).
 //!
 //! [`run`] drives the pages until the user leaves Settings or picks an entry
 //! the daemon has to carry out (RetroArch settings). Drawing is kept apart
@@ -19,6 +21,7 @@ use ui::theme::*;
 use ui::widgets::{self as w, Value};
 
 use crate::clock;
+use crate::tweaks::{self, Tweaks};
 
 /// Set by the daemon's signal handler: leave at the next input timeout
 pub static STOP: AtomicBool = AtomicBool::new(false);
@@ -49,6 +52,8 @@ pub struct Ctx<'a> {
 pub enum Exit {
     Back,
     RetroArchSettings,
+    /// new tweaks written: restart to try them
+    Restart,
     /// input gone (Event::Gone) or a stop requested
     Quit,
 }
@@ -60,12 +65,15 @@ pub enum Page {
     Sound,
     System,
     DateTime,
+    Tweaks,
     Emulation,
     About,
 }
 
 /// The sections of the top page, in order
-const SECTIONS: [Page; 5] = [Page::Display, Page::Sound, Page::System, Page::Emulation, Page::About];
+const SECTIONS: [Page; 6] = [Page::Display, Page::Sound, Page::System, Page::Tweaks, Page::Emulation, Page::About];
+/// Row of "Apply and test" on the Tweaks page
+const APPLY_ROW: usize = 3;
 /// Row of "Date and time" on the System page
 const DATE_ROW: usize = 4;
 /// "Performance overlay" choices, in order
@@ -119,14 +127,20 @@ pub struct State {
     pub sel: usize,
     /// a message for the footer, with its colour
     pub msg: Option<(String, u32)>,
-    /// "Reset RetroArch settings" was pressed once
+    /// "Reset RetroArch settings" or "Apply and test" was pressed once
     pub armed: bool,
     pub date: DateEdit,
     pub in_game: bool,
+    /// the tweaks in config.txt, and as edited on the page
+    pub tweaks_now: Tweaks,
+    pub tweaks: Tweaks,
+    /// how the last trial of tweaks ended
+    pub tweaks_result: Option<String>,
 }
 
 impl State {
     pub fn new(in_game: bool) -> State {
+        let t = Tweaks::read();
         State {
             page: Page::Main,
             sel: 0,
@@ -134,6 +148,9 @@ impl State {
             armed: false,
             date: DateEdit::new(clock::now_local()),
             in_game,
+            tweaks_now: t,
+            tweaks: t,
+            tweaks_result: tweaks::last_result(),
         }
     }
 
@@ -143,6 +160,7 @@ impl State {
             Page::Display => 4,
             Page::Sound => 1,
             Page::System => 5,
+            Page::Tweaks => 4,
             Page::Emulation => 2,
             Page::DateTime | Page::About => 0,
         }
@@ -332,7 +350,29 @@ pub fn wrap(f: &mut dyn Typeface, text: &str, max: i32) -> Vec<String> {
 }
 
 /// The help under the list, for the selected row
-fn help(v: &Settings, st: &State) -> Vec<&'static str> {
+fn help(v: &Settings, st: &State) -> Vec<String> {
+    if st.page == Page::Tweaks {
+        return tweaks_help(st);
+    }
+    help_static(v, st).into_iter().map(String::from).collect()
+}
+
+fn tweaks_help(st: &State) -> Vec<String> {
+    let mut h: Vec<String> = match st.sel {
+        0 => vec!["Memory speed. 924 and 1032 MHz are overclocks (1032 at the highest voltage).".into()],
+        1 => vec!["Lower CPU voltage at every speed: less heat and power, same speed.".into()],
+        2 => vec!["Lower voltage for the GPU, the memory and the bus (one rail).".into()],
+        _ => vec![format!("Now: {}.", st.tweaks_now.describe())],
+    };
+    if st.tweaks != st.tweaks_now {
+        h.push(format!("Restarts and tests: {}. Kept only if the test passes.", st.tweaks.describe()));
+    } else if let Some(r) = &st.tweaks_result {
+        h.push(format!("Last test: {r}"));
+    }
+    h
+}
+
+fn help_static(v: &Settings, st: &State) -> Vec<&'static str> {
     const PS: &str = "Powersave: lower speed, longest battery.";
     const BAL: &str = "Balanced: the speed follows the game.";
     const PERF: &str = "Performance: full speed, shorter battery.";
@@ -376,6 +416,7 @@ fn page_rows(v: &Settings, st: &State, live: &Live, about: &About) -> Vec<(&'sta
             ("Display", RowVal::TextArrow(format!("Brightness {}%", v.brightness))),
             ("Sound", RowVal::TextArrow(format!("Volume {}%", v.volume))),
             ("System", RowVal::TextArrow(profile_name(v.profile).into())),
+            ("Tweaks", RowVal::TextArrow(ddr_name(st.tweaks_now.ddr))),
             ("Emulation", RowVal::TextArrow("RetroArch".into())),
             ("About", RowVal::TextArrow(about.short.clone())),
         ],
@@ -412,11 +453,34 @@ fn page_rows(v: &Settings, st: &State, live: &Live, about: &About) -> Vec<(&'sta
             ),
             ("Date and time", RowVal::TextArrow(date_text(live.now))),
         ],
+        Page::Tweaks => vec![
+            ("RAM speed", RowVal::Text(choice(&ddr_name(st.tweaks.ddr)))),
+            ("CPU undervolt", RowVal::Text(choice(&uv_name(st.tweaks.cpu_uv)))),
+            ("Logic undervolt", RowVal::Text(choice(&uv_name(st.tweaks.logic_uv)))),
+            ("Apply and test", RowVal::None),
+        ],
         Page::Emulation => vec![
             ("RetroArch settings", RowVal::TextArrow("video, audio, input".into())),
             ("Reset RetroArch settings", RowVal::None),
         ],
         Page::DateTime | Page::About => vec![],
+    }
+}
+
+/// "786 MHz", "924 MHz OC", "333 MHz" (the loader's)
+fn ddr_name(mhz: u32) -> String {
+    match mhz {
+        0 => "333 MHz".into(),
+        924 | 1032 => format!("{mhz} MHz OC"),
+        m => format!("{m} MHz"),
+    }
+}
+
+fn uv_name(mv: u32) -> String {
+    if mv == 0 {
+        "Off".into()
+    } else {
+        format!("-{mv} mV")
     }
 }
 
@@ -427,6 +491,7 @@ fn title(p: Page) -> &'static str {
         Page::Sound => "Sound",
         Page::System => "System",
         Page::DateTime => "Date and time",
+        Page::Tweaks => "Tweaks",
         Page::Emulation => "Emulation",
         Page::About => "About",
     }
@@ -436,6 +501,7 @@ fn hints(st: &State) -> &'static [(&'static str, &'static str)] {
     match (st.page, st.sel) {
         (Page::Main, _) | (Page::Emulation, 0) | (Page::System, DATE_ROW) => &[("A", "open"), ("B", "back")],
         (Page::Emulation, _) => &[("A", "reset"), ("B", "back")],
+        (Page::Tweaks, APPLY_ROW) => &[("A", "apply"), ("B", "back")],
         (Page::DateTime, _) => &[("<>", "field"), ("^v", "change"), ("A", "set"), ("B", "cancel")],
         (Page::About, _) => &[("B", "back")],
         _ => &[("<>", "change"), ("B", "back")],
@@ -487,11 +553,16 @@ pub fn draw(
                     RowVal::Level(p) => Value::Level(*p),
                     RowVal::None => Value::None,
                 };
-                if st.page == Page::Emulation && i == 1 && st.armed && sel {
-                    // the second press resets: a gold pill says so
+                let confirm = match st.page {
+                    Page::Emulation if i == 1 => Some("Press A again to reset"),
+                    Page::Tweaks if i == APPLY_ROW => Some("Press A again to restart and test"),
+                    _ => None,
+                };
+                if let (Some(text), true, true) = (confirm, st.armed, sel) {
+                    // the second press acts: a gold pill says so
                     c.rrect(12, y, cw - 24, w::ROW, w::ROW / 2, GOLD);
                     let ty = y + (w::ROW - s.lh_item) / 2;
-                    c.draw_text(&mut *s.item, 28, ty, NIGHT, "Press A again to reset");
+                    c.draw_text(&mut *s.item, 28, ty, NIGHT, text);
                 } else {
                     w::row(c, s, 12, y, cw - 24, w::ROW, label, value, sel);
                 }
@@ -500,7 +571,7 @@ pub fn draw(
             // help under the list (System: y + 16 as in mockup 08)
             let mut hy = y + 16;
             for para in help(v, st) {
-                for line in wrap(&mut *s.small, para, cw - 2 * 28) {
+                for line in wrap(&mut *s.small, &para, cw - 2 * 28) {
                     w::text(c, &mut *s.small, 28, hy, LAVENDER, &line);
                     hy += 22;
                 }
@@ -653,6 +724,32 @@ fn press(ctx: &mut Ctx, st: &mut State, code: u16) -> Step {
                 let i = PERF.iter().position(|&p| p == s.perf_overlay).unwrap_or(0) as i32;
                 s.perf_overlay = PERF[(i + d).clamp(0, 2) as usize];
             }),
+            _ => {}
+        },
+        Page::Tweaks if st.sel == APPLY_ROW && code == BTN_A => {
+            if st.tweaks == st.tweaks_now {
+                st.msg = Some(("Nothing changed".into(), LAVENDER));
+            } else if st.in_game {
+                st.msg = Some(("Quit the game first".into(), SUNSET));
+            } else if !armed {
+                st.armed = true;
+            } else {
+                match st.tweaks.write() {
+                    Ok(()) => {
+                        ui::log::log(STAGE, &format!("tweaks: {} written, restart to test them", st.tweaks.describe()));
+                        return Step::Exit(Exit::Restart);
+                    }
+                    Err(e) => {
+                        ui::log::log(STAGE, &format!("tweaks: cannot write {}: {e}", tweaks::CONFIG));
+                        st.msg = Some(("config.txt not written".into(), SUNSET));
+                    }
+                }
+            }
+        }
+        Page::Tweaks if d != 0 && code != BTN_A => match st.sel {
+            0 => st.tweaks.ddr = settings::cycle(&tweaks::DDR, st.tweaks.ddr, d),
+            1 => st.tweaks.cpu_uv = settings::cycle(&tweaks::CPU_UV, st.tweaks.cpu_uv, d),
+            2 => st.tweaks.logic_uv = settings::cycle(&tweaks::LOGIC_UV, st.tweaks.logic_uv, d),
             _ => {}
         },
         Page::DateTime => match code {
@@ -819,6 +916,9 @@ mod tests {
     fn back_returns_to_the_opening_row() {
         let mut st = State::new(false);
         st.open(Page::Emulation, 1);
+        st.back();
+        assert_eq!((st.page, st.sel), (Page::Main, 4));
+        st.open(Page::Tweaks, 2);
         st.back();
         assert_eq!((st.page, st.sel), (Page::Main, 3));
         st.open(Page::DateTime, 0);

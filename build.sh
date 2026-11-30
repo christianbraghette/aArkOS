@@ -46,7 +46,8 @@ EXTRA_PKGS="sfdisk e2fsprogs exfatprogs evtest
 alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
 linux-firmware-rtl_nic kernel-hooks memtester-static
-eudev udev-init-scripts udev-init-scripts-openrc"
+eudev udev-init-scripts udev-init-scripts-openrc
+stress-ng glmark2@testing"
 VULKAN="${VULKAN:-0}"
 MUPEN="${MUPEN:-0}"
 if [ "$VULKAN" = 1 ]; then
@@ -537,6 +538,9 @@ stage_rootfs() {
 	# after N minutes)
 	mkdir -p "$R/usr/libexec/r36s"
 	install -m 0755 "$HERE/rootfs/suspend" "$R/usr/libexec/r36s/"
+	# The test of new performance tweaks (Settings > Tweaks), run by the
+	# frontend after the firmware booted them as a trial
+	install -m 0755 "$HERE/rootfs/tweak-test" "$R/usr/libexec/r36s/"
 	# Home (the launcher, run by the frontend) and the system menu daemon:
 	# FN menus over whatever is on screen (game paused), Settings, the power
 	# key (short press: sleep or the power menu; held: the power menu), the
@@ -807,6 +811,12 @@ stage_image() {
 	                         console login instead of Home
 	recovery                 create an empty file with this name to open the
 	                         recovery menu at the next boot (used once)
+	tweaks-good              the performance tweaks (config.txt ddr=,
+	                         cpu_uv=, logic_uv=) that passed their test
+	tweaks-trial             new tweaks being tried: if it is still here at
+	                         power on, the test never ended and the good
+	                         values go back into config.txt
+	tweaks-result            how the last test of new tweaks ended
 
 	Home is the first screen: Recently played (a game resumes where it was
 	left), then the systems that have games, then Settings.
@@ -819,7 +829,9 @@ stage_image() {
 	continue, save and load state (slots with a picture), options (RetroArch's
 	menu) and quit game; the game pauses while the menu is open.
 	Settings: display (brightness, screen off after, dim, font), sound,
-	system (performance, sleep after, power key, date and time), emulation
+	system (performance, sleep after, power key, performance overlay, date
+	and time), tweaks (memory speed with overclock, CPU and logic undervolt:
+	tested after a restart, kept only if the test passes), emulation
 	(RetroArch's settings, reset them), about.
 	POWER: a short press sleeps (or opens the power menu: Settings > System >
 	Power key); held 1 s, the power menu (sleep, reboot, power off).

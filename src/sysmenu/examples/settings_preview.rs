@@ -13,6 +13,8 @@
 mod clock;
 #[path = "../src/settings_ui.rs"]
 mod settings_ui;
+#[path = "../src/tweaks.rs"]
+mod tweaks;
 
 use settings_ui::{About, DateEdit, Live, Page, State};
 use ui::settings::{FontStyle, Settings};
@@ -47,6 +49,9 @@ fn main() {
             ("08c-system-date", Page::System, 3, false, Some(("Date and time set", LAVENDER))),
             ("datetime", Page::DateTime, 0, false, None),
             ("datetime-error", Page::DateTime, 0, false, Some(("Clock not set", SUNSET))),
+            ("08d-tweaks", Page::Tweaks, 0, false, None),
+            ("08e-tweaks-changed", Page::Tweaks, 1, false, None),
+            ("08f-tweaks-armed", Page::Tweaks, 3, true, None),
             ("09-emulation", Page::Emulation, 0, false, None),
             ("09b-emulation-reset", Page::Emulation, 1, false, None),
             ("09c-emulation-armed", Page::Emulation, 1, true, None),
@@ -59,6 +64,12 @@ fn main() {
             st.armed = armed;
             st.msg = msg.map(|(m, c)| (m.to_string(), c));
             st.date = DateEdit { v: now, field: if name == "datetime" { 1 } else { 3 } };
+            st.tweaks_now = tweaks::Tweaks { ddr: 786, cpu_uv: 0, logic_uv: 0 };
+            st.tweaks = st.tweaks_now;
+            st.tweaks_result = None;
+            if name.starts_with("08e") || name.starts_with("08f") {
+                st.tweaks = tweaks::Tweaks { ddr: 924, cpu_uv: 50, logic_uv: 0 };
+            }
             let live = Live { battery: Some(Battery { percent: 82, charging: false }), now };
             settings_ui::draw(&mut c, &mut s, &v, &st, &live, &about, wall.as_ref());
             c.write_ppm(&format!("{out}/{}-{name}.ppm", font.name())).expect("write");

@@ -1,0 +1,103 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: the test of new performance tweaks (config.txt ddr=, cpu_uv=,
+# logic_uv=; Settings > Tweaks). The firmware booted them as a trial
+# (firmware/init: BOOT:tweaks-trial, r36s.tweak_trial on the command line);
+# the frontend runs this before Home, outside tty1 (the system menu pauses
+# tty1 while it shows the test: src/sysmenu/src/tweak_test.rs).
+#
+#   1. CPU, GPU and memory under load at once, the results checked:
+#      stress-ng (all CPU methods on 4 cores and a 128 MB memory stressor,
+#      --verify) for TWEAK_TEST_SECS (120), with glmark2 drawing on a DRM
+#      lease meanwhile (the logic rail: GPU, memory controller); the GPU's
+#      faults or timeouts in the kernel log fail it too
+#   2. memtester on 96 MB
+#
+# Passed: the values are the good ones (BOOT:tweaks-good), the trial file
+# goes. Failed: the good values back in config.txt; the system menu shows
+# it and restarts. A freeze ends the same way at the next power on (the
+# firmware finds the trial file). Progress for the screen in
+# /run/r36s/tweak-test: "step <text>", then "pass" or "fail <why>"; the
+# result line for Settings in BOOT:tweaks-result.
+B=/boot CONFIG=/boot/config.txt TRIAL=/boot/tweaks-trial GOOD=/boot/tweaks-good
+RESULT=/boot/tweaks-result STATUS=/run/r36s/tweak-test LOG=/usr/libexec/r36s/log
+SECS=${TWEAK_TEST_SECS:-120}
+OUT=/run/r36s/tweak-test.out
+
+status() { echo "$*" > $STATUS.new && mv -f $STATUS.new $STATUS; }
+values() { tr '\n' ' ' < $1 | sed 's/ $//'; }
+
+# config_set <key> <value>: as the firmware's (CRLF, replace or add)
+config_set() {
+	awk -v k="$1" -v v="$2" '
+		{ line = $0; sub(/\r$/, "", line); key = line; sub(/=.*/, "", key); gsub(/^[ \t]+|[ \t]+$/, "", key) }
+		line !~ /^[ \t]*#/ && key == k && !done { print k "=" v "\r"; done = 1; next }
+		{ print }
+		END { if (!done) print k "=" v "\r" }' $CONFIG > $CONFIG.new && mv -f $CONFIG.new $CONFIG
+}
+
+[ -f $TRIAL ] || exit 0
+mkdir -p /run/r36s
+trial=$(values $TRIAL)
+$LOG tweaks "test of $trial: started"
+status "step Starting"
+# the screen (the system menu reads the status file)
+[ -p /run/r36s/sysmenu.cmd ] && echo tweak-test > /run/r36s/sysmenu.cmd
+
+why=""
+gpu=""
+faults() { dmesg | grep -ciE 'panfrost.*(fault|timeout|reset)'; }
+f0=$(faults)
+if command -v glmark2-es2-drm >/dev/null; then
+	aarkos-lease-run glmark2-es2-drm --off-screen --run-forever -b terrain > $OUT.gpu 2>&1 &
+	gpu=$!
+fi
+status "step CPU, GPU and memory under load"
+stress-ng --cpu 4 --cpu-method all --vm 1 --vm-bytes 128M --verify \
+	--timeout ${SECS}s --metrics-brief > $OUT.stress 2>&1
+rc=$?
+[ $rc = 0 ] || why="CPU or memory errors (stress-ng exit $rc)"
+if [ -n "$gpu" ]; then
+	if kill -0 $gpu 2>/dev/null; then
+		kill $gpu
+		wait $gpu 2>/dev/null
+	else
+		wait $gpu
+		g=$?
+		# killed by a signal: a crash; else it could not start (logged)
+		[ $g -gt 128 ] && why="${why:-GPU load crashed (exit $g)}"
+		$LOG tweaks "glmark2 ended early (exit $g): $(tail -n 2 $OUT.gpu | tr '\n' ' ')"
+	fi
+fi
+[ "$(faults)" -gt "$f0" ] && why="${why:-GPU faults in the kernel log}"
+
+if [ -z "$why" ]; then
+	status "step Memory test"
+	memtester-static 96M 1 > $OUT.mem 2>&1
+	rc=$?
+	[ $rc = 0 ] || why="memory errors (memtester exit $rc)"
+fi
+
+if [ -z "$why" ]; then
+	cp $TRIAL $GOOD
+	rm -f $TRIAL
+	echo "passed: $trial" > $RESULT
+	sync
+	$LOG tweaks "test of $trial: passed, kept"
+	status pass
+else
+	if [ -f $GOOD ]; then
+		good=$(values $GOOD)
+		while IFS='=' read -r k v; do config_set "$k" "$v"; done < $GOOD
+	else
+		good="no undervolt"
+		config_set cpu_uv 0
+		config_set logic_uv 0
+	fi
+	rm -f $TRIAL
+	echo "failed: $trial ($why)" > $RESULT
+	sync
+	$LOG tweaks "test of $trial: FAILED ($why), back to $good"
+	tail -n 5 $OUT.stress 2>/dev/null | sed 's/^/stress-ng: /' | while read -r l; do $LOG tweaks "$l"; done
+	status "fail $why"
+fi

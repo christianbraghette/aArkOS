@@ -330,6 +330,21 @@
 			opp-hz = /bits/ 64 <786000000>;
 			opp-microvolt = <1100000>;
 		};
+		/*
+		 * Overclock, config.txt ddr=924/1032 (Settings > Tweaks, tested
+		 * before it is kept: firmware/init). Above the Rockchip kernel's
+		 * table; R36 Tuner (zenmode-adri/r36-tuner) runs them on dArkOSRE's
+		 * BL31 (asking 928/1040 MHz, BL31 gave 924/1032). 1032 needs the
+		 * highest voltage the vdd_logic regulator allows.
+		 */
+		opp-924000000 {
+			opp-hz = /bits/ 64 <924000000>;
+			opp-microvolt = <1125000>;
+		};
+		opp-1032000000 {
+			opp-hz = /bits/ 64 <1032000000>;
+			opp-microvolt = <1150000>;
+		};
 	};
 
 	ddr_timing: ddr_timing {

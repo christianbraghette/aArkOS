@@ -36,7 +36,7 @@
 #     Continue, Save, Load, Options, Reset, Quit game, Settings, Power; the menu
 #     opens on Continue; Load starts on the newest state (Resume left of
 #     slot 0);
-#   - Settings rows: Display, Sound, System, Emulation, About (opens on
+#   - Settings rows: Display, Sound, System, Tweaks, Emulation, About (opens on
 #     Display); Emulation's first row is RetroArch settings; A opens;
 #   - on Save state / Load state, LEFT/RIGHT pick the slot, A acts; the
 #     slot shown first is 0 (Resume / auto is left of 0); Save and Load
@@ -52,7 +52,7 @@ GO_OPTIONS="$(repeat 3 545)"       # DOWN x3 to Options
 GO_RESET="$(repeat 4 545)"         # DOWN x4 to Reset
 GO_SETTINGS="$(repeat 6 545)"      # DOWN x6 to Settings (after Quit game)
 GO_QUIT="$(repeat 5 545)"          # DOWN x5 to Quit game (after Reset)
-GO_EMULATION="$(repeat 3 545)"     # in Settings: DOWN x3 to Emulation
+GO_EMULATION="$(repeat 4 545)"     # in Settings: DOWN x4 to Emulation
 SLOT2="547 547"                    # RIGHT x2: Save starts on the current slot 0 -> slot 2
 LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved
 DO_SAVE="305"                      # A

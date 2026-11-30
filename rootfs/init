@@ -22,8 +22,9 @@
 #                   (off by default: early display init is under suspicion)
 #   r36s.shell      drop to a shell (serial console) before switch_root
 #   r36s.nooverlay  keep changes in RAM only (data partition untouched)
-#   r36s.ddr=MHZ    DDR from the TPL's 333 MHz to 528, 666 or 786 MHz
-#                   (config.txt ddr=; without it the DDR stays at 333)
+#   r36s.ddr=MHZ    DDR from the TPL's 333 MHz to 528, 666, 786 MHz, or
+#                   the overclock 924 / 1032 (config.txt ddr=; without it
+#                   the DDR stays at 333)
 #   r36s.ddr_min=MHZ  then scale the DDR between this (328 or 528) and
 #                   r36s.ddr with the memory traffic (config.txt ddr_min=)
 #
@@ -55,7 +56,7 @@ for opt in $(cat /proc/cmdline); do
 	nosplash) SPLASH=no ;;
 	r36s.shell) SHELL_BEFORE=yes ;;
 	r36s.nooverlay) OVERLAY=no ;;
-	r36s.ddr=528|r36s.ddr=666|r36s.ddr=786) DDR=${opt#r36s.ddr=} ;;
+	r36s.ddr=528|r36s.ddr=666|r36s.ddr=786|r36s.ddr=924|r36s.ddr=1032) DDR=${opt#r36s.ddr=} ;;
 	r36s.ddr_min=328|r36s.ddr_min=528) DDR_MIN=${opt#r36s.ddr_min=} ;;
 	esac
 done

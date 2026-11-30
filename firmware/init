@@ -239,11 +239,15 @@ load_next() {
 	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
 	# r36s.firmware: tells the system it was started by us (its times in
 	# logs/boot.log can continue from our "kexec -e")
-	# config.txt ddr=528/666/786: the system takes the DDR from the loader's
-	# 333 MHz to that rate (rootfs/init, kernel/modules/px30-ddr.c); anything
-	# else or no line, 333
+	# The performance tweaks: a trial of new values, or the good ones back
+	tweaks_check
+	# config.txt ddr=528/666/786 (924/1032: overclock): the system takes the
+	# DDR from the loader's 333 MHz to that rate (rootfs/init,
+	# kernel/modules/px30-ddr.c); anything else or no line, 333
 	v=$(config_get ddr)
-	case "$v" in 528|666|786) append="$append r36s.ddr=$v" ;; esac
+	case "$v" in 528|666|786|924|1032) append="$append r36s.ddr=$v" ;; esac
+	# the system runs the test of the trial (rootfs/frontend, tweak-test)
+	[ $TWEAK_ON = yes ] && append="$append r36s.tweak_trial"
 	# config.txt ddr_min=328/528: then scaled between that and ddr= with
 	# the memory traffic
 	v=$(config_get ddr_min)
@@ -258,9 +262,16 @@ load_next() {
 	# without it cannot find its RAM and hangs immediately.
 	if [ -r /sys/firmware/fdt ]; then
 		cp /sys/firmware/fdt /next.dtb
-		set -- "$@" --dtb=/next.dtb
 	elif [ -n "$fdt" ]; then
-		set -- "$@" --dtb="$B$fdt"
+		cp "$B$fdt" /next.dtb
+	fi
+	if [ -f /next.dtb ]; then
+		# config.txt cpu_uv= / logic_uv=: undervolt in mV (0-150 / 0-100)
+		cuv=$(config_get cpu_uv) luv=$(config_get logic_uv)
+		case "$cuv" in [0-9]|[0-9][0-9]|1[0-4][0-9]|150) ;; *) cuv=0 ;; esac
+		case "$luv" in [0-9]|[0-9][0-9]|100) ;; *) luv=0 ;; esac
+		[ "$cuv" -gt 0 ] || [ "$luv" -gt 0 ] && tweak_dtb /next.dtb $cuv $luv
+		set -- "$@" --dtb=/next.dtb
 	fi
 	t0=$(cut -d' ' -f1 /proc/uptime)
 	"$@" 2>> $LOG || { echo "kexec -l failed ($NEXT: $kernel)"; return 1; }
@@ -502,6 +513,78 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 		END { if (!done) print k "=" v "\r" }' $CONFIG > /tmp/config.txt &&
 		cp /tmp/config.txt $CONFIG && sync
 	log "config.txt: $1=$2"
+}
+
+# --------------------------------------------------------------------------
+# Performance tweaks (config.txt ddr=, cpu_uv=, logic_uv=; set by Settings >
+# Tweaks). New values are a trial: the system tests them right after
+# booting (rootfs/tweak-test) and keeps them only when the test passes. If
+# the device freezes, is reset by the watchdog or powered off before that,
+# the next power on finds the trial file still there and puts the last good
+# values back.
+#   tweaks-good    "key=value" lines: the values that passed (or the first
+#                  ones seen)
+#   tweaks-trial   the values being tried; gone once the test passed
+#   tweaks-result  one line for Settings: how the last trial ended
+TWEAK_KEYS="ddr cpu_uv logic_uv"
+TWEAK_GOOD=$B/tweaks-good TWEAK_TRIAL=$B/tweaks-trial TWEAK_RESULT=$B/tweaks-result
+TWEAK_ON=no
+tweaks_now() { for k in $TWEAK_KEYS; do echo "$k=$(config_get $k)"; done; }
+# Once per power on: load_next runs again after a menu cancelled the
+# preload, and must not take its own trial file for an unconfirmed one
+tweaks_check() {
+	if [ -f /tmp/tweaks.on ]; then
+		TWEAK_ON=$(cat /tmp/tweaks.on)
+		return
+	fi
+	tweaks_check_once
+	echo $TWEAK_ON > /tmp/tweaks.on
+}
+tweaks_check_once() {
+	if [ -f $TWEAK_TRIAL ]; then
+		log "tweaks: trial not confirmed ($(tr '\n' ' ' < $TWEAK_TRIAL)), back to: $(tr '\n' ' ' < $TWEAK_GOOD 2>/dev/null)"
+		if [ -f $TWEAK_GOOD ]; then
+			while IFS='=' read -r k v; do config_set "$k" "$v"; done < $TWEAK_GOOD
+		else
+			config_set cpu_uv 0; config_set logic_uv 0
+		fi
+		echo "reverted: $(tr '\n' ' ' < $TWEAK_TRIAL)(the device stopped before the test ended)" > $TWEAK_RESULT
+		rm -f $TWEAK_TRIAL; sync
+		return
+	fi
+	if [ ! -f $TWEAK_GOOD ]; then
+		tweaks_now > $TWEAK_GOOD; sync
+	elif [ "$(tweaks_now)" != "$(cat $TWEAK_GOOD)" ]; then
+		tweaks_now > $TWEAK_TRIAL; sync
+		log "tweaks: trying $(tr '\n' ' ' < $TWEAK_TRIAL)"
+		TWEAK_ON=yes
+	fi
+}
+
+# tweak_dtb <dtb> <cpu mV> <logic mV>: every point of the CPU table
+# (vdd_arm) and of the GPU, DDR and bus tables (vdd_logic) that much lower,
+# never below the regulators' 950 mV. Of a <target min max> triplet the
+# target and the minimum go down, the maximum stays.
+tweak_dtb() {
+	local dtb=$1 t off path n uv
+	for t in cpu0_opp_table:$2 gpu_opp_table:$3 dmc_opp_table:$3 bus_opp_table:$3; do
+		off=${t#*:}
+		[ "$off" -gt 0 ] 2>/dev/null || continue
+		path=$(fdtget -t s $dtb /__symbols__ ${t%%:*} 2>/dev/null) || { log "tweaks: no ${t%%:*} in the device tree"; continue; }
+		for n in $(fdtget -l $dtb $path); do
+			uv=$(fdtget -t u $dtb $path/$n opp-microvolt 2>/dev/null) || continue
+			uv=$(echo $uv | awk -v o=$((off * 1000)) '{
+				for (i = 1; i <= NF; i++) {
+					v = (i < 3) ? $i - o : $i
+					if (v < 950000) v = 950000
+					printf "%s%d", (i > 1 ? " " : ""), v
+				}
+			}')
+			# never an empty property: the point would have no voltage
+			[ -n "$uv" ] && fdtput -t u $dtb $path/$n opp-microvolt $uv
+		done
+	done
+	log "tweaks: CPU -$2 mV, logic -$3 mV"
 }
 
 # The panel= setting of config.txt: auto (default), search, or a panel name

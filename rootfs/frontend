@@ -117,6 +117,24 @@ perf_log() {
 }
 
 cd "$HOME" || exit 1
+
+# New performance tweaks on trial (firmware/init): their test before Home,
+# outside tty1 (setsid: the system menu pauses tty1 while it shows the
+# test). Failed: the system menu restarts the device, no Home meanwhile.
+if grep -qw r36s.tweak_trial /proc/cmdline && [ -f /boot/tweaks-trial ]; then
+	rm -f $RUN/tweak-test
+	setsid /usr/libexec/r36s/tweak-test </dev/null >>$RUN/frontend.err 2>&1 &
+	while kill -0 $! 2>/dev/null; do sleep 1; done
+	case "$(cat $RUN/tweak-test 2>/dev/null)" in
+	fail*)
+		# the system menu restarts after showing it; without it, here
+		n=0
+		while ! stopping && [ $n -lt 15 ]; do sleep 1; n=$((n + 1)); done
+		stopping || reboot
+		going_down ;;
+	esac
+fi
+
 quick=0
 while :; do
 	stopping && going_down
