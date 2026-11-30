@@ -143,8 +143,8 @@ ImageDraw.Draw(img).line((0, hz, W, hz), fill=(255, 150, 220))
 if len(sys.argv) > 2:
     wall = img.copy()
     q = wall.load()
+    k = 0.38    # share of the scene kept, the same everywhere
     for y in range(H):
-        k = 0.30 if y < 96 else 0.38    # share of the scene kept
         for x in range(W):
             q[x, y] = tuple(int(v * k + n * (1 - k)) for v, n in zip(q[x, y], NIGHT))
     wall.save(sys.argv[2])
