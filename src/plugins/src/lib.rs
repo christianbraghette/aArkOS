@@ -46,6 +46,11 @@ fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("AARKOS_PLUGIN_DATA").unwrap_or_else(|_| DATA.into()))
 }
 
+/// The games card, for the "files" permission (AARKOS_ROMS, as Home)
+fn roms_dir() -> PathBuf {
+    PathBuf::from(std::env::var("AARKOS_ROMS").unwrap_or_else(|_| "/roms".into()))
+}
+
 /// A plugin's `{"run":[program, args..]}` as the command for
 /// `Request::Run`: the program is a file of its own folder (a relative
 /// path, no "..") and becomes absolute; nothing can hold a tab or a newline
@@ -135,10 +140,13 @@ impl Plugin {
             return None;
         }
         if self.rt.is_none() {
-            let store = self.manifest.may(Permission::Store).then(|| data_dir().join(&self.manifest.name));
+            let mut host = Host::new(&self.manifest.name);
+            host.store = self.manifest.may(Permission::Store).then(|| data_dir().join(&self.manifest.name));
+            host.files = self.manifest.may(Permission::Files).then(roms_dir);
+            host.net = self.manifest.may(Permission::Net);
             let started = std::fs::read(self.folder.join("plugin.wasm"))
                 .map_err(|e| e.to_string())
-                .and_then(|w| Runtime::load(&w, Host::new(&self.manifest.name, store)));
+                .and_then(|w| Runtime::load(&w, host));
             match started {
                 Ok(rt) => self.rt = Some(rt),
                 Err(e) => return self.fail(&e),

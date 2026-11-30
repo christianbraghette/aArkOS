@@ -18,6 +18,10 @@ pub enum Permission {
     Store,
     /// start a program (Request::Run)
     Run,
+    /// read the games card (/roms), never write it
+    Files,
+    /// HTTP(S) GET
+    Net,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +71,8 @@ impl Manifest {
                         m.permissions.push(match p.as_str() {
                             "store" => Permission::Store,
                             "run" => Permission::Run,
+                            "files" => Permission::Files,
+                            "net" => Permission::Net,
                             other => return Err(format!("unknown permission \"{other}\"")),
                         });
                     }

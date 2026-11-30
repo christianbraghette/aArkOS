@@ -35,6 +35,8 @@ slots = ["settings", "home"]    # where its items go
 |------------|-------|
 | `store`    | its own saved values (`/var/lib/r36s/plugins/<name>`) |
 | `run`      | start one of its own programs (the screen is handed over, as for a game) |
+| `files`    | read the games card (EASYROMS), never write it: `host::list`, `host::read` |
+| `net`      | HTTP(S) GET: `host::http_get` (the menu waits for it: ask on a button press) |
 
 Slots: `settings`, `home`, `game-menu`, `tools`, `about`. Its own pages are
 the slots `<name>/<page>`; they need not be listed.
@@ -66,7 +68,12 @@ macro; `plugins/hello` is a complete example. Any language that builds a
 WebAssembly module works: the module exports `memory`, `alloc(len) -> ptr`,
 `call(ptr, len) -> i64` (the reply: `ptr << 32 | len`) and optionally
 `dealloc(ptr, len)`; messages and replies are JSON (docs/plan-pocket-ui.md,
-"ABI").
+"ABI"). The host functions it may import (module `env`) are listed in
+`src/plugins/src/runtime.rs`.
+
+Limits: each call may do about 20 million instructions and the module may
+have 16 MB of memory; a file read or an HTTP body is at most 1 MB, and an
+HTTP request gives up after 10 s without data.
 
 ## Icons
 

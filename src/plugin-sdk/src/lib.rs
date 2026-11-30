@@ -175,6 +175,51 @@ pub mod host {
         fn host_store_get(kp: *const u8, kl: i32, out: *mut u8, cap: i32) -> i32;
         #[link_name = "store_set"]
         fn host_store_set(kp: *const u8, kl: i32, vp: *const u8, vl: i32) -> i32;
+        #[link_name = "files_list"]
+        fn host_files_list(pp: *const u8, pl: i32) -> i32;
+        #[link_name = "files_read"]
+        fn host_files_read(pp: *const u8, pl: i32, off: i64, max: i32) -> i32;
+        #[link_name = "http_get"]
+        fn host_http_get(up: *const u8, ul: i32) -> i32;
+        #[link_name = "result"]
+        fn host_result(out: *mut u8, cap: i32) -> i32;
+    }
+
+    /// The answer the host keeps after a call that returned `n`
+    fn take(n: i32) -> Option<Vec<u8>> {
+        if n < 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; n as usize];
+        // SAFETY: `buf.len()` writable bytes
+        let got = unsafe { host_result(buf.as_mut_ptr(), buf.len() as i32) };
+        (got == n).then_some(buf)
+    }
+
+    /// The entries of a folder of the games card ("files" permission):
+    /// `path` relative to EASYROMS ("" the top, "gba"), folders end in "/"
+    pub fn list(path: &str) -> Option<Vec<String>> {
+        // SAFETY: a valid buffer for the call
+        let n = unsafe { host_files_list(path.as_ptr(), path.len() as i32) };
+        let text = String::from_utf8(take(n)?).ok()?;
+        Some(text.lines().map(str::to_string).collect())
+    }
+
+    /// Up to `max` bytes (at most 1 MB) of a file of the games card from
+    /// `offset` ("files" permission)
+    pub fn read(path: &str, offset: u64, max: usize) -> Option<Vec<u8>> {
+        // SAFETY: a valid buffer for the call
+        let n = unsafe { host_files_read(path.as_ptr(), path.len() as i32, offset as i64, max.min(1 << 20) as i32) };
+        take(n)
+    }
+
+    /// The body of an http:// or https:// URL, at most 1 MB ("net"
+    /// permission). The menu waits meanwhile (10 s at most without data):
+    /// ask only when the user presses a button.
+    pub fn http_get(url: &str) -> Option<Vec<u8>> {
+        // SAFETY: a valid buffer for the call
+        let n = unsafe { host_http_get(url.as_ptr(), url.len() as i32) };
+        take(n)
     }
 
     /// A line in the system log

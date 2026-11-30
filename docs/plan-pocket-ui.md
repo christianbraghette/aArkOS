@@ -75,7 +75,11 @@ handed to `aplay` before Home exits (`Sounds::play_detached`).
       path). Launch line `program<TAB><path>[<TAB><arg>...]` (C2), written
       by Home, or by r36s-sysmenu from Settings over Home (then SIGUSR2,
       as for "retroarch"); refused during a game. QEMU: init-frontend.
-- [ ] `files` and `net` permissions.
+- [x] `files` (read /roms: `files_list`, `files_read`, on the real path)
+      and `net` (`http_get` through busybox wget, 10 s timeout, 1 MB);
+      big answers wait in the host for `result(out, cap)`.
+- [ ] On the device: https through busybox wget (ssl_client and the CA
+      bundle in the image).
 - [ ] The system menu over a plugin's program (FN), on the device.
 - [ ] On the device: the menus over a game on the overlay plane, the
       sounds through dmix while RetroArch is paused.
@@ -116,9 +120,9 @@ plugin's Settings page shows them):
 | permission | gives |
 |------------|-------|
 | `store`    | its own key/value file (`/var/lib/r36s/plugins/<name>`) |
-| `files`    | read-only access to the games card (`/roms`) (later) |
+| `files`    | read-only access to the games card (`/roms`) |
 | `run`      | `Request::Run`: start a program of its own folder (the screen is handed over, as for a game; over Home only) |
-| `net`      | HTTP GET through the host (later) |
+| `net`      | HTTP(S) GET through the host (busybox wget) |
 
 **ABI** (one module = one `Provider` in the registry): JSON messages in
 linear memory, so plugins can be written in any language with a small SDK
@@ -127,7 +131,9 @@ linear memory, so plugins can be written in any language with a small SDK
 - the plugin exports `memory`, `alloc(len) -> ptr` and
   `call(ptr, len) -> u64` (result: `ptr << 32 | len` of a JSON reply);
 - the host exports to it (`env`): `log(ptr, len)`, `store_get`,
-  `store_set`, `now() -> i64`, and the permitted extras;
+  `store_set`, `now() -> i64`, `files_list`, `files_read`, `http_get` and
+  `result` (each refuses, -1, what the manifest does not allow; the list
+  and its signatures: `src/plugins/src/runtime.rs`);
 - messages (host → plugin): `{"op":"items","slot":"settings"}`,
   `{"op":"info","slot":..,"id":..}`, `{"op":"event","slot":..,"id":..,
   "event":"activate" | {"changed": <control>}}`;
