@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 /*
  * aArkOS: the PX30/RK3326 DDR rate through Rockchip's BL31: set at boot, and
  * then, with a range, scaled with the memory traffic (devfreq).
@@ -257,9 +258,15 @@ static u32 px30_ddr_vblank_setup(struct px30_ddr *ddr)
 	if (!vop)
 		return PX30_DDR_SCREEN_NULL;
 
+	/*
+	 * Written only when it is not there yet (first switch, after a mode
+	 * set): these writes and cfg_done are outside the VOP driver's lock,
+	 * and a cfg_done in the middle of its plane update would show that
+	 * update half done for a frame
+	 */
 	vact_end = readl(vop + PX30_VOP_DSP_VACT_ST_END) & 0xfff;
-	if (vact_end) {
-		flag = readl(vop + PX30_VOP_LINE_FLAG);
+	flag = readl(vop + PX30_VOP_LINE_FLAG);
+	if (vact_end && ((flag >> 16) & 0xfff) != vact_end) {
 		flag = (flag & ~(0xfffU << 16)) | (vact_end << 16);
 		writel(flag, vop + PX30_VOP_LINE_FLAG);
 		writel(readl(vop + PX30_VOP_REG_CFG_DONE) | 1, vop + PX30_VOP_REG_CFG_DONE);
@@ -624,9 +631,13 @@ static int px30_ddr_target(struct device *dev, unsigned long *freq, u32 flags)
 		}
 	}
 
+	/*
+	 * No switch when it fails or when BL31 rounds the rate to the one the
+	 * DDR already runs at (px30_ddr_set_rate() returns 0 then): the old
+	 * rate's voltage stays, or comes back after a raise
+	 */
 	ret = px30_ddr_set_rate(ddr, *freq);
-	if (ret) {
-		/* BL31 kept the old rate: its voltage back */
+	if (ret || ddr->rate == old) {
 		if (*freq > old)
 			regulator_set_voltage(ddr->vdd, ddr->volt, INT_MAX);
 		*freq = ddr->rate;

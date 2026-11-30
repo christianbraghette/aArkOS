@@ -5,9 +5,8 @@ modeset, so the panel does not blink.
 SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 SPDX-License-Identifier: GPL-2.0-only
 
-diff -ru a/dw-mipi-dsi-rockchip.c b/dw-mipi-dsi-rockchip.c
---- a/dw-mipi-dsi-rockchip.c	2026-11-29 17:35:31.089956400 +0100
-+++ b/dw-mipi-dsi-rockchip.c	2026-11-29 17:35:57.240108900 +0100
+--- a/dw-mipi-dsi-rockchip.c
++++ b/dw-mipi-dsi-rockchip.c
 @@ -834,12 +834,33 @@
  	.enable = dw_mipi_dsi_encoder_enable,
  };
@@ -42,9 +41,8 @@ diff -ru a/dw-mipi-dsi-rockchip.c b/dw-mipi-dsi-rockchip.c
  	encoder->possible_crtcs = drm_of_find_possible_crtcs(drm_dev,
  							     dsi->dev->of_node);
  
-diff -ru a/rockchip_drm_drv.h b/rockchip_drm_drv.h
---- a/rockchip_drm_drv.h	2026-11-29 17:35:30.797137600 +0100
-+++ b/rockchip_drm_drv.h	2026-11-29 17:35:45.294152900 +0100
+--- a/rockchip_drm_drv.h
++++ b/rockchip_drm_drv.h
 @@ -78,6 +78,13 @@
  struct rockchip_encoder {
  	int crtc_endpoint_id;
@@ -59,10 +57,9 @@ diff -ru a/rockchip_drm_drv.h b/rockchip_drm_drv.h
  };
  
  int rockchip_drm_dma_attach_device(struct drm_device *drm_dev,
-diff -ru a/rockchip_drm_vop.c b/rockchip_drm_vop.c
---- a/rockchip_drm_vop.c	2026-11-29 17:05:31.316170700 +0100
-+++ b/rockchip_drm_vop.c	2026-11-29 17:36:03.195266300 +0100
-@@ -1514,12 +1514,42 @@
+--- a/rockchip_drm_vop.c
++++ b/rockchip_drm_vop.c
+@@ -1514,17 +1514,52 @@
  	synchronize_irq(vop->irq);
  }
  
@@ -94,36 +91,51 @@ diff -ru a/rockchip_drm_vop.c b/rockchip_drm_vop.c
 +	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(state,
 +									      crtc);
  	struct vop *vop = to_vop(crtc);
-+
-+	/* Vertical front porch only: no modeset, see vop_vfp_only_change() */
+ 	struct drm_plane *plane;
+ 	struct drm_plane_state *plane_state;
+ 	struct rockchip_crtc_state *s;
+ 	int afbc_planes = 0;
+ 
++	/*
++	 * Vertical front porch only: no modeset, see vop_vfp_only_change().
++	 * drm_atomic_helper_check_modeset() has run (adjusted_mode is set);
++	 * the commit then updates the timing in vop_crtc_atomic_flush(), and
++	 * the helpers the legacy mode and the vblank timestamping constants.
++	 */
 +	if (crtc_state->mode_changed && !crtc_state->active_changed &&
 +	    !crtc_state->connectors_changed && old_crtc_state->active &&
 +	    crtc_state->active &&
 +	    vop_vfp_only_change(&old_crtc_state->adjusted_mode,
 +				&crtc_state->adjusted_mode))
 +		crtc_state->mode_changed = false;
- 	struct drm_plane *plane;
- 	struct drm_plane_state *plane_state;
- 	struct rockchip_crtc_state *s;
-@@ -1581,6 +1611,33 @@
++
+ 	if (vop->lut_regs && crtc_state->color_mgmt_changed &&
+ 	    crtc_state->gamma_lut) {
+ 		unsigned int len;
+@@ -1581,6 +1616,37 @@
  	/* Enable AFBC if there is some AFBC window, disable otherwise. */
  	s = to_rockchip_crtc_state(crtc->state);
  	VOP_AFBC_SET(vop, enable, s->enable_afbc);
 +
-+	/* A new vertical total without a modeset (vop_vfp_only_change()) */
++	/*
++	 * A new vertical total without a modeset (vop_vfp_only_change()): the
++	 * VOP takes it with the cfg_done below, at its next frame. The active
++	 * area starts at the same line (only the front porch changes), so
++	 * vact_st_end, vpost_st_end and the line flags stay as they are.
++	 */
 +	if (!drm_atomic_crtc_needs_modeset(crtc->state) &&
 +	    old_crtc_state->adjusted_mode.vtotal !=
 +	    crtc->state->adjusted_mode.vtotal) {
 +		const struct drm_display_mode *m = &crtc->state->adjusted_mode;
 +		struct drm_encoder *encoder;
 +		u16 vsync_len = m->vsync_end - m->vsync_start;
-+		u16 vact_st = m->vtotal - m->vsync_start;
-+		u32 val = (vact_st << 16) | (vact_st + m->vdisplay);
 +
 +		VOP_REG_SET(vop, modeset, vtotal_pw, (m->vtotal << 16) | vsync_len);
-+		VOP_REG_SET(vop, modeset, vact_st_end, val);
-+		VOP_REG_SET(vop, modeset, vpost_st_end, val);
-+		/* and the encoder's copy (DSI), in the same blanking */
++		/*
++		 * And the encoder's copy (DSI). Not latched: the DSI host takes it
++		 * at once, so at most the frame now being sent gets a front porch
++		 * that does not match the VOP's.
++		 */
 +		drm_for_each_encoder_mask(encoder, crtc->dev,
 +					  crtc->state->encoder_mask) {
 +			struct rockchip_encoder *re = to_rockchip_encoder(encoder);
@@ -131,7 +143,6 @@ diff -ru a/rockchip_drm_vop.c b/rockchip_drm_vop.c
 +			if (re->set_vfp)
 +				re->set_vfp(re, m);
 +		}
-+		drm_calc_timestamping_constants(crtc, m);
 +		DRM_DEV_INFO(vop->dev, "vertical total %u -> %u lines, %d Hz, without a modeset\n",
 +			     old_crtc_state->adjusted_mode.vtotal, m->vtotal,
 +			     drm_mode_vrefresh(m));

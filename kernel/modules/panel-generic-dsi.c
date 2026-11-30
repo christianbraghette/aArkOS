@@ -2,6 +2,7 @@
 /*
  * Generic MIPI-DSI panel driver
  * Copyright (C) 2024 ArchR
+ * Copyright (C) 2026 Christian Braghette <christianbraghette@gmail.com> (50 Hz mode)
  *
  * based on
  *

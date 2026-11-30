@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 /*
  * aArkOS: the PX30/RK3326 logic rail (vdd_logic) floor that the CPU rate
  * needs.
