@@ -63,11 +63,11 @@ ddr=528
 cpu_uv=0
 logic_uv=0
 
-# ddr_min: TESTING, variable memory speed. With 328 (or 528) the memory
-# runs between that and the ddr speed above, following how busy it is:
-# up at once, down after a second of light use. Empty or missing: always
-# at the ddr speed.
-ddr_min=
+# ddr_min: variable memory speed. With 328 (or 528) the memory runs
+# between that and the ddr speed above, following how busy it is: up at
+# once, down after a second of light use. Empty or missing: always at the
+# ddr speed.
+ddr_min=328
 
 # bus_high_uv: TEMPORARY, for testing the logic rail. The lowest voltage
 # (in microvolts) the logic rail may drop to while the CPU runs at
