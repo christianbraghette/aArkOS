@@ -101,7 +101,7 @@ freqs() {
 		for d in /sys/class/devfreq/*.gpu; do
 			awk '{ sub(/^[ \t]*\*/, "") } $1 ~ /^[0-9]+:$/ { sub(/:$/, "", $1); print "gpu", $1, $NF }' $d/trans_stat 2>/dev/null
 		done
-		# the DDR, when it scales (px30-ddr, config.txt ddr_min=)
+		# the DDR, when it scales (px30-ddr)
 		awk '{ sub(/^[ \t]*\*/, "") } $1 ~ /^[0-9]+:$/ { sub(/:$/, "", $1); print "ddr", $1, $NF }' /sys/class/devfreq/dmc/trans_stat 2>/dev/null
 	}
 }

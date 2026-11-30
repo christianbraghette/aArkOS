@@ -9,6 +9,11 @@
 //! on a background thread: brightness and profile through sysfs, volume
 //! through amixer. A slider never waits for that.
 //!
+//! The profile sets the CPU and GPU governors and the memory's range: the
+//! DDR (px30-ddr's devfreq device "dmc") scales from 328 MHz up to config.txt
+//! ddr=, and the profile narrows that through its min_freq and max_freq
+//! (see [`ram_range`]).
+//!
 //! AARKOS_SETTINGS points to another file (tests, previews on a PC).
 
 use std::io;
@@ -24,6 +29,12 @@ pub const SCREEN_OFF_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 /// "Sleep after" choices, minutes (0 = never)
 pub const SLEEP_MINUTES: [u32; 5] = [0, 5, 10, 15, 30];
 pub const BRIGHTNESS_MIN: i32 = 5;
+/// The memory under Powersave, MHz: fixed at 328, or up to 528
+pub const RAM_POWERSAVE: [u32; 2] = [328, 528];
+/// The lowest memory speed under Balanced, MHz (up to config.txt ddr=)
+pub const RAM_BALANCED: [u32; 2] = [328, 528];
+/// px30-ddr's devfreq device
+const DMC: &str = "/sys/class/devfreq/dmc";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
@@ -75,6 +86,10 @@ pub struct Settings {
     pub sleep_after: u32,
     pub power_key: PowerKey,
     pub perf_overlay: PerfOverlay,
+    /// the highest memory speed under Powersave, MHz (RAM_POWERSAVE)
+    pub ram_powersave: u32,
+    /// the lowest memory speed under Balanced, MHz (RAM_BALANCED)
+    pub ram_balanced: u32,
 }
 
 impl Default for Settings {
@@ -89,6 +104,8 @@ impl Default for Settings {
             sleep_after: 10,
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
+            ram_powersave: 528,
+            ram_balanced: 328,
         }
     }
 }
@@ -149,6 +166,8 @@ impl Settings {
                 "sleep_after" => s.sleep_after = num().map_or(s.sleep_after, |n| n.max(0) as u32),
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
+                "ram_powersave" => s.ram_powersave = choice(v, &RAM_POWERSAVE).unwrap_or(s.ram_powersave),
+                "ram_balanced" => s.ram_balanced = choice(v, &RAM_BALANCED).unwrap_or(s.ram_balanced),
                 _ => {}
             }
         }
@@ -157,7 +176,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nram_powersave={}\nram_balanced={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -166,7 +185,9 @@ impl Settings {
             self.font.name(),
             self.sleep_after,
             self.power_key.name(),
-            self.perf_overlay.name()
+            self.perf_overlay.name(),
+            self.ram_powersave,
+            self.ram_balanced
         )
     }
 
@@ -184,6 +205,11 @@ impl Settings {
         self.save_to(&path())
     }
 
+    /// What the profile puts into effect
+    pub fn power(&self) -> Power {
+        Power { profile: self.profile, ram_powersave: self.ram_powersave, ram_balanced: self.ram_balanced }
+    }
+
     pub fn save_to(&self, p: &Path) -> io::Result<()> {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
@@ -192,6 +218,11 @@ impl Settings {
         std::fs::write(&tmp, self.to_text())?;
         std::fs::rename(&tmp, p)
     }
+}
+
+/// `v` if it is one of `choices`
+fn choice(v: &str, choices: &[u32]) -> Option<u32> {
+    v.parse().ok().filter(|n| choices.contains(n))
 }
 
 /// Next (`d` = 1) or previous (`d` = -1) entry of `choices` after `cur`;
@@ -252,8 +283,8 @@ impl Store {
         if new.brightness != old.brightness {
             self.applier.send(Apply::Brightness(new.brightness));
         }
-        if new.profile != old.profile {
-            self.applier.send(Apply::Profile(new.profile));
+        if new.power() != old.power() {
+            self.applier.send(Apply::Profile(new.power()));
         }
         if let Err(e) = new.save_to(&self.path) {
             crate::log::log("settings", &format!("cannot save {}: {e}", self.path.display()));
@@ -281,13 +312,21 @@ impl Store {
 
 // --- putting values into effect ------------------------------------------------
 
+/// The profile and the memory speeds it picks from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Power {
+    pub profile: Profile,
+    pub ram_powersave: u32,
+    pub ram_balanced: u32,
+}
+
 /// A change to put into effect
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Apply {
     Volume(i32),
     /// percent; used for dimming too (not saved)
     Brightness(i32),
-    Profile(Profile),
+    Profile(Power),
     /// backlight on (true) or off: screen off after N minutes
     Backlight(bool),
 }
@@ -386,9 +425,9 @@ fn backlight_power(on: bool) -> io::Result<()> {
     std::fs::write(backlight()?.join("bl_power"), if on { "0" } else { "4" })
 }
 
-/// CPU and GPU governors (as r36s-settings)
-fn profile(p: Profile) -> io::Result<()> {
-    let (cpu, gpu) = match p {
+/// CPU and GPU governors and the memory's range (as r36s-settings)
+fn profile(pw: Power) -> io::Result<()> {
+    let (cpu, gpu) = match pw.profile {
         Profile::Powersave => ("powersave", "powersave"),
         Profile::Balanced => ("ondemand", "simple_ondemand"),
         Profile::Performance => ("performance", "performance"),
@@ -424,7 +463,41 @@ fn profile(p: Profile) -> io::Result<()> {
             std::fs::write(d.join("governor"), gpu)?;
         }
     }
-    Ok(())
+    ram(pw)
+}
+
+/// The memory's range (min, max), Hz, for the profile, from the speeds the
+/// DDR offers (`points`: from 328 MHz up to config.txt ddr=):
+///   - Performance: the top only;
+///   - Balanced: from ram_balanced (or the next speed above) to the top;
+///   - Powersave: from the lowest to ram_powersave (or the next below).
+pub fn ram_range(pw: Power, points: &[u64]) -> Option<(u64, u64)> {
+    let (lo, top) = (*points.iter().min()?, *points.iter().max()?);
+    let hz = |mhz: u32| mhz as u64 * 1_000_000;
+    Some(match pw.profile {
+        Profile::Performance => (top, top),
+        Profile::Balanced => (points.iter().copied().filter(|&f| f >= hz(pw.ram_balanced)).min().unwrap_or(top), top),
+        Profile::Powersave => (lo, points.iter().copied().filter(|&f| f <= hz(pw.ram_powersave)).max().unwrap_or(lo)),
+    })
+}
+
+/// The DDR within the profile's range (min_freq and max_freq of px30-ddr's
+/// devfreq device). No device (ddr=boot, no DDR monitor): a fixed rate.
+fn ram(pw: Power) -> io::Result<()> {
+    let d = Path::new(DMC);
+    let Ok(text) = std::fs::read_to_string(d.join("available_frequencies")) else {
+        return Ok(());
+    };
+    let points: Vec<u64> = text.split_whitespace().filter_map(|f| f.parse().ok()).collect();
+    let (Some((min, max)), Some(lo), Some(top)) = (ram_range(pw, &points), points.iter().min(), points.iter().max())
+    else {
+        return Ok(());
+    };
+    // the whole range first: the old limits may exclude the new ones
+    std::fs::write(d.join("min_freq"), lo.to_string())?;
+    std::fs::write(d.join("max_freq"), top.to_string())?;
+    std::fs::write(d.join("max_freq"), max.to_string())?;
+    std::fs::write(d.join("min_freq"), min.to_string())
 }
 
 #[cfg(test)]
@@ -443,6 +516,8 @@ mod tests {
             sleep_after: 0,
             power_key: PowerKey::Menu,
             perf_overlay: PerfOverlay::Full,
+            ram_powersave: 328,
+            ram_balanced: 528,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -457,6 +532,25 @@ mod tests {
         assert!(d.with("brightness", "1").is_none());
         assert!(d.with("perf_overlay", "huge").is_none());
         assert!(d.with("colour", "red").is_none());
+        assert_eq!(d.with("ram_powersave", "328").unwrap().ram_powersave, 328);
+        assert!(d.with("ram_balanced", "666").is_none());
+    }
+
+    #[test]
+    fn ram_ranges() {
+        let m = |v: u64| v * 1_000_000;
+        let pw = |profile, ram_powersave, ram_balanced| Power { profile, ram_powersave, ram_balanced };
+        let to786 = [m(328), m(528), m(666), m(786)];
+        assert_eq!(ram_range(pw(Profile::Performance, 528, 328), &to786), Some((m(786), m(786))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528, 328), &to786), Some((m(328), m(786))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528, 528), &to786), Some((m(528), m(786))));
+        assert_eq!(ram_range(pw(Profile::Powersave, 528, 328), &to786), Some((m(328), m(528))));
+        assert_eq!(ram_range(pw(Profile::Powersave, 328, 328), &to786), Some((m(328), m(328))));
+        // ddr=528: Powersave up to 528 is the whole range
+        let to528 = [m(328), m(528)];
+        assert_eq!(ram_range(pw(Profile::Powersave, 528, 328), &to528), Some((m(328), m(528))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528, 528), &to528), Some((m(528), m(528))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528, 328), &[]), None);
     }
 
     #[test]

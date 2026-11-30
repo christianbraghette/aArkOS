@@ -25,8 +25,6 @@
 #   r36s.ddr=MHZ    DDR from the TPL's 333 MHz to 528, 666, 786 MHz, or
 #                   the overclock 924 / 1032 (config.txt ddr=; without it
 #                   the DDR stays at 333)
-#   r36s.ddr_min=MHZ  then scale the DDR between this (328 or 528) and
-#                   r36s.ddr with the memory traffic (config.txt ddr_min=)
 #
 # Wipe data (firmware recovery menu -> Wipe data, or by hand): empty files
 # on the BOOT partition, handled at the next boot:
@@ -49,7 +47,7 @@ B=/media/boot D=/media/data RO=/media/root-ro NEW=/newroot
 LOG=/initlog.txt LOGS=logs	# log in RAM, appended to BOOT:/logs/boot.log
 mkdir -p $B $D $RO $NEW
 
-SPLASH=no SHELL_BEFORE=no OVERLAY=yes DDR=no DDR_MIN=0
+SPLASH=no SHELL_BEFORE=no OVERLAY=yes DDR=no
 for opt in $(cat /proc/cmdline); do
 	case "$opt" in
 	r36s.splash) SPLASH=yes ;;
@@ -57,7 +55,6 @@ for opt in $(cat /proc/cmdline); do
 	r36s.shell) SHELL_BEFORE=yes ;;
 	r36s.nooverlay) OVERLAY=no ;;
 	r36s.ddr=528|r36s.ddr=666|r36s.ddr=786|r36s.ddr=924|r36s.ddr=1032) DDR=${opt#r36s.ddr=} ;;
-	r36s.ddr_min=328|r36s.ddr_min=528) DDR_MIN=${opt#r36s.ddr_min=} ;;
 	esac
 done
 
@@ -285,9 +282,10 @@ if [ "$DDR" != no ]; then
 		[ $n -gt 0 ] && log "DDR: display enabled after $((n * 100)) ms"
 		log "DDR: switching to $DDR MHz ..."
 		logsync
-		# the DDR monitor first: px30-ddr scales with it (ddr_min=)
-		[ "$DDR_MIN" != 0 ] && { modprobe -q rockchip-dfi || log "modprobe rockchip-dfi failed"; }
-		modprobe -q px30-ddr mhz="$DDR" min_mhz="$DDR_MIN" || log "modprobe px30-ddr failed"
+		# the DDR monitor first: px30-ddr scales with it, within the
+		# performance profile's range (r36s-settings, ui::settings)
+		modprobe -q rockchip-dfi || log "modprobe rockchip-dfi failed"
+		modprobe -q px30-ddr mhz="$DDR" || log "modprobe px30-ddr failed"
 		if [ -e /sys/bus/platform/drivers/px30-ddr/dmc ]; then
 			log "DDR: $(dmesg | sed -n 's/.*px30-ddr[^:]*: //p' | tail -n 1)"
 		else

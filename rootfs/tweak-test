@@ -9,10 +9,15 @@
 #   1. CPU, GPU and memory under load at once, the results checked:
 #      stress-ng (all CPU methods on 4 cores and a 128 MB memory stressor,
 #      --verify) for TWEAK_TEST_SECS (120), with glmark2 drawing on a DRM
-#      lease meanwhile (the logic rail: GPU, memory controller); the GPU's
-#      faults or timeouts in the kernel log fail it too
+#      lease meanwhile (the logic rail: GPU, memory controller). No GPU
+#      load fails it: glmark2 missing, not running 3 s after its start, or
+#      ending before stress-ng (it runs forever); so do the GPU's faults or
+#      timeouts in the kernel log
 #   2. memtester on 96 MB
 #
+# Under the Performance profile whatever the saved one (r36s-settings
+# apply): the CPU and the memory at their top speeds, those being tried.
+# The saved profile comes back at the end.
 # Passed: the values are the good ones (BOOT:tweaks-good), the trial file
 # goes. Failed: the good values back in config.txt; the system menu shows
 # it and restarts. A freeze ends the same way at the next power on (the
@@ -41,32 +46,45 @@ mkdir -p /run/r36s
 trial=$(values $TRIAL)
 $LOG tweaks "test of $trial: started"
 status "step Starting"
+r36s-settings apply performance || $LOG tweaks "cannot set the Performance profile for the test"
 # the screen (the system menu reads the status file)
 [ -p /run/r36s/sysmenu.cmd ] && echo tweak-test > /run/r36s/sysmenu.cmd
 
 why=""
 gpu=""
+rm -f $OUT.*
 faults() { dmesg | grep -ciE 'panfrost.*(fault|timeout|reset)'; }
 f0=$(faults)
+# gpu_ended <what>: glmark2 is gone, why it failed (it runs forever)
+gpu_ended() {
+	wait $gpu
+	g=$?
+	gpu=""
+	if [ $g -gt 128 ]; then why="GPU load crashed (exit $g)"; else why="GPU load $1 (glmark2 exit $g)"; fi
+	$LOG tweaks "glmark2 $1 (exit $g): $(tail -n 2 $OUT.gpu | tr '\n' ' ')"
+}
+status "step Starting the GPU load"
 if command -v glmark2-es2-drm >/dev/null; then
 	aarkos-lease-run glmark2-es2-drm --off-screen --run-forever -b terrain > $OUT.gpu 2>&1 &
 	gpu=$!
+	sleep 3
+	kill -0 $gpu 2>/dev/null || gpu_ended "did not start"
+else
+	why="no GPU load (glmark2-es2-drm missing)"
 fi
-status "step CPU, GPU and memory under load"
-stress-ng --cpu 4 --cpu-method all --vm 1 --vm-bytes 128M --verify \
-	--timeout ${SECS}s --metrics-brief > $OUT.stress 2>&1
-rc=$?
-[ $rc = 0 ] || why="CPU or memory errors (stress-ng exit $rc)"
-if [ -n "$gpu" ]; then
+if [ -z "$why" ]; then
+	status "step CPU, GPU and memory under load"
+	stress-ng --cpu 4 --cpu-method all --vm 1 --vm-bytes 128M --verify \
+		--timeout ${SECS}s --metrics-brief > $OUT.stress 2>&1
+	rc=$?
+	[ $rc = 0 ] || why="CPU or memory errors (stress-ng exit $rc)"
 	if kill -0 $gpu 2>/dev/null; then
 		kill $gpu
 		wait $gpu 2>/dev/null
 	else
-		wait $gpu
-		g=$?
-		# killed by a signal: a crash; else it could not start (logged)
-		[ $g -gt 128 ] && why="${why:-GPU load crashed (exit $g)}"
-		$LOG tweaks "glmark2 ended early (exit $g): $(tail -n 2 $OUT.gpu | tr '\n' ' ')"
+		w=$why
+		gpu_ended "ended early"
+		why=${w:-$why}
 	fi
 fi
 [ "$(faults)" -gt "$f0" ] && why="${why:-GPU faults in the kernel log}"
@@ -78,6 +96,7 @@ if [ -z "$why" ]; then
 	[ $rc = 0 ] || why="memory errors (memtester exit $rc)"
 fi
 
+r36s-settings apply || $LOG tweaks "cannot put the saved profile back"
 if [ -z "$why" ]; then
 	cp $TRIAL $GOOD
 	rm -f $TRIAL

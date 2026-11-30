@@ -16,11 +16,14 @@
  *
  * When it binds, it switches to the point of the node's operating-points-v2
  * table that the mhz parameter names (config.txt ddr=, through the
- * initramfs). With min_mhz below it (config.txt ddr_min=) and the DDR
- * monitor (DFI, "devfreq-events", rockchip-dfi with rockchip-dfi.patch) it
- * then becomes a devfreq device ("dmc") with the simple_ondemand governor,
- * as the Rockchip kernel's dmc driver (upthreshold 40, downdifferential 20,
- * its px30.dtsi), between the two rates:
+ * initramfs). With the DDR monitor (DFI, "devfreq-events", rockchip-dfi
+ * with rockchip-dfi.patch) it then becomes a devfreq device ("dmc") with
+ * the simple_ondemand governor, as the Rockchip kernel's dmc driver
+ * (upthreshold 40, downdifferential 20, its px30.dtsi), over the points of
+ * the table from the lowest up to that one. The system's performance
+ * profile narrows the range through the device's min_freq and max_freq
+ * (ui::settings, r36s-settings): Powersave 328 or up to 528 MHz, Balanced
+ * from 328 or 528 MHz to the top, Performance the top only. Within it:
  *
  *   - the load is the share of DDR cycles with an access (the DFI counters),
  *     every 100 ms, as bandwidth (load x rate), so samples taken at
@@ -107,10 +110,6 @@
 static unsigned int mhz = 528;
 module_param(mhz, uint, 0444);
 MODULE_PARM_DESC(mhz, "DDR rate, in MHz: a point of the device tree's table");
-
-static unsigned int min_mhz;
-module_param(min_mhz, uint, 0444);
-MODULE_PARM_DESC(min_mhz, "Lowest DDR rate when scaling, in MHz (0 or mhz: a fixed rate)");
 
 static unsigned int cpu_khz = 1200000;
 module_param(cpu_khz, uint, 0444);
@@ -731,16 +730,16 @@ static int px30_ddr_get_vop(struct px30_ddr *ddr)
 	return ret;
 }
 
-/* After the switch at boot: scale between min_mhz and mhz with the traffic */
+/*
+ * After the switch at boot: scale from the lowest point up to mhz with the
+ * traffic; min_freq and max_freq (the performance profile) narrow it
+ */
 static int px30_ddr_scaling(struct px30_ddr *ddr)
 {
 	struct device *dev = ddr->dev;
-	unsigned long lo = (unsigned long)min_mhz * 1000000, hz;
+	unsigned long hz;
 	struct dev_pm_opp *opp;
 	int ret;
-
-	if (!min_mhz || min_mhz >= mhz)
-		return 0;
 
 	ddr->edev = devfreq_event_get_edev_by_phandle(dev, "devfreq-events", 0);
 	if (IS_ERR(ddr->edev)) {
@@ -759,10 +758,10 @@ static int px30_ddr_scaling(struct px30_ddr *ddr)
 	if (ret)
 		return ret;
 
-	/* Only the points between min_mhz and mhz */
+	/* Only the points up to mhz: above it nothing was tested */
 	for (hz = 0; !IS_ERR(opp = dev_pm_opp_find_freq_ceil(dev, &hz)); hz++) {
 		dev_pm_opp_put(opp);
-		if (hz < lo || hz > ddr->target)
+		if (hz > ddr->target)
 			dev_pm_opp_disable(dev, hz);
 	}
 
@@ -788,8 +787,8 @@ static int px30_ddr_scaling(struct px30_ddr *ddr)
 	devm_devfreq_register_opp_notifier(dev, ddr->devfreq);
 	if (device_create_file(dev, &dev_attr_switches))
 		dev_warn(dev, "no switches attribute\n");
-	dev_info(dev, "scaling %u-%lu MHz with the traffic (simple_ondemand 40/20) and the CPU (top from %u MHz), down after %u ms\n",
-		 min_mhz, ddr->target / 1000000, cpu_khz / 1000, ddr->bw_n * PX30_DDR_POLL_MS);
+	dev_info(dev, "scaling up to %lu MHz with the traffic (simple_ondemand 40/20) and the CPU (top from %u MHz), down after %u ms\n",
+		 ddr->target / 1000000, cpu_khz / 1000, ddr->bw_n * PX30_DDR_POLL_MS);
 	return 0;
 }
 

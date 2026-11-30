@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings (docs/mockups 06-10): Display, Sound, System, Tweaks,
 //! Emulation, About, and the date and time page under System. Tweaks
-//! (memory speed, undervolt) live in config.txt and take effect after a
-//! restart and a test (tweaks.rs).
+//! (memory top speed, undervolt) live in config.txt and take effect after a
+//! restart and a test (tweaks.rs); the memory ranges of Balanced and
+//! Powersave on the same page are settings, in effect at once.
 //!
 //! [`run`] drives the pages until the user leaves Settings or picks an entry
 //! the daemon has to carry out (RetroArch settings). Drawing is kept apart
@@ -73,7 +74,7 @@ pub enum Page {
 /// The sections of the top page, in order
 const SECTIONS: [Page; 6] = [Page::Display, Page::Sound, Page::System, Page::Tweaks, Page::Emulation, Page::About];
 /// Row of "Apply and test" on the Tweaks page
-const APPLY_ROW: usize = 3;
+const APPLY_ROW: usize = 5;
 /// Row of "Date and time" on the System page
 const DATE_ROW: usize = 4;
 /// "Performance overlay" choices, in order
@@ -160,7 +161,7 @@ impl State {
             Page::Display => 4,
             Page::Sound => 1,
             Page::System => 5,
-            Page::Tweaks => 4,
+            Page::Tweaks => 6,
             Page::Emulation => 2,
             Page::DateTime | Page::About => 0,
         }
@@ -359,9 +360,11 @@ fn help(v: &Settings, st: &State) -> Vec<String> {
 
 fn tweaks_help(st: &State) -> Vec<String> {
     let mut h: Vec<String> = match st.sel {
-        0 => vec!["Memory speed. 924 and 1032 MHz are overclocks (1032 at the highest voltage).".into()],
-        1 => vec!["Lower CPU voltage at every speed: less heat and power, same speed.".into()],
-        2 => vec!["Lower voltage for the GPU, the memory and the bus (one rail).".into()],
+        0 => vec!["Top memory speed, always used by Performance. 924 and 1032 MHz are overclocks.".into()],
+        1 => vec!["Balanced: the memory moves between this and the top speed with the load. Set at once.".into()],
+        2 => vec!["Powersave: the memory stays at 328 MHz, or goes up to 528 when busy. Set at once.".into()],
+        3 => vec!["Lower CPU voltage at every speed: less heat and power, same speed.".into()],
+        4 => vec!["Lower voltage for the GPU, the memory and the bus (one rail).".into()],
         _ => vec![format!("Now: {}.", st.tweaks_now.describe())],
     };
     if st.tweaks != st.tweaks_now {
@@ -454,7 +457,15 @@ fn page_rows(v: &Settings, st: &State, live: &Live, about: &About) -> Vec<(&'sta
             ("Date and time", RowVal::TextArrow(date_text(live.now))),
         ],
         Page::Tweaks => vec![
-            ("RAM speed", RowVal::Text(choice(&ddr_name(st.tweaks.ddr)))),
+            ("RAM top speed", RowVal::Text(choice(&ddr_name(st.tweaks.ddr)))),
+            ("RAM in Balanced", RowVal::Text(choice(&format!("From {} MHz", v.ram_balanced)))),
+            (
+                "RAM in Powersave",
+                RowVal::Text(choice(&match v.ram_powersave {
+                    328 => "328 MHz".to_string(),
+                    m => format!("Up to {m} MHz"),
+                })),
+            ),
             ("CPU undervolt", RowVal::Text(choice(&uv_name(st.tweaks.cpu_uv)))),
             ("Logic undervolt", RowVal::Text(choice(&uv_name(st.tweaks.logic_uv)))),
             ("Apply and test", RowVal::None),
@@ -748,8 +759,11 @@ fn press(ctx: &mut Ctx, st: &mut State, code: u16) -> Step {
         }
         Page::Tweaks if d != 0 && code != BTN_A => match st.sel {
             0 => st.tweaks.ddr = settings::cycle(&tweaks::DDR, st.tweaks.ddr, d),
-            1 => st.tweaks.cpu_uv = settings::cycle(&tweaks::CPU_UV, st.tweaks.cpu_uv, d),
-            2 => st.tweaks.logic_uv = settings::cycle(&tweaks::LOGIC_UV, st.tweaks.logic_uv, d),
+            // the performance profile's memory ranges: settings, in effect at once
+            1 => ctx.store.update(|s| s.ram_balanced = settings::cycle(&settings::RAM_BALANCED, s.ram_balanced, d)),
+            2 => ctx.store.update(|s| s.ram_powersave = settings::cycle(&settings::RAM_POWERSAVE, s.ram_powersave, d)),
+            3 => st.tweaks.cpu_uv = settings::cycle(&tweaks::CPU_UV, st.tweaks.cpu_uv, d),
+            4 => st.tweaks.logic_uv = settings::cycle(&tweaks::LOGIC_UV, st.tweaks.logic_uv, d),
             _ => {}
         },
         Page::DateTime => match code {
