@@ -51,7 +51,7 @@ variant=
 #   1032  overclock: 1032 MHz (at 1.15 V, the highest the rail allows)
 #   boot  the 333 MHz the loader sets, also when this line is missing.
 #         Black screen after the firmware? Try this.
-ddr=528
+ddr=786
 
 # cpu_uv, logic_uv: undervolt in mV. The CPU's voltage (cpu_uv, 0-150)
 # and that of the GPU, the memory and the bus (logic_uv, 0-100, one
