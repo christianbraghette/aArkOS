@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: power saving (agent C's idle::Idle, wired in by agent B):
+# QEMU scenario: power saving (idle.rs):
 # dim, screen off, the swallowed waking press, sleep.
 # Short timeouts: the daemon runs with AARKOS_IDLE_SCALE=1 (seconds per
 # "minute" of screen_off / sleep_after; the 15 s dim lead scales to

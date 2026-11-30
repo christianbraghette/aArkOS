@@ -16,7 +16,7 @@
 #                    enable_overlay=1 enable_cursor=1 (primary + overlay +
 #                    cursor planes, like the R36S VOP), debugfs on
 #                    /sys/kernel/debug: r36s-sysmenu runs in lease mode
-#                    (Phase 3, docs/plan-phase3.md)
+#                    (C10-C12 in docs/contracts.md)
 # A scenario says where it runs with a header line "# display: <list>"
 # (none: bochs only). "all" takes the scenarios of the current display; a
 # scenario named on the command line for the other display is refused.
@@ -99,7 +99,7 @@
 # (the primary plane, with the overlay and cursor planes blended on top),
 # which is what the R36S display controller scans out.
 #
-# vkms mode adds (docs/plan-phase3.md, C10/C11):
+# vkms mode adds (docs/contracts.md, C10/C11):
 #   /usr/bin/retroarch       fakera built as a *dynamic musl* program in the
 #                            Alpine chroot of src/lease (LEASE_CHROOT), so
 #                            the real LD_PRELOAD shim reaches it as it

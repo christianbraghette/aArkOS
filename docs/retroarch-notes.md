@@ -1,6 +1,6 @@
 # RetroArch notes (stdin commands, save states, hidden menu)
 
-Research for plan contracts C3 and C4 (`docs/plan-home-ui.md`). Everything
+Research for plan contracts C3 and C4 (`docs/contracts.md`). Everything
 below was read from the RetroArch source unless it is marked **(inferred)**.
 
 ## Version checked

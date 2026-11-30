@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: Settings (mockups 06-10; agent C's settings_ui, wired in by
-# agent B), opened with "settings" on the daemon's FIFO (C7;
+# QEMU scenario: Settings (docs/mockups/pocket 03-04; settings_ui.rs),
+# opened with "settings" on the daemon's FIFO (C7;
 # init-quick-menu also opens it from the quick menu).
 # On tty1: /drmapp copied to /usr/bin/aarkos-home: the picture, and a Home
 # stand-in that logs SIGUSR1 / SIGUSR2 to /tmp/home-signals (C8, C9; see

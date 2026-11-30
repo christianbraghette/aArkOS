@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the power key and the power menu (mockup 05), handled by
+# QEMU scenario: the power key and the power menu (docs/mockups/pocket 06), handled by
 # the daemon (rootfs/powerkey is gone). The key is fakepad's "rk805 pwrkey"
 # (KEY_POWER); /usr/libexec/r36s/suspend is run.sh's stub (/tmp/suspend).
 # drmapp is the app on tty1.

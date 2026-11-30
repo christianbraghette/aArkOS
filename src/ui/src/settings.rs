@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The system settings (contract C5 in docs/plan-phase2.md).
+//! The system settings (contract C5 in docs/contracts.md).
 //!
 //! They are saved in /var/lib/r36s/settings, as "key=value" lines. That is
 //! the same file r36s-settings uses: it restores them at boot and serves

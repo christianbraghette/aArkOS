@@ -169,7 +169,7 @@ drm_users() {
 	return 0
 }
 
-# --- Phase 2 helpers (docs/plan-phase2.md)
+# --- Phase 2 helpers: the system menu (C5, C7-C9 in docs/contracts.md)
 
 # the power key: a short press (tap) and a long one (held 1.5 s: the power
 # menu opens after 1 s)
@@ -233,7 +233,7 @@ start_home() {
 	sleep 3
 }
 
-# --- Phase 3 helpers: lease mode (docs/plan-phase3.md, QEMU_DISPLAY=vkms)
+# --- Phase 3 helpers: lease mode (C10-C12 in docs/contracts.md, QEMU_DISPLAY=vkms)
 SOCK=/run/r36s/display.sock
 # night: the NIGHT colour (RRGGBB) of rootfs/theme/aarkos.theme
 night() { sed -n "s/^NIGHT *= *0x//p" /test/aarkos.theme; }

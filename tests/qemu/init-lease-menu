@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # display: vkms
-# QEMU scenario: the system menu on the overlay plane (docs/plan-phase3.md,
+# QEMU scenario: the system menu on the overlay plane (docs/contracts.md,
 # goal 2, C12). The app on tty1 is drmapp on a lease from /leaseget.
 #
 # Checks:

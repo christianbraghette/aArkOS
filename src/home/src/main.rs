@@ -13,12 +13,12 @@
 //! draws over it (Settings and Power are there too); the volume keys too.
 //! Home ignores both.
 //!
-//! Launching (contract C2, docs/plan-home-ui.md): Home writes one line to
+//! Launching (contract C2, docs/contracts.md): Home writes one line to
 //! /run/r36s/launch and exits with 0; the frontend runs it and then starts
 //! Home again, which reopens where it was (home.state). A game, or a
 //! plugin's own program (its `run` reply, Request::Run).
 //!
-//! Signals (docs/plan-phase2.md):
+//! Signals (docs/contracts.md):
 //!   SIGUSR1  the settings changed (C8): read the menu sounds setting again
 //!            and redraw
 //!   SIGUSR2  the daemon wrote /run/r36s/launch ("retroarch", or a

@@ -3,11 +3,11 @@
  * test: DRM master on tty1 animating a bar (a program that is not a game).
  * Run under a name containing "aarkos-home" (a scenario copies it to
  * /usr/bin/aarkos-home) it is also a Home stand-in for contracts C8/C9 in
- * docs/plan-phase2.md: it appends "<ms> usr1" / "<ms> usr2" to
- * /tmp/home-signals (ms: CLOCK_BOOTTIME); SIGUSR1 (fonts changed) is only
- * logged, SIGUSR2 (RetroArch requested) logs and exits 0, as Home does.
+ * docs/contracts.md: it appends "<ms> usr1" / "<ms> usr2" to
+ * /tmp/home-signals (ms: CLOCK_BOOTTIME); SIGUSR1 (settings changed) is only
+ * logged, SIGUSR2 (launch line written) logs and exits 0, as Home does.
  *
- * Lease mode (docs/plan-phase3.md, C11): with AARKOS_DRM_LEASE_FD=<n> it
+ * Lease mode (docs/contracts.md, C11): with AARKOS_DRM_LEASE_FD=<n> it
  * uses the inherited fd n (a DRM lease) instead of opening /dev/dri/card0,
  * as Home does natively (ui::lease::card_from_env). It is a static binary,
  * so the LD_PRELOAD shim could not reach it: the variable is read here.

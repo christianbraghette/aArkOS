@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the quick menu over Home (FN with no game, mockup 03),
-# Settings from it and from contract C7, the volume pop-up (mockup 11).
+# QEMU scenario: the quick menu over Home (FN with no game),
+# Settings from it and from contract C7, the volume pop-up (docs/mockups/pocket 07).
 # Home is the real aarkos-home on tty1 (as the frontend starts it); when it
 # is not built, drmapp stands in (INFO line) and the Home row part is
 # skipped. No settings file at the start: the defaults (brightness 80,

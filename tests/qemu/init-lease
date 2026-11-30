@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # display: vkms
 # QEMU scenario: r36s-sysmenu as display owner and lease server (contract
-# C10 in docs/plan-phase3.md). The clients get their lease from /leaseget
+# C10 in docs/contracts.md). The clients get their lease from /leaseget
 # (leaseget.c: a raw C10 client, no fallback), so this tests the daemon
 # alone; aarkos-lease-run (C11) is tested in init-lease-home.
 #

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! aarkos-lease-run <command> [args...]: run a command on a DRM lease from
-//! r36s-sysmenu (contracts C10 and C11, docs/plan-phase3.md).
+//! r36s-sysmenu (contracts C10 and C11, docs/contracts.md).
 //!
 //! 1. connect to /run/r36s/display.sock, send `lease\n`;
 //! 2. the reply is `L` + the lease fd (SCM_RIGHTS), or `E<message>\n`;

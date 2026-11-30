@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Files Home shares with the frontend (contract C2, docs/plan-home-ui.md):
+//! Files Home shares with the frontend (contract C2, docs/contracts.md):
 //!
 //! - `<home dir>/recents` (read only): `<core>\t<rom path>` per line, the
 //!   most recent first, written by the frontend before it starts a game;

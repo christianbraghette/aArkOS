@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: aarkos-home alone (agent A, contract C2 in
-# docs/plan-home-ui.md). SKIP while /usr/bin/aarkos-home is missing (run.sh
+# QEMU scenario: aarkos-home alone (contract C2 in
+# docs/contracts.md). SKIP while /usr/bin/aarkos-home is missing (run.sh
 # leaves out the skeleton).
 # Environment given to Home (its defaults should be the same paths):
 #   AARKOS_ROMS=/roms  AARKOS_SYSTEMS=/usr/share/r36s/systems.list
@@ -20,7 +20,7 @@
 #     its first game) -> "game<TAB>mgba<TAB>/roms/gba/Alpha Quest.gba".
 # Frames: home-main, home-system, home-recents, home-recents-open.
 #
-# ASSUMPTIONS on agent A's Home (adjust when merging):
+# ASSUMPTIONS on Home (adjust when merging):
 #   - with no recents the first row is the first system with games (no
 #     empty "Recents" row); with recents, "Recents" is the first row and a
 #     folder (A opens it, its first entry is the most recent game);

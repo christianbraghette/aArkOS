@@ -1,6 +1,6 @@
 # DRM lease + hardware plane for pop-ups over a running game
 
-Phase 2 spike (agent E). The question: can aArkOS draw pop-ups (a volume
+Phase 2 spike. The question: can aArkOS draw pop-ups (a volume
 bar, a battery warning, a toast) over a **running** game with no copies and
 no added latency? The idea is a DRM lease plus a plane of the display
 controller that the game does not own.

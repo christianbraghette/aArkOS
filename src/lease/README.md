@@ -17,7 +17,7 @@ the design: [docs/drm-lease.md](../../docs/drm-lease.md).
 
 ## Production path (Phase 3)
 
-In aArkOS the spike became the display path (docs/plan-phase3.md, C10 and
+In aArkOS the spike became the display path (docs/contracts.md, C10 and
 C11):
 
 1. **r36s-sysmenu** is the DRM master. It listens on

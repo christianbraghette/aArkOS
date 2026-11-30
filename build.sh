@@ -552,7 +552,7 @@ stage_rootfs() {
 	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
 	# The display goes through r36s-sysmenu (DRM master): the frontend starts
-	# Home and RetroArch with a DRM lease (docs/plan-phase3.md, C10/C11)
+	# Home and RetroArch with a DRM lease (docs/contracts.md, C10/C11)
 	install -m 0755 "$RUST_OUT/aarkos-lease-run" "$R/usr/bin/aarkos-lease-run"
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"

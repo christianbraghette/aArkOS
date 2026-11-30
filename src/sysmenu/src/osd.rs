@@ -6,7 +6,7 @@
 //! which is not paused, and taken away 1 s after the last key
 //! (display.rs). Inside the menus it shows over them the same way.
 //!
-//! Borrow mode (risk R1 in plan-phase2): drawing into the frame of a
+//! Borrow mode: drawing into the frame of a
 //! running program would last until its next page flip, so the pop-up
 //! borrows the screen like the menus (tty1 paused) and closes 1 s after the
 //! last press.

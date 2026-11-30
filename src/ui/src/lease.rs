@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The DRM lease handed down by `aarkos-lease-run` (contract C11,
-//! docs/plan-phase3.md). r36s-sysmenu is the DRM master; a program that
+//! docs/contracts.md). r36s-sysmenu is the DRM master; a program that
 //! wants the display gets a lease (connector + CRTC + primary plane) as an
 //! inherited fd whose number is in `AARKOS_DRM_LEASE_FD`. Static programs
 //! (Home) can't use the LD_PRELOAD shim, so they take the fd from here.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the quick menu (FN with no game, mockup 03) over a DRM app
+# QEMU scenario: the quick menu (FN with no game) over a DRM app
 # that is not a game (drmapp on tty1, see run.sh).
 # Checks: VOL+ alone changes the volume and leaves the app running (the
 # pop-up pauses it about 1 s), FN+VOL is a modifier (brightness, no menu),

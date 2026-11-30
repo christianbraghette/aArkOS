@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # display: vkms
 # QEMU scenario: the volume / brightness pop-up on the cursor plane, over a
-# running app that is NOT paused (docs/plan-phase3.md, goal 3). The app on
+# running app that is NOT paused (C12 in docs/contracts.md). The app on
 # tty1 is drmapp on a lease from /leaseget (frames counted).
 #
 # Checks:

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the game menu (FN in a game, mockup 04; agent B, contract
-# C3 in docs/plan-home-ui.md, C9 in docs/plan-phase2.md, and
+# QEMU scenario: the game menu (FN in a game, docs/mockups/pocket 05; contract
+# C3 and C9 in docs/contracts.md, and
 # docs/retroarch-notes.md "Recommendations").
 # fakera (/usr/bin/retroarch) runs "/roms/gba/Alpha Quest.gba" on tty1 with
 # its stdin on the FIFO /run/r36s/retroarch.cmd, as the frontend starts it;
@@ -31,7 +31,7 @@
 # Frames: game-menu-menu, -save-row, -load-preview, -options,
 #   -settings, -emulation, -no-game.
 #
-# ASSUMPTIONS on agent B's menu (adjust the variables below when merging):
+# ASSUMPTIONS on the menu (adjust the variables below when merging):
 #   - tiles with a game (docs/mockups/pocket 05), 4 a row: Resume, Save,
 #     Load, Restart / Options, Quit game, Settings, Power; the menu opens
 #     on Resume; the volume keys change the volume; Load starts on the

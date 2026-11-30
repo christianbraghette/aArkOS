@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The display, owned by the daemon (docs/plan-phase3.md).
+//! The display, owned by the daemon (docs/contracts.md).
 //!
 //! Lease mode: r36s-sysmenu is DRM master for the whole session. The
 //! program on screen (Home, RetroArch) gets connector + CRTC + primary

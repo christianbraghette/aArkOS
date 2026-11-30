@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # display: bochs vkms
-# QEMU scenario: the frontend loop (agent C, contract C2 in
-# docs/plan-home-ui.md). The real /usr/libexec/r36s/frontend runs as on the
+# QEMU scenario: the frontend loop (contract C2 in
+# docs/contracts.md). The real /usr/libexec/r36s/frontend runs as on the
 # device: busybox init (this script execs it as PID 1) with
 #   tty1::respawn:/usr/libexec/r36s/frontend
 # (session leader, tty1 its controlling terminal), the real run-core and
@@ -11,7 +11,7 @@
 #
 # Home is /usr/bin/aarkos-home (also linked from /usr/libexec/r36s/): here a
 # wrapper that runs either /test/home-stub (C2 on orders from this script:
-# the loop is tested without agent A's Home) or, in the last part, the real
+# the loop is tested without the real Home) or, in the last part, the real
 # aarkos-home (moved to /usr/lib/aarkos-test/aarkos-home; that part is
 # SKIPped when it is not built).
 #
@@ -55,7 +55,7 @@ ROM3="/roms/nes/Delta Force.nes"
 if [ "$1" != body ]; then
 	setup
 	grep -q aarkos-home /usr/libexec/r36s/frontend ||
-		skip "the frontend does not start aarkos-home yet (agent C): frontend checks skipped"
+		skip "the frontend does not start aarkos-home yet: frontend checks skipped"
 	mkdir -p /usr/lib/aarkos-test
 	[ -x /usr/bin/aarkos-home ] && mv /usr/bin/aarkos-home $REAL
 	cat > /usr/bin/aarkos-home <<-'EOF'

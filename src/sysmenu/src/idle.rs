@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Power saving while no button is pressed (docs/plan-phase2.md, Settings):
+//! Power saving while no button is pressed (the settings of Display and
+//! System):
 //!
 //!   Dim        `screen_off` minutes minus 15 s, if "Dim before screen off"
 //!   ScreenOff  `screen_off` minutes

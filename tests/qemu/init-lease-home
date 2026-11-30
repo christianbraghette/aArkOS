@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # display: vkms
-# QEMU scenario: the lease clients of contract C11 (docs/plan-phase3.md)
+# QEMU scenario: the lease clients of contract C11 (docs/contracts.md)
 # in the real loop: busybox init runs /usr/libexec/r36s/frontend on tty1 (as
 # in init-frontend), r36s-sysmenu is started first (it must be master before
 # anyone else opens the card), the frontend runs the real aarkos-home and,

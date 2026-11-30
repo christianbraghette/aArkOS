@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * test: a raw client of the lease service (contract C10 in
- * docs/plan-phase3.md), independent of aarkos-lease-run (C11), so the
+ * docs/contracts.md), independent of aarkos-lease-run (C11), so the
  * daemon's side can be tested on its own.
  *
  *   leaseget [-p] [-s <socket>] <command> [args...]
