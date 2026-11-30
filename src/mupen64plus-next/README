@@ -1,0 +1,26 @@
+SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Mupen64Plus-Next (libretro N64 core) for aArkOS: parked. build.sh builds it
+only with MUPEN=1 (OpenGL ES 3, new_dynarec, no ParaLLEl RDP/RSP); the N64
+games run on ParaLLEl N64 (rootfs/systems.list), which plays well on the
+R36S with GLES. Kept to improve later.
+
+The patches, applied in order:
+- gliden64-context-reset.patch: GLideN64 survives a GL context reset that
+  comes before the plugin started (RetroArch's Automatic Refresh Rate
+  Switch at 50 Hz reinitialises the video while the game loads; it crashed).
+- gliden64-fill-active-area.patch: with Overscan disabled, the lines and
+  width the VI shows fill the window (a PAL game came out squashed inside
+  the 288-line PAL frame, with black bands all around). Not finished: the
+  picture was still not right on the R36S.
+
+Mupen64Plus-Next.opt: the default core options, installed with the core
+(copied by rootfs/run-core when the user has none): GLideN64 output at
+640x480 drawn at native resolution (EnableNativeResFactor 1, as ArchR),
+HLE RSP, threaded renderer, frame duping, no color/depth copies to RDRAM,
+no MSAA or FXAA, Overscan disabled.
+
+Known problem: a GL context reset in the middle of a game deadlocks
+GLideN64's threaded renderer (its swaps run on RetroArch's main thread).
+RetroArch's quit no longer triggers one (src/retroarch/quit-refresh-restore.patch).
