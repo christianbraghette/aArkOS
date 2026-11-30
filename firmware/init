@@ -248,10 +248,6 @@ load_next() {
 	case "$v" in 528|666|786|924|1032) append="$append r36s.ddr=$v" ;; esac
 	# the system runs the test of the trial (rootfs/frontend, tweak-test)
 	[ $TWEAK_ON = yes ] && append="$append r36s.tweak_trial"
-	# config.txt ddr_min=328/528: then scaled between that and ddr= with
-	# the memory traffic
-	v=$(config_get ddr_min)
-	case "$v" in 328|528) append="$append r36s.ddr_min=$v" ;; esac
 	# config.txt bus_high_uv=<uV> (temporary, for the step test of
 	# kernel/modules/px30-bus.c): vdd_logic's floor at 1416/1512 MHz
 	v=$(config_get bus_high_uv); case "$v" in [0-9]*) append="$append px30_bus.high_uv=$v" ;; esac

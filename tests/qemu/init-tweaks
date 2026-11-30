@@ -2,31 +2,36 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # QEMU scenario: performance tweaks (src/sysmenu/src/tweaks.rs and
 # tweak_test.rs, rootfs/tweak-test; the firmware's part, firmware/init, is
-# not in reach here). drmapp is the app on tty1; reboot, stress-ng and
-# memtester are stubs (/tmp/reboot, /tmp/stress; /tmp/stress-rc: stress-ng's
-# exit code).
+# not in reach here). drmapp is the app on tty1; reboot, stress-ng,
+# memtester and glmark2 are stubs (/tmp/reboot, /tmp/stress, /tmp/glmark2;
+# /tmp/stress-rc: stress-ng's exit code; /tmp/glmark2-rc: glmark2 exits at
+# once with it, else it runs until killed). aarkos-lease-run is a stub
+# running its command when the image has none.
 #
 # Checks:
-#   settings: Settings > Tweaks, RAM speed RIGHT (786 -> 924 MHz OC),
+#   settings: Settings > Tweaks, RAM top speed RIGHT (786 -> 924 MHz OC),
+#     RAM in Balanced RIGHT (from 328 -> 528 MHz: a setting, saved at once),
 #     Apply and test A, A -> config.txt ddr=924, cpu_uv=0, logic_uv=0, its
 #     other lines kept; the daemon runs reboot
 #   pass: a trial (tweaks-trial ddr=924 cpu_uv=50, tweaks-good ddr=786),
 #     tweak-test with the stubs passing: the test screen opens (app
 #     paused), the status ends "pass", tweaks-good = the trial,
 #     tweaks-trial gone, tweaks-result "passed", config.txt untouched,
-#     stress-ng ran with --verify and memtester after it; the screen closes
-#     by itself and the app runs; no reboot
+#     stress-ng ran with --verify and memtester after it, glmark2 ran; the
+#     screen closes by itself and the app runs; no reboot
 #   fail: the same with stress-ng failing: no memtester, config.txt back to
 #     the good values (other lines kept), tweaks-trial gone, tweaks-result
 #     "failed", the daemon runs reboot after showing it
+#   nogpu: the same with glmark2 not starting: status fail naming the GPU
+#     load, no stress-ng, config.txt back to the good values
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
 GO_TWEAKS="$DOWN $DOWN $DOWN"       # Settings: from Display
-GO_APPLY="$DOWN $DOWN $DOWN"        # Tweaks: from RAM speed
+GO_APPLY="$DOWN $DOWN $DOWN $DOWN"  # Tweaks: from RAM in Balanced
 
 setup
 # stubs, first in PATH (/usr/sbin, /usr/bin); never write through a link
-rm -f /usr/sbin/reboot /usr/bin/stress-ng /usr/bin/memtester-static
+rm -f /usr/sbin/reboot /usr/bin/stress-ng /usr/bin/memtester-static /usr/bin/glmark2-es2-drm
 cat > /usr/sbin/reboot <<'EOF'
 #!/bin/sh
 echo "reboot $*" >> /tmp/reboot
@@ -42,7 +47,20 @@ cat > /usr/bin/memtester-static <<'EOF'
 echo "memtester $*" >> /tmp/stress
 exit 0
 EOF
-chmod 755 /usr/sbin/reboot /usr/bin/stress-ng /usr/bin/memtester-static
+cat > /usr/bin/glmark2-es2-drm <<'EOF'
+#!/bin/sh
+echo "glmark2 $*" >> /tmp/glmark2
+[ -s /tmp/glmark2-rc ] && exit $(cat /tmp/glmark2-rc)
+exec sleep 600
+EOF
+if [ ! -x /usr/bin/aarkos-lease-run ]; then
+	cat > /usr/bin/aarkos-lease-run <<'EOF'
+#!/bin/sh
+exec "$@"
+EOF
+	chmod 755 /usr/bin/aarkos-lease-run
+fi
+chmod 755 /usr/sbin/reboot /usr/bin/stress-ng /usr/bin/memtester-static /usr/bin/glmark2-es2-drm
 cfg() { tr -d '\r' < /boot/config.txt | grep -qx "$1"; }
 
 /drmapp > /tmp/drmapp.log 2>&1 &
@@ -56,7 +74,9 @@ if sysmenu_cmd settings; then
 	sleep 1.5
 	if expect_menu "settings: Settings opens" $APP; then
 		keys $GO_TWEAKS $A; sleep 1.5
-		keys $RIGHT; sleep 0.5                  # RAM speed 786 -> 924
+		keys $RIGHT; sleep 0.5                  # RAM top speed 786 -> 924
+		keys $DOWN $RIGHT; sleep 0.5            # RAM in Balanced 328 -> 528
+		check_setting "settings" ram_balanced 528
 		keys $GO_APPLY $A; sleep 1              # Apply and test: asks again
 		grab settings
 		keys $A
@@ -72,14 +92,16 @@ fi
 restart() {
 	kill $SYSMENU
 	wait_for '! alive $SYSMENU' 5 || kill -9 $SYSMENU
-	rm -f /run/r36s/going-down /tmp/reboot /tmp/stress /run/r36s/tweak-test
+	rm -f /run/r36s/going-down /tmp/reboot /tmp/stress /tmp/glmark2 /tmp/glmark2-rc /run/r36s/tweak-test
 	kill -CONT $APP
 	: > /tmp/syslog
 	start_sysmenu
 }
-# trial <stress-ng exit code>: a trial of ddr=924 cpu_uv=50 and its test
+# trial <stress-ng exit code> [glmark2 exit code]: a trial of ddr=924
+# cpu_uv=50 and its test
 trial() {
 	echo "$1" > /tmp/stress-rc
+	[ -n "$2" ] && echo "$2" > /tmp/glmark2-rc
 	printf 'ddr=786\ncpu_uv=0\nlogic_uv=0\n' > /boot/tweaks-good
 	printf 'ddr=924\ncpu_uv=50\nlogic_uv=0\n' > /boot/tweaks-trial
 	printf 'panel=auto\r\nddr=924\r\ncpu_uv=50\r\nlogic_uv=0\r\n' > /boot/config.txt
@@ -105,6 +127,7 @@ check "pass: tweaks-result says passed" 'grep -q "^passed: ddr=924" /boot/tweaks
 check "pass: config.txt untouched" 'cmp -s /boot/config.txt /tmp/config.trial'
 check "pass: stress-ng with --verify, then memtester" \
 	'head -n 1 /tmp/stress | grep -q -- --verify && tail -n 1 /tmp/stress | grep -q ^memtester'
+check "pass: glmark2 ran (the GPU load)" 'grep -q -- --run-forever /tmp/glmark2'
 wait_for '! paused $APP' 12
 check "pass: the screen closes by itself, the app runs" '! paused $APP'
 check "pass: no reboot" '[ ! -s /tmp/reboot ]'
@@ -124,6 +147,16 @@ check "fail: tweaks-trial gone" '[ ! -f /boot/tweaks-trial ]'
 check "fail: tweaks-result says failed" 'grep -q "^failed: ddr=924" /boot/tweaks-result'
 wait_for '[ -s /tmp/reboot ]' 12
 check "fail: the daemon restarts after showing it (reboot)" '[ -s /tmp/reboot ]'
+
+# --- a trial whose GPU load does not start
+restart
+trial 0 1
+wait_for '! alive $TT' 30
+check "nogpu: status fail, the GPU load named" 'grep -q "^fail GPU load did not start" /run/r36s/tweak-test'
+check "nogpu: no stress-ng" '[ ! -s /tmp/stress ]'
+check "nogpu: config.txt back to the good values" 'cfg ddr=786 && cfg cpu_uv=0 && cfg logic_uv=0'
+check "nogpu: tweaks-result names the GPU load" 'grep -q "^failed: ddr=924.*GPU load" /boot/tweaks-result'
+wait_for '[ -s /tmp/reboot ]' 12
 
 dump /tmp/tweak-test.log /boot/tweaks-result /tmp/stress /boot/logs/boot.log /tmp/sysmenu.log
 finish

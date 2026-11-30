@@ -279,8 +279,9 @@
  * by the initramfs once the display is on): Rockchip's BL31 retrains it at the
  * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing,
  * with the screen type and the vertical blank wait in the request as the
- * Rockchip kernel does; with config.txt ddr_min= it then scales between the
- * two with the traffic the DDR monitor (dfi) counts. 528 MHz at 975 mV
+ * Rockchip kernel does; it then scales between the lowest point and that
+ * one with the traffic the DDR monitor (dfi) counts, within the range of
+ * the performance profile (ui::settings). 528 MHz at 975 mV
  * minimum on vdd_logic as the Rockchip kernel (px30.dtsi dmc_opp_table;
  * ArchR holds 1.1 V), rate and timing as ArchR's
  * (052-arm64-dts-px30-run-the-ddr-at-528-mhz.patch): about a third more
@@ -297,7 +298,7 @@
 		center-supply = <&vdd_logic>;
 		operating-points-v2 = <&dmc_opp_table>;
 		ddr_timing = <&ddr_timing>;
-		/* The traffic, for scaling (config.txt ddr_min=) */
+		/* The traffic, for scaling */
 		devfreq-events = <&dfi>;
 	};
 
@@ -311,7 +312,8 @@
 	dmc_opp_table: opp-table-dmc {
 		compatible = "operating-points-v2";
 
-		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq) */
+		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq;
+		 * Powersave, and Balanced's lowest by default) */
 		opp-328000000 {
 			opp-hz = /bits/ 64 <328000000>;
 			opp-microvolt = <950000>;

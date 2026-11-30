@@ -38,7 +38,10 @@ panel=auto
 board=auto
 variant=
 
-# ddr: the memory speed
+# ddr: the highest memory speed. The performance profile (Settings >
+# System) moves the memory between 328 MHz and this: Performance always
+# at it, Balanced as busy as it is, Powersave at 328 or up to 528
+# (Settings > Tweaks).
 #
 #   528   528 MHz, set at power on, as in the factory system: about a third
 #         faster than the loader's speed
@@ -62,12 +65,6 @@ ddr=528
 # (tweaks-good, tweaks-result on this partition).
 cpu_uv=0
 logic_uv=0
-
-# ddr_min: variable memory speed. With 328 (or 528) the memory runs
-# between that and the ddr speed above, following how busy it is: up at
-# once, down after a second of light use. Empty or missing: always at the
-# ddr speed.
-ddr_min=328
 
 # bus_high_uv: TEMPORARY, for testing the logic rail. The lowest voltage
 # (in microvolts) the logic rail may drop to while the CPU runs at
