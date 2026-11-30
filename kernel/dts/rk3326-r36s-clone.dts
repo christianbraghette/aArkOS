@@ -549,30 +549,34 @@
 				};
 			};
 
-			/* TF1 I/O voltage: must be able to switch 3.3 V <-> 1.8 V */
+			/*
+			 * TF1 I/O voltage, fixed 1.8 V: as the factory clone tree,
+			 * dArkOS (rk3326-r35s-linux.dts) and ROCKNIX
+			 * (rk3326-gameconsole-r3xs.dtsi). It never switches.
+			 */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <3300000>;
+				regulator-max-microvolt = <1800000>;
 				regulator-always-on;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <3300000>;
+					regulator-suspend-microvolt = <1800000>;
 				};
 			};
 
-			/* TF1 card power */
+			/* TF1 card power (1.8-3.0 V as the factory tree) */
 			vcc_sd: LDO_REG6 {
 				regulator-name = "vcc_sd";
-				regulator-min-microvolt = <3300000>;
-				regulator-max-microvolt = <3300000>;
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <3000000>;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <3300000>;
+					regulator-suspend-microvolt = <3000000>;
 				};
 			};
 
@@ -664,9 +668,8 @@
 &sdmmc {
 	card-detect-delay = <200>;
 	/*
-	 * UHS modes are used only with cards that support them (1.8 V switch
-	 * negotiated by the card); others stay at high speed 50 MHz.
-	 * 100 MHz cap as in the factory tree (px30.dtsi allows 150 MHz).
+	 * UHS-I with the I/O fixed at 1.8 V (vccio_sd). 100 MHz cap as in the
+	 * factory tree (px30.dtsi allows 150 MHz).
 	 */
 	max-frequency = <100000000>;
 	vmmc-supply = <&vcc_sd>;
