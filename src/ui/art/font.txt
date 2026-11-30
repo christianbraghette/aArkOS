@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The aArkOS pixel font, drawn for aArkOS (not taken from another font).
 #
-# Two faces, each a "face <name> <rows> <baseline>" line followed by its
+# Three faces, each a "face <name> <rows> <baseline>" line followed by its
 # glyphs. A glyph is one line: the character ("space" and "hash" for
 # " " and "#"), then its rows
 # from the top, separated by "/": "#" = ink, "." = paper. Missing rows at
@@ -9,8 +9,12 @@
 # its advance (one column of space is added between glyphs).
 #
 #   regular  cap height 7, x-height 5, descenders 2 (9 rows, baseline 7).
-#            Bold is made from it by the code: every ink pixel also drawn
-#            one column to the right, advance + 1.
+#   bold     only the letters drawn by hand; the code makes the others from
+#            regular: every ink pixel also drawn one column to the right,
+#            advance + 1. That fills a one-column gap between two strokes,
+#            so the letters that have one and turn into blocks (M W V m w
+#            v r) are drawn here: outer strokes two columns wide, the gaps
+#            kept.
 #   small    capitals, digits and a few signs, 5 rows: labels and the
 #            letters in the button badges.
 #
@@ -83,7 +87,7 @@ z ..../..../####/...#/.##./#.../####
 9 .##./#..#/#..#/.###/...#/...#/.##.
 . ././././././#
 , ../../../../../../.#/#.
-: ./././#/./././#
+: ././#/./././#
 ; ../../.#/../../../.#/#.
 ! #/#/#/#/#/./#
 ? .##./#..#/...#/..#./.#../..../.#..
@@ -119,6 +123,15 @@ $ ..#../.####/#.#../.###./..#.#/####./..#..
 · ./././#
 ° .#./#.#/.#.
 × ..../..../#..#/.##./.##./#..#
+
+face bold 9 7
+M ##...##/###.###/##.#.##/##.#.##/##...##/##...##/##...##
+W ##...##/##...##/##...##/##.#.##/##.#.##/###.###/##...##
+V ##...##/##...##/##...##/##...##/.##.##./.##.##./..###..
+m ......./......./######./##.#.##/##.#.##/##.#.##/##.#.##
+w ......./......./##...##/##...##/##.#.##/##.#.##/.##.##.
+v ......./......./##...##/##...##/.##.##./.##.##./..###..
+r ...../...../##.##/####./##.../##.../##...
 
 face small 5 4
 space ../../../../..

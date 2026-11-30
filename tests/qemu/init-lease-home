@@ -27,8 +27,8 @@
 #
 # ASSUMPTIONS (as init-frontend): Home with no recents opens on the first
 # system (gba), A opens it, A launches its first game (Alpha Quest); Quit
-# game in the game menu is DOWN x5 from Continue, A, A.
-GO_QUIT="545 545 545 545 545"
+# game in the game menu is DOWN from Resume, A, A.
+GO_QUIT="545"
 DO_QUIT="305 305"
 SHIM=/usr/lib/libaarkos-lease.so
 

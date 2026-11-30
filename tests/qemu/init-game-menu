@@ -33,7 +33,7 @@
 #
 # ASSUMPTIONS on the menu (adjust the variables below when merging):
 #   - tiles with a game (docs/mockups/pocket 05), 4 a row: Resume, Save,
-#     Load, Restart / Options, Quit game, Settings, Power; the menu opens
+#     Load, Restart / Quit game, Options, Settings, Power; the menu opens
 #     on Resume; the volume keys change the volume; Load starts on the
 #     newest state (Resume left of slot 0);
 #   - Settings tiles, 3 a row: Display, Sound, System / Tweaks, Emulation,
@@ -47,15 +47,15 @@
 #   - boot.log "menu open (<n> paused, game <name> pid <pid>, slot <n>)" or "..., no game)".
 . /test/lib.sh
 # the pocket game menu: tiles, 4 a row, opening on Resume
-#   Resume  Save       Load      Restart
-#   Options Quit game  Settings  Power
+#   Resume     Save     Load      Restart
+#   Quit game  Options  Settings  Power
 GO_VOLUME="114"                    # VOLUME DOWN (no volume row: the keys); the LEFT after it stays on Resume
 GO_SAVE="547"                      # RIGHT to Save
 GO_LOAD="547 547"                  # RIGHT x2 to Load
-GO_OPTIONS="545"                   # DOWN to Options
+GO_OPTIONS="545 547"               # DOWN, RIGHT to Options
 GO_RESET="547 547 547"             # RIGHT x3 to Restart
 GO_SETTINGS="545 547 547"          # DOWN, RIGHT x2 to Settings
-GO_QUIT="545 547"                  # DOWN, RIGHT to Quit game
+GO_QUIT="545"                      # DOWN to Quit game
 GO_EMULATION="545 547"             # in Settings (tiles, 3 a row): DOWN from Display to Tweaks, RIGHT to Emulation
 SLOT2="311 311"                    # R1 x2: Save starts on the current slot 0 -> slot 2
 LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved

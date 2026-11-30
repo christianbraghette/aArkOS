@@ -2,8 +2,9 @@
 //! The aArkOS pixel font and icons (src/ui/art/font.txt, icons.txt, turned
 //! into tables by build.rs).
 //!
-//! Text comes in three [`Face`]s: Regular, Bold (Regular with every pixel
-//! doubled to the right) and Small (capitals, 5 rows: labels, key caps).
+//! Text comes in three [`Face`]s: Regular, Bold (font.txt's hand-drawn
+//! bold letters, the others Regular with every pixel doubled to the right)
+//! and Small (capitals, 5 rows: labels, key caps).
 //! Icons are 24x24; [`Icon`] names a built-in one or holds one of a
 //! plugin's own.
 
@@ -52,9 +53,24 @@ impl Face {
         }
     }
 
-    fn extra(self) -> i32 {
-        (self == Face::Bold) as i32
+}
+
+/// How `ch` is drawn in `face`: its glyph, and whether every pixel is
+/// doubled to the right (Bold made from Regular). Its advance: the glyph's
+/// width, plus one for a doubled one.
+fn shape(face: Face, ch: char) -> (&'static Glyph, bool) {
+    if face == Face::Bold {
+        if let Some(g) = BOLD.iter().find(|g| g.ch == ch) {
+            return (g, false);
+        }
+        return (glyph(face, ch), true);
     }
+    (glyph(face, ch), false)
+}
+
+fn advance(face: Face, ch: char) -> i32 {
+    let (g, doubled) = shape(face, ch);
+    g.w as i32 + 1 + doubled as i32
 }
 
 /// The glyph of `ch`; Small has capitals only; unknown characters are "?"
@@ -73,7 +89,7 @@ pub fn width(face: Face, s: &str) -> i32 {
     let mut w = 0;
     let mut n = 0;
     for ch in s.chars() {
-        w += glyph(face, ch).w as i32 + 1 + face.extra();
+        w += advance(face, ch);
         n += 1;
     }
     if n == 0 {
@@ -87,18 +103,18 @@ pub fn width(face: Face, s: &str) -> i32 {
 pub fn text(c: &mut Canvas, x: i32, y: i32, s: &str, col: u32, face: Face) -> i32 {
     let mut x = x;
     for ch in s.chars() {
-        let g = glyph(face, ch);
+        let (g, doubled) = shape(face, ch);
         for (j, bits) in g.rows.iter().enumerate() {
             for i in 0..g.w as i32 {
                 if bits & 1 << i != 0 {
                     c.put(x + i, y + j as i32, col, 255);
-                    if face == Face::Bold {
+                    if doubled {
                         c.put(x + i + 1, y + j as i32, col, 255);
                     }
                 }
             }
         }
-        x += g.w as i32 + 1 + face.extra();
+        x += advance(face, ch);
     }
     x - 1
 }
@@ -216,6 +232,9 @@ mod tests {
         assert_eq!(width(Face::Regular, "A"), 5);
         assert_eq!(width(Face::Regular, "AA"), 11);
         assert_eq!(width(Face::Bold, "AA"), 13);
+        // a hand-drawn bold letter: its own width, nothing doubled
+        assert_eq!(width(Face::Bold, "m"), 7);
+        assert_eq!(width(Face::Bold, "mA"), 14);
         assert_eq!(width(Face::Small, "ok"), width(Face::Small, "OK"));
         assert_eq!(fit("Game Boy Advance", width(Face::Regular, "Game B…"), Face::Regular), "Game B…");
         assert_eq!(wrap("one two three", width(Face::Regular, "one two"), Face::Regular), ["one two", "three"]);

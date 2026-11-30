@@ -37,10 +37,10 @@
 # ASSUMPTIONS (adjust when merging):
 #   - the frontend runs /usr/bin/aarkos-home or /usr/libexec/r36s/aarkos-home
 #     (any path whose text contains "aarkos-home");
-#   - Quit game in the game menu: DOWN, RIGHT from Resume, A, A (as in
+#   - Quit game in the game menu: DOWN from Resume, A, A (as in
 #     init-game-menu);
 #   - the real Home shows Recents as its first entry when recents exist.
-GO_QUIT="545 547"
+GO_QUIT="545"
 DO_QUIT="305 305"
 
 . /test/lib.sh

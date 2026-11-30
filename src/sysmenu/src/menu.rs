@@ -4,7 +4,7 @@
 //!
 //!   quick menu  a list: Brightness, Volume (levels), Settings, Power; the
 //!               panel shows the clock and the battery
-//!   game menu   tiles: Resume, Save, Load, Restart, Options, Quit game,
+//!   game menu   tiles: Resume, Save, Load, Restart, Quit game, Options,
 //!               Settings, Power; the panel shows the save slot (L1 / R1
 //!               choose it on Save and Load), volume and brightness.
 //!               Restart and Quit game want a second A.
@@ -293,8 +293,8 @@ const GAME_ITEMS: [(&str, &str, &str); 8] = [
     ("save", "Save", "save"),
     ("load", "Load", "load"),
     ("restart", "Restart", "restart"),
-    ("options", "Options", "emulation"),
     ("quit", "Quit game", "quit"),
+    ("options", "Options", "emulation"),
     ("settings", "Settings", "settings"),
     ("power", "Power", "power"),
 ];

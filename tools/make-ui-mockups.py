@@ -89,6 +89,19 @@ FONT = load_font()
 def glyph(g, ch):
     """the glyph of ch; the small face has capitals only"""
     return g.get(ch) or g.get(ch.upper()) or g.get("?") or g[" "]
+
+
+def glyph_shape(face, ch, bold):
+    """(rows, doubled): bold takes font.txt's hand-drawn letter, or doubles
+    every pixel of the regular one to the right (as ui::pocket::art)"""
+    if bold and ch in FONT["bold"]["g"]:
+        return FONT["bold"]["g"][ch], False
+    return glyph(FONT[face]["g"], ch), bold
+
+
+def glyph_advance(face, ch, bold):
+    rows, doubled = glyph_shape(face, ch, bold)
+    return len(rows[0]) + 1 + (1 if doubled else 0)
 PAL, ICONS = load_icons()
 
 
@@ -119,25 +132,23 @@ class Canvas:
 
     # -- text
     def text_width(self, s, face="regular", bold=False):
-        g = FONT[face]["g"]
         if not s:
             return 0
-        return sum(len(glyph(g, ch)[0]) + 1 + (1 if bold else 0) for ch in s) - 1
+        return sum(glyph_advance(face, ch, bold) for ch in s) - 1
 
     def text(self, x, y, s, c, face="regular", bold=False, shadow=None):
         """top-left at x,y; returns the x after the text"""
         if shadow is not None:
             self.text(x, y + 1, s, shadow, face, bold)
-        g = FONT[face]["g"]
         for ch in s:
-            rows = glyph(g, ch)
+            rows, doubled = glyph_shape(face, ch, bold)
             for j, row in enumerate(rows):
                 for i, p in enumerate(row):
                     if p == "#":
                         self.put(x + i, y + j, c)
-                        if bold:
+                        if doubled:
                             self.put(x + i + 1, y + j, c)
-            x += len(rows[0]) + 1 + (1 if bold else 0)
+            x += glyph_advance(face, ch, bold)
         return x - 1
 
     def text_c(self, cx, y, s, c, face="regular", bold=False, shadow=None):
