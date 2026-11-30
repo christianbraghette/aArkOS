@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 # aArkOS: start RetroArch with a game and its core, or without a game (its
 # own menu: Home -> Advanced). The frontend runs it, stdin = command FIFO.
 # Usage: run-core <core> <rom>   (core = /usr/lib/libretro/<core>_libretro.so)
@@ -16,8 +17,9 @@ log=/boot/logs/retroarch.log
 cfg=${HOME:-/root}/.config/retroarch/retroarch.cfg
 # No X11/Wayland: if Qt still gets started, it must not abort RetroArch
 export QT_QPA_PLATFORM=offscreen
-# Vulkan is off for games for now: PanVK refuses the Mali-G31 (Bifrost v7)
-# without PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which only login shells get
+# Vulkan is off for games: PanVK (only in an image built with VULKAN=1)
+# refuses the Mali-G31 (Bifrost v7) without
+# PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which only login shells get
 # (/etc/profile.d/r36s-panvk.sh, for vulkaninfo and tests by hand), and
 # retroarch-aarkos.cfg keeps video_driver = "gl"
 # No OpenGL error checking in Mesa: the emulators never ask for errors, and

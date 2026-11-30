@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 # aArkOS frontend on tty1, started by /etc/inittab (respawned when it exits).
 # An empty file named "no-frontend" on the BOOT (FAT) partition gives the
 # console login back instead.
@@ -55,6 +56,15 @@ LEASE=/usr/bin/aarkos-lease-run
 [ -x $LEASE ] || LEASE=
 RECENTS=$HOME/.config/aarkos/recents
 mkdir -p $RUN "${RECENTS%/*}"
+# This shell's own messages (such as "Segmentation fault" when a game
+# crashes) to a file, not to tty1: fbcon showed them over the splash at
+# power off. The exit code of a game is logged anyway.
+exec 2>>$RUN/frontend.err
+# No echo on tty1: nobody types there, but the keys the kernel's keyboard
+# handler gets (adc-keys, the power key) reach tty1 as escape sequences,
+# and the terminal printed them ("^[[26~"), seen over the splash at power
+# off when fbcon took the screen back.
+stty -echo 2>/dev/null
 [ -p $CMD ] || { rm -f $CMD; mkfifo -m 600 $CMD; }
 # Held open read-write: RetroArch never sees the end of its input, and a
 # writer never blocks
@@ -122,11 +132,19 @@ while :; do
 		$LOG frontend "game ${b##*/} ($a)"
 		start=$(uptime_s)
 		perf_start
+		sync
 		/usr/libexec/r36s/run-core "$a" "$b" <&3
 		rc=$?
 		stopping && going_down
 		$LOG frontend "game closed after $(($(uptime_s) - start)) s (exit code $rc)"
 		perf_log
+		# The kernel's last messages (display driver, crashes) and all the
+		# logs on the card now: after a freeze the power key is the only way
+		# out, and what was not synced is lost
+		if mountpoint -q /boot; then
+			{ echo "=== kernel, game closed (exit code $rc)"; dmesg | tail -n 40; } >> /boot/logs/system.log
+			sync
+		fi
 		;;
 	retroarch)
 		# RetroArch's menu: its "Quit RetroArch" entry (always shown, see

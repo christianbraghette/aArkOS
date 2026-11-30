@@ -1,9 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 # aArkOS: build a bootable Alpine Linux (edge, linux-stable) SD image for the R36S.
 #
 # Run as root on Debian/Ubuntu (WSL works):  bash build.sh [stage...]
 # Stages: uboot rootfs modules firmware image   (default: all, in that order)
+# Optional parts of the rootfs stage, off by default:
+#   VULKAN=1  PanVK, Vulkan on the Mali-G31 (Alpine's mesa-vulkan-panfrost
+#             with src/mesa/panvk-display.patch), and vulkan-tools
+#   MUPEN=1   the Mupen64Plus-Next N64 core (src/mupen64plus-next/README)
 #
 # Output: out/alpine-r36s.img (whole card) and out/alpine-r36s-update.zip
 set -euo pipefail
@@ -41,8 +46,12 @@ EXTRA_PKGS="sfdisk e2fsprogs exfatprogs evtest
 alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
 linux-firmware-rtl_nic kernel-hooks memtester-static
-eudev udev-init-scripts udev-init-scripts-openrc
-mesa-vulkan-panfrost vulkan-tools"
+eudev udev-init-scripts udev-init-scripts-openrc"
+VULKAN="${VULKAN:-0}"
+MUPEN="${MUPEN:-0}"
+if [ "$VULKAN" = 1 ]; then
+	EXTRA_PKGS="$EXTRA_PKGS mesa-vulkan-panfrost vulkan-tools"
+fi
 
 # Games: RetroArch (KMS/DRM, no X11) and the cores in
 # rootfs/cores.list. "@testing" = edge/testing repository.
@@ -228,6 +237,135 @@ build_panvk() {
 	install -m 0755 "$C/libvulkan_panfrost.so" "$R/usr/lib/libvulkan_panfrost.so"
 }
 
+# --------------------------------------------------------------------------
+# Mupen64Plus-Next (libretro N64 core), only with MUPEN=1: parked, see
+# src/mupen64plus-next/README. Alpine packages it for x86_64 only.
+# Built inside the chroot at a fixed commit, for arm64 with the new_dynarec
+# CPU core and OpenGL ES 3 (the GLES RetroArch above; panfrost offers GLES
+# 3.1), with the patches in src/mupen64plus-next/ (the 50 Hz switch
+# crashed it; PAL games did not fill the screen). No ParaLLEl RDP/RSP
+# (Vulkan, too heavy for the G31). Kept in
+# $W/mupen64plus-next/<commit>-gles3-<patches hash>/: a new commit or patch
+# rebuilds it. Its default core options: src/mupen64plus-next/*.opt.
+M64N_COMMIT="8623e490a8773fcb6c10f424cebbdb0ac44e88ea"   # develop, 2026-11-24
+build_mupen64plus_next() {
+	local p C S="$R/tmp/m64n"
+	C="$W/mupen64plus-next/${M64N_COMMIT:0:12}-gles3-$(cat "$HERE"/src/mupen64plus-next/*.patch | sha256sum | cut -c1-12)"
+	if [ ! -s "$C/mupen64plus_next_libretro.so" ]; then
+		log "Mupen64Plus-Next ${M64N_COMMIT:0:12} for OpenGL ES 3 (not in $C: building it)"
+		rm -rf "$S" && mkdir -p "$S"
+		curl -fsSL "https://github.com/libretro/mupen64plus-libretro-nx/archive/$M64N_COMMIT.tar.gz" |
+			tar -xz -C "$S" --strip-components=1
+		for p in "$HERE"/src/mupen64plus-next/*.patch; do
+			patch -d "$S" -p1 --no-backup-if-mismatch -s < "$p"
+		done
+		in_chroot "
+			apk add --no-cache --virtual .m64n-build build-base mesa-dev \
+				binutils linux-headers >/dev/null
+			cd /tmp/m64n
+			make -j\$(nproc) platform=unix FORCE_GLES3=1 WITH_DYNAREC=aarch64 \
+				CPUFLAGS='-mcpu=cortex-a35 -mtune=cortex-a35' \
+				HAVE_PARALLEL_RDP=0 HAVE_PARALLEL_RSP=0 >/tmp/m64n/build.log 2>&1 ||
+				{ tail -n 40 /tmp/m64n/build.log; exit 1; }
+			strip mupen64plus_next_libretro.so
+		"
+		mkdir -p "$C"
+		cp "$S/mupen64plus_next_libretro.so" "$C/"
+		in_chroot "apk del --no-cache .m64n-build >/dev/null"
+		rm -rf "$S"
+	fi
+	install -m 0644 "$C/mupen64plus_next_libretro.so" "$R/usr/lib/libretro/"
+	install -D -m 0644 "$HERE/src/mupen64plus-next/Mupen64Plus-Next.opt" 		"$R/usr/share/r36s/core-options/Mupen64Plus-Next/Mupen64Plus-Next.opt"
+}
+
+# --------------------------------------------------------------------------
+# RetroArch for OpenGL ES, the way ROCKNIX builds it for the RK3326. Alpine's
+# package is built for desktop OpenGL (panfrost offers GL 3.1, cores that
+# want more need an override, and a GLES core gets no context). The same
+# version as Alpine's package, so only GL -> GLES changes; the package stays
+# installed (assets, autoconfig, core info, the libraries) and this binary
+# replaces its /usr/bin/retroarch. KMS/EGL, udev, ALSA; no X11, Wayland, Qt,
+# SDL, PulseAudio or FFmpeg (nothing aArkOS uses). Vulkan stays: RetroArch
+# loads libvulkan at run time, there in an image built with VULKAN=1.
+# src/retroarch/quit-refresh-restore.patch: the 60 Hz restore at quit
+# comes after the core is unloaded (it crashed Mupen64Plus-Next).
+# Kept in $W/retroarch/<version>-gles-<patch hash>/.
+RA_VERSION="1.22.2"
+build_retroarch() {
+	local P="$HERE/src/retroarch/quit-refresh-restore.patch"
+	local C="$W/retroarch/$RA_VERSION-gles-$(sha256sum "$P" | cut -c1-12)" S="$R/tmp/retroarch"
+	if [ ! -s "$C/retroarch" ]; then
+		log "RetroArch $RA_VERSION for OpenGL ES (not in $C: building it)"
+		rm -rf "$S" && mkdir -p "$S"
+		curl -fsSL "https://github.com/libretro/RetroArch/archive/v$RA_VERSION.tar.gz" |
+			tar -xz -C "$S" --strip-components=1
+		patch -d "$S" -p1 --no-backup-if-mismatch -s < "$P"
+		in_chroot "
+			apk add --no-cache --virtual .ra-build build-base linux-headers \
+				mesa-dev libdrm-dev eudev-dev alsa-lib-dev zlib-dev \
+				freetype-dev vulkan-loader-dev >/dev/null
+			cd /tmp/retroarch
+			./configure --prefix=/usr \
+				--disable-opengl --disable-opengl1 \
+				--enable-opengles --enable-opengles3 --enable-opengles3_1 \
+				--enable-egl --enable-kms --enable-vulkan \
+				--enable-udev --enable-alsa --enable-dynamic \
+				--enable-zlib --disable-builtinzlib --enable-builtinflac \
+				--enable-freetype \
+				--disable-x11 --disable-wayland --disable-qt \
+				--disable-sdl --disable-sdl2 --disable-pulse --disable-jack \
+				--disable-oss --disable-ffmpeg --disable-discord \
+				--disable-vg --disable-videocore --disable-neon \
+				>/tmp/retroarch/build.log 2>&1 &&
+			make -j\$(nproc) >>/tmp/retroarch/build.log 2>&1 ||
+				{ tail -n 40 /tmp/retroarch/build.log; exit 1; }
+			grep -E 'Checking presence of .*(OPENGLES|OPENGL |EGL|KMS|VULKAN)' /tmp/retroarch/build.log
+			strip retroarch
+		"
+		mkdir -p "$C"
+		cp "$S/retroarch" "$C/"
+		in_chroot "apk del --no-cache .ra-build >/dev/null"
+		rm -rf "$S"
+	fi
+	install -m 0755 "$C/retroarch" "$R/usr/bin/retroarch"
+}
+
+# --------------------------------------------------------------------------
+# ParaLLEl N64 for OpenGL ES (the GLES RetroArch above), at the commit
+# ROCKNIX ships. Alpine's package is from 2022: its new_dynarec kept the
+# code compiled before a reset, and the game broke at the reset (fixed
+# upstream in cdfe79b0, 2026; the reset is also a soft one since 78e95582).
+# ROCKNIX's flags for aarch64 (its 002-platform.patch: ARM_FIX, CLASSIC,
+# ARM64; -mno-outline-atomics) and the R36S's Cortex-A35. Glide64, glN64,
+# Rice and angrylion; no ParaLLEl RDP/RSP (Vulkan, too heavy for the G31).
+# Kept in $W/parallel-n64/<commit>-gles/.
+PN64_COMMIT="804135cf2fa14e26e73b889c4362c6cda624c842"   # ROCKNIX, 2026-11-01
+build_parallel_n64() {
+	local C="$W/parallel-n64/${PN64_COMMIT:0:12}-gles" S="$R/tmp/pn64"
+	if [ ! -s "$C/parallel_n64_libretro.so" ]; then
+		log "ParaLLEl N64 ${PN64_COMMIT:0:12} for OpenGL ES (not in $C: building it)"
+		rm -rf "$S" && mkdir -p "$S"
+		curl -fsSL "https://github.com/libretro/parallel-n64/archive/$PN64_COMMIT.tar.gz" |
+			tar -xz -C "$S" --strip-components=1
+		in_chroot "
+			apk add --no-cache --virtual .pn64-build build-base mesa-dev \
+				linux-headers >/dev/null
+			cd /tmp/pn64
+			make -j\$(nproc) platform=unix FORCE_GLES=1 WITH_DYNAREC=aarch64 \
+				HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 GIT_VERSION=' ${PN64_COMMIT:0:7}' \
+				CPUFLAGS='-DARM_FIX -DCLASSIC -DARM64 -mcpu=cortex-a35 -mtune=cortex-a35 -mno-outline-atomics' \
+				>/tmp/pn64/build.log 2>&1 ||
+				{ tail -n 40 /tmp/pn64/build.log; exit 1; }
+			strip parallel_n64_libretro.so
+		"
+		mkdir -p "$C"
+		cp "$S/parallel_n64_libretro.so" "$C/"
+		in_chroot "apk del --no-cache .pn64-build >/dev/null"
+		rm -rf "$S"
+	fi
+	install -m 0644 "$C/parallel_n64_libretro.so" "$R/usr/lib/libretro/"
+}
+
 stage_rootfs() {
 	log "Alpine rootfs ($ALPINE_BRANCH, linux-stable)"
 	binfmt_setup
@@ -313,7 +451,7 @@ stage_rootfs() {
 	  INITRD /initramfs-stable
 	  FDT /dtbs/rk3326-r36s-clone.dtb
 	  FDTOVERLAYS /dtbs/mipi-panel.dtbo
-	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
+	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 fbcon=nodefer fbcon=logo-count:0 console=ttyS5,1500000
 
 	# Same kernel, started from the compressed vmlinuz-stable that apk
 	# installs (smaller read, but kexec has to gunzip it).
@@ -324,7 +462,7 @@ stage_rootfs() {
 	  INITRD /initramfs-stable
 	  FDT /dtbs/rk3326-r36s-clone.dtb
 	  FDTOVERLAYS /dtbs/mipi-panel.dtbo
-	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 console=ttyS5,1500000
+	  APPEND log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 fbcon=nodefer fbcon=logo-count:0 console=ttyS5,1500000
 	EOF
 
 	# System configuration. /, /boot (FAT), /data and /media/root-ro are
@@ -375,8 +513,11 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" \
 		"$HERE/rootfs/log" "$HERE/rootfs/bootwatch" "$R/usr/libexec/r36s/"
 	install -m 0644 "$HERE/rootfs/systems.list" "$R/usr/share/r36s/systems.list"
-	# Vulkan on the Mali-G31 (PanVK) for login shells only: games stay on GL
-	install -D -m 0644 "$HERE/rootfs/r36s-panvk.sh" "$R/etc/profile.d/r36s-panvk.sh"
+	# Vulkan on the Mali-G31 (PanVK, VULKAN=1) for login shells only: games
+	# stay on GL
+	if [ "$VULKAN" = 1 ]; then
+		install -D -m 0644 "$HERE/rootfs/r36s-panvk.sh" "$R/etc/profile.d/r36s-panvk.sh"
+	fi
 	# RetroArch: defaults (copied to ~/.config/retroarch once) and the
 	# settings aArkOS relies on (applied at every start, --appendconfig)
 	install -m 0644 "$HERE/rootfs/retroarch.cfg" "$HERE/rootfs/retroarch-aarkos.cfg" \
@@ -436,7 +577,10 @@ stage_rootfs() {
 		"$R/tmp/lease/lease-demo" "$R/tmp/lease/lease-client" "$HERE/src/lease/lease-test"
 	install -m 0644 "$R/tmp/lease/libaarkos-lease.so" "$R/usr/libexec/r36s/lease-test/"
 	rm -rf "$R/tmp/lease"
-	build_panvk
+	if [ "$VULKAN" = 1 ]; then build_panvk; fi
+	build_retroarch
+	build_parallel_n64
+	if [ "$MUPEN" = 1 ]; then build_mupen64plus_next; fi
 	# Compressed swap in RAM (only 1 GB of RAM)
 	install -m 0755 "$HERE/rootfs/r36s-zram.initd" "$R/etc/init.d/r36s-zram"
 	install -m 0644 "$HERE/rootfs/r36s-zram.confd" "$R/etc/conf.d/r36s-zram"
@@ -551,6 +695,22 @@ stage_modules() {
 	# Alpine's below: px30-ddr scales the DDR with its counters
 	curl -fsSL "$B/drivers/devfreq/event/rockchip-dfi.c?h=$TAG" -o "$M/rockchip-dfi.c"
 	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-dfi.patch"
+	# The Rockchip display driver with a rate switch that only changes the
+	# vertical blank (the panel's 50 Hz mode) without a modeset, so the panel
+	# does not blink (see the patch); replaces Alpine's below
+	mkdir -p "$M/rockchipdrm"
+	for f in Makefile analogix_dp-rockchip.c cdn-dp-core.c cdn-dp-core.h \
+		cdn-dp-reg.c cdn-dp-reg.h dw-mipi-dsi-rockchip.c dw-mipi-dsi2-rockchip.c \
+		dw_dp-rockchip.c dw_hdmi-rockchip.c dw_hdmi_qp-rockchip.c \
+		inno_hdmi-rockchip.c rk3066_hdmi.c rk3066_hdmi.h rockchip_drm_drv.c \
+		rockchip_drm_drv.h rockchip_drm_fb.c rockchip_drm_fb.h rockchip_drm_gem.c \
+		rockchip_drm_gem.h rockchip_drm_vop.c rockchip_drm_vop.h \
+		rockchip_drm_vop2.c rockchip_drm_vop2.h rockchip_lvds.c rockchip_lvds.h \
+		rockchip_rgb.c rockchip_rgb.h rockchip_vop2_reg.c rockchip_vop_reg.c \
+		rockchip_vop_reg.h; do
+		curl -fsSL "$B/drivers/gpu/drm/rockchip/$f?h=$TAG" -o "$M/rockchipdrm/$f"
+	done
+	patch -d "$M/rockchipdrm" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-vop-vfp.patch"
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -562,7 +722,8 @@ stage_modules() {
 		# ours (extra/) instead of Alpine's: depmod would prefer kernel/
 		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
 			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
-			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko*
+			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko* \
+			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"

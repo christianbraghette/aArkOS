@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 # R36S initramfs init
 #
 #   p1 FAT   "BOOT"       firmware, kernel, initramfs, dtb, extlinux,
@@ -226,7 +227,7 @@ log "bus: $(dmesg | sed -n 's/.*px30-bus[^:]*: //p' | tail -n 1)"
 # 2. Display + splash, in the background while the storage comes up: the
 # screen is black from the kexec until this point, so start it as early as
 # possible. The splash is in the initramfs; a custom splash.ppm on the FAT
-# partition is shown later, once it is mounted. (Nothing else writes to the
+# partition is shown later, once it is mounted. (Nothing writes to the
 # console, so fbcon leaves the splash on screen until Home.)
 splash_job=""
 start_splash() {
@@ -234,13 +235,12 @@ start_splash() {
 	log "r36s.splash: loading display drivers"
 	(
 		if display_on; then
-			# Light the panel now: with the deferred fbcon take-over nothing
-			# sets the display mode until the first output on a VT (or a
-			# chance hotplug event): once the panel stayed off until Home,
-			# 13 s, and the DDR at 333 (it is switched only with the display
-			# on). One write to tty1 (only "hide the cursor") makes fbcon take
-			# over and set the mode; the splash is drawn right after.
-			printf '\033[?25l' > /dev/tty1 2>/dev/null
+			# The panel is lit by fbcon, which binds to fb0 at once and sets
+			# the mode (fbcon=nodefer on the kernel command line): with the
+			# deferred take-over nothing set it until a chance hotplug event,
+			# and twice the panel stayed off until Home, 13 s, and the DDR
+			# at 333 (it is switched only with the display on). A write to
+			# tty1 did not make fbcon take over.
 			fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 && log "splash shown"
 		else
 			log "no framebuffer after 5 s, skipping splash"
@@ -393,6 +393,23 @@ log "squashfs mounted"
 logsync
 
 # 5. Writable layer
+# EASYROMS (exFAT, mounted at /roms by fstab later): Linux keeps the
+# VolumeDirty bit it finds set at mount (exFAT's "persistent" flags), so a
+# volume left dirty once (a power cut, a reader pulled out) stays dirty at
+# every unmount and every boot warns "not properly unmounted" until a fsck
+# clears it. fsck.exfat -p (repairs what is safe unattended) only when the
+# bit is set: VolumeFlags at byte 106 of the boot sector, bit 1.
+if romsdev=$(find_part "$card" $ROMS_LABEL); then
+	flags=$(od -An -tu2 -j106 -N2 "$romsdev" 2>/dev/null | tr -d ' ')
+	if [ $(( ${flags:-0} & 2 )) -ne 0 ]; then
+		fsck.exfat -p "$romsdev" > /tmp/fsck-roms.log 2>&1
+		rc=$?
+		log "$ROMS_LABEL: marked dirty, fsck.exfat exit $rc, volume flags now $(od -An -tu2 -j106 -N2 "$romsdev" | tr -d ' ')"
+		cat /tmp/fsck-roms.log >> $LOG
+		logsync
+	fi
+fi
+
 upper=""
 if [ "$OVERLAY" = yes ] && datadev=$(wait_label "$card" $DATA_LABEL); then
 	if [ -e $B/wipe-system ]; then

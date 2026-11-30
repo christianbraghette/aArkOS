@@ -1,0 +1,71 @@
+aArkOS: GLideN64 fills the window with the active video area (Overscan
+disabled).
+
+SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+SPDX-License-Identifier: GPL-3.0-or-later
+
+GLideN64 places the picture where the N64's VI puts it inside a whole TV
+frame: 288 lines on PAL, 240 on NTSC, with the blanking margins left and
+right. A PAL game drawn for NTSC timing (Mario Kart 64 PAL: 240 lines in
+the 288-line frame) came out squashed, with black bands all around, on the
+R36S's 4:3 panel, which has no TV overscan to hide them (ParaLLEl N64 with
+Rice ignores the VI and filled the screen). With Overscan disabled, the
+lines the VI shows (from vi_v_start, vi_vres of them) are stretched to the
+window's height and its active width to the window's width, so every game
+fills the screen whatever its region. Overscan enabled keeps GLideN64's
+own behaviour (whole frame, then the configured crop).
+
+--- a/GLideN64/src/FrameBuffer.cpp
++++ b/GLideN64/src/FrameBuffer.cpp
+@@ -1563,6 +1563,28 @@
+ 	dstX0 = static_cast<s32>((hx0 * viScaleX + f32(XoffsetRight)) * dstScaleX);
+ 	dstX1 = static_cast<s32>(m_overscan.getDrawingWidth()) - static_cast<s32>(hx1 * viScaleX * dstScaleX);
+ 
++	/* aArkOS: with Overscan disabled, the active video area fills the
++	 * window. The VI places the picture inside a whole TV frame (288 lines
++	 * on PAL, 240 on NTSC, with the blanking margins left and right), and
++	 * a PAL game drawn for NTSC timing (240 lines) came out squashed, with
++	 * black bands all around, on a 4:3 screen with no TV overscan to hide
++	 * them. The lines the VI shows (from vi_v_start, vi_vres of them) are
++	 * stretched to the window's height, its active width to the window's
++	 * width: each game fills the screen, whatever its region. */
++	const bool fillActive = config.frameBufferEmulation.enableOverscan == 0 &&
++		rdpRes.vi_vres > 0 && dstX1 > dstX0;
++	const s32 activeY0 = dstY0;
++	const f32 fillScaleY = fillActive ?
++		static_cast<f32>(wnd.getHeight()) / static_cast<f32>(rdpRes.vi_vres) : dstScaleY;
++	auto mapY = [&](s32 _y) -> s32 {
++		return fillActive ? static_cast<s32>(static_cast<f32>(_y - activeY0) * fillScaleY) :
++			static_cast<s32>(static_cast<f32>(_y) * dstScaleY);
++	};
++	if (fillActive) {
++		dstX0 = 0;
++		dstX1 = static_cast<s32>(m_overscan.getDrawingWidth());
++	}
++
+ 	const f32 srcScaleY = pFilteredBuffer->m_scale;
+ 	CachedTexture * pBufferTexture = pFilteredBuffer->m_pTexture;
+ 	const s32 cutleft = static_cast<s32>(rdpRes.vi_minhpass * viScaleX * srcScaleX);
+@@ -1579,9 +1601,9 @@
+ 	const s32 hOffset = m_overscan.getHOffset();
+ 	const s32 vOffset = m_overscan.getVOffset();
+ 	s32 dstCoord[4] = { dstX0 + hOffset,
+-						vOffset + static_cast<s32>(dstY0*dstScaleY),
++						vOffset + mapY(dstY0),
+ 						hOffset + dstX1,
+-						vOffset + static_cast<s32>(dstY1*dstScaleY) };
++						vOffset + mapY(dstY1) };
+ 
+ 	ObjectHandle readBuffer;
+ 
+@@ -1654,8 +1676,8 @@
+ 		blitParams.srcY1 = min(static_cast<s32>(srcY1*srcScaleY), static_cast<s32>(pFilteredBuffer->m_pTexture->height));
+ 		blitParams.srcWidth = pBufferTexture->width;
+ 		blitParams.srcHeight = pBufferTexture->height;
+-		blitParams.dstY0 = vOffset + static_cast<s32>(dstY0*dstScaleY);
+-		blitParams.dstY1 = vOffset + static_cast<s32>(dstY1*dstScaleY);
++		blitParams.dstY0 = vOffset + mapY(dstY0);
++		blitParams.dstY1 = vOffset + mapY(dstY1);
+ 		blitParams.dstWidth = m_overscan.getBufferWidth();
+ 		blitParams.dstHeight = m_overscan.getBufferHeight();
+ 		blitParams.tex[0] = pBufferTexture;

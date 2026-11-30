@@ -1,0 +1,141 @@
+aArkOS: the Rockchip display driver changes the refresh rate (the panel's
+50 Hz mode, a longer vertical blank) on the vertical blank, without a
+modeset, so the panel does not blink.
+
+SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+SPDX-License-Identifier: GPL-2.0-only
+
+diff -ru a/dw-mipi-dsi-rockchip.c b/dw-mipi-dsi-rockchip.c
+--- a/dw-mipi-dsi-rockchip.c	2026-11-29 17:35:31.089956400 +0100
++++ b/dw-mipi-dsi-rockchip.c	2026-11-29 17:35:57.240108900 +0100
+@@ -834,12 +834,33 @@
+ 	.enable = dw_mipi_dsi_encoder_enable,
+ };
+ 
++/*
++ * aArkOS: the host's copy of the vertical front porch (DSI_VID_VFP_LINES of
++ * the Synopsys core, dw-mipi-dsi.c), set again when the VOP changes it
++ * without a modeset (rockchip_drm_vop.c, vop_vfp_only_change())
++ */
++#define DSI_VID_VFP_LINES		0x5c
++
++static void dw_mipi_dsi_rockchip_set_vfp(struct rockchip_encoder *rencoder,
++					 const struct drm_display_mode *mode)
++{
++	struct dw_mipi_dsi_rockchip *dsi =
++		container_of(rencoder, struct dw_mipi_dsi_rockchip, encoder);
++	u32 vfp = mode->vsync_start - mode->vdisplay;
++
++	dsi_write(dsi, DSI_VID_VFP_LINES, vfp);
++	if (dsi->slave)
++		dsi_write(dsi->slave, DSI_VID_VFP_LINES, vfp);
++}
++
+ static int rockchip_dsi_drm_create_encoder(struct dw_mipi_dsi_rockchip *dsi,
+ 					   struct drm_device *drm_dev)
+ {
+ 	struct drm_encoder *encoder = &dsi->encoder.encoder;
+ 	int ret;
+ 
++	dsi->encoder.set_vfp = dw_mipi_dsi_rockchip_set_vfp;
++
+ 	encoder->possible_crtcs = drm_of_find_possible_crtcs(drm_dev,
+ 							     dsi->dev->of_node);
+ 
+diff -ru a/rockchip_drm_drv.h b/rockchip_drm_drv.h
+--- a/rockchip_drm_drv.h	2026-11-29 17:35:30.797137600 +0100
++++ b/rockchip_drm_drv.h	2026-11-29 17:35:45.294152900 +0100
+@@ -78,6 +78,13 @@
+ struct rockchip_encoder {
+ 	int crtc_endpoint_id;
+ 	struct drm_encoder encoder;
++	/*
++	 * aArkOS: a new vertical front porch without a modeset (the VOP's
++	 * vop_vfp_only_change()), for an encoder that keeps its own copy of the
++	 * vertical timing (DSI). NULL: nothing to do.
++	 */
++	void (*set_vfp)(struct rockchip_encoder *rencoder,
++			const struct drm_display_mode *mode);
+ };
+ 
+ int rockchip_drm_dma_attach_device(struct drm_device *drm_dev,
+diff -ru a/rockchip_drm_vop.c b/rockchip_drm_vop.c
+--- a/rockchip_drm_vop.c	2026-11-29 17:05:31.316170700 +0100
++++ b/rockchip_drm_vop.c	2026-11-29 17:36:03.195266300 +0100
+@@ -1514,12 +1514,42 @@
+ 	synchronize_irq(vop->irq);
+ }
+ 
++/*
++ * aArkOS (R36S): two modes that differ only in the vertical front porch
++ * (the same pixel clock, horizontal timing, active lines, sync and back
++ * porch), such as a panel's 50 Hz mode next to its 60 Hz one, only differ
++ * in the vertical total: the VOP takes a new one at the next frame. No full
++ * modeset then, which on a DSI panel turns the panel off and on again (its
++ * whole init sequence, a visible blink) every time a game switches the rate.
++ */
++static bool vop_vfp_only_change(const struct drm_display_mode *a,
++				const struct drm_display_mode *b)
++{
++	return a->clock == b->clock && a->flags == b->flags &&
++	       a->hdisplay == b->hdisplay && a->hsync_start == b->hsync_start &&
++	       a->hsync_end == b->hsync_end && a->htotal == b->htotal &&
++	       a->vdisplay == b->vdisplay &&
++	       a->vsync_end - a->vsync_start == b->vsync_end - b->vsync_start &&
++	       a->vtotal - a->vsync_end == b->vtotal - b->vsync_end &&
++	       a->vtotal != b->vtotal;
++}
++
+ static int vop_crtc_atomic_check(struct drm_crtc *crtc,
+ 				 struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state,
+ 									  crtc);
++	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(state,
++									      crtc);
+ 	struct vop *vop = to_vop(crtc);
++
++	/* Vertical front porch only: no modeset, see vop_vfp_only_change() */
++	if (crtc_state->mode_changed && !crtc_state->active_changed &&
++	    !crtc_state->connectors_changed && old_crtc_state->active &&
++	    crtc_state->active &&
++	    vop_vfp_only_change(&old_crtc_state->adjusted_mode,
++				&crtc_state->adjusted_mode))
++		crtc_state->mode_changed = false;
+ 	struct drm_plane *plane;
+ 	struct drm_plane_state *plane_state;
+ 	struct rockchip_crtc_state *s;
+@@ -1581,6 +1611,33 @@
+ 	/* Enable AFBC if there is some AFBC window, disable otherwise. */
+ 	s = to_rockchip_crtc_state(crtc->state);
+ 	VOP_AFBC_SET(vop, enable, s->enable_afbc);
++
++	/* A new vertical total without a modeset (vop_vfp_only_change()) */
++	if (!drm_atomic_crtc_needs_modeset(crtc->state) &&
++	    old_crtc_state->adjusted_mode.vtotal !=
++	    crtc->state->adjusted_mode.vtotal) {
++		const struct drm_display_mode *m = &crtc->state->adjusted_mode;
++		struct drm_encoder *encoder;
++		u16 vsync_len = m->vsync_end - m->vsync_start;
++		u16 vact_st = m->vtotal - m->vsync_start;
++		u32 val = (vact_st << 16) | (vact_st + m->vdisplay);
++
++		VOP_REG_SET(vop, modeset, vtotal_pw, (m->vtotal << 16) | vsync_len);
++		VOP_REG_SET(vop, modeset, vact_st_end, val);
++		VOP_REG_SET(vop, modeset, vpost_st_end, val);
++		/* and the encoder's copy (DSI), in the same blanking */
++		drm_for_each_encoder_mask(encoder, crtc->dev,
++					  crtc->state->encoder_mask) {
++			struct rockchip_encoder *re = to_rockchip_encoder(encoder);
++
++			if (re->set_vfp)
++				re->set_vfp(re, m);
++		}
++		drm_calc_timestamping_constants(crtc, m);
++		DRM_DEV_INFO(vop->dev, "vertical total %u -> %u lines, %d Hz, without a modeset\n",
++			     old_crtc_state->adjusted_mode.vtotal, m->vtotal,
++			     drm_mode_vrefresh(m));
++	}
+ 	vop_cfg_done(vop);
+ 
+ 	/* Ack the DMA transfer of the previous frame (RK3066). */

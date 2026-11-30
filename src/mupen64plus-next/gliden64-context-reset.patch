@@ -1,0 +1,83 @@
+aArkOS: GLideN64 survives a GL context reset before the plugin started.
+
+SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+SPDX-License-Identifier: GPL-3.0-or-later
+
+RetroArch's Automatic Refresh Rate Switch moves the display to 50 Hz as
+soon as a PAL game is loaded, and starts its video driver again for it:
+context_destroy, then context_reset, before the emulation started the
+graphics plugin. context_reset (glsm's retroChangeWindow, then
+gln64DestroyGfxContext) tore down GLideN64's drawer, whose graphics
+context was never initialized: SIGSEGV in Context::deleteFramebuffer
+(m_impl NULL), backtrace from gdb on the R36S. Nothing to tear down then:
+DisplayWindow::start() builds it on the new context.
+
+diff -ru a/GLideN64/src/DisplayWindow.cpp b/GLideN64/src/DisplayWindow.cpp
+--- a/GLideN64/src/DisplayWindow.cpp	2026-11-29 22:57:19.435053400 +0100
++++ b/GLideN64/src/DisplayWindow.cpp	2026-11-29 22:57:19.634862700 +0100
+@@ -44,14 +44,26 @@
+ 	m_bResizeWindow = true;
+ }
+ 
++/* aArkOS: RetroArch may recreate its GL context (context_destroy, then
++ * context_reset) before the plugin started: a refresh rate switch right
++ * after the core loads (Automatic Refresh Rate Switch, a PAL game at
++ * 50 Hz). There is nothing of GLideN64's to tear down then: m_impl is still
++ * NULL and deleting the drawer's framebuffers crashed (SIGSEGV in
++ * Context::deleteFramebuffer). start() builds it on the new context. */
+ void DisplayWindow::destroyGfxContext()
+ {
++	if (!gfxContext.isInitialized())
++		return;
+ 	m_drawer._destroyData();
+ 	gfxContext.destroy();
++	m_bGfxContextDestroyed = true;
+ }
+ 
+ void DisplayWindow::reinitGfxContext()
+ {
++	if (!m_bGfxContextDestroyed)
++		return;
++	m_bGfxContextDestroyed = false;
+ 	gfxContext.init();
+ 	m_drawer._initData();
+ }
+@@ -105,6 +117,11 @@
+ {
+ 	if (!m_bToggleFullscreen)
+ 		return false;
++	/* aArkOS: not started yet (see destroyGfxContext()) */
++	if (!gfxContext.isInitialized()) {
++		m_bToggleFullscreen = false;
++		return false;
++	}
+ 	m_drawer._destroyData();
+ 	_changeWindow();
+ 	updateScale();
+diff -ru a/GLideN64/src/DisplayWindow.h b/GLideN64/src/DisplayWindow.h
+--- a/GLideN64/src/DisplayWindow.h	2026-11-29 22:57:19.301419900 +0100
++++ b/GLideN64/src/DisplayWindow.h	2026-11-29 22:57:19.627864200 +0100
+@@ -52,6 +52,9 @@
+ 
+ 	bool m_bCaptureScreen = false;
+ 	bool m_bToggleFullscreen = false;
++	/* aArkOS: destroyGfxContext() tore down a started context, which
++	 * reinitGfxContext() then builds again */
++	bool m_bGfxContextDestroyed = false;
+ 	bool m_bResizeWindow = false;
+ 	bool m_bFullscreen = false;
+ 	bool m_bAdjustScreen = false;
+diff -ru a/GLideN64/src/Graphics/Context.h b/GLideN64/src/Graphics/Context.h
+--- a/GLideN64/src/Graphics/Context.h	2026-11-29 22:57:19.164017600 +0100
++++ b/GLideN64/src/Graphics/Context.h	2026-11-29 22:57:19.626862600 +0100
+@@ -56,6 +56,10 @@
+ 
+ 		void destroy();
+ 
++		/* aArkOS: init() done and not destroyed since (no GL objects
++		 * to delete before the plugin started or after it stopped) */
++		bool isInitialized() const { return m_impl != nullptr; }
++
+ 		void setClampMode(ClampMode _mode);
+ 
+ 		ClampMode getClampMode();

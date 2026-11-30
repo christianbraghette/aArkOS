@@ -1,0 +1,36 @@
+aArkOS: RetroArch restores the original refresh rate after the core is
+unloaded, not at the start of retroarch_main_quit().
+
+SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+SPDX-License-Identifier: GPL-3.0-or-later
+
+With Automatic Refresh Rate Switch a PAL game runs at 50 Hz; on quit
+retroarch_main_quit() restored 60 Hz first. On KMS the display server does
+that by starting every driver again (CMD_EVENT_REINIT), so the core, still
+loaded, got a context_reset before its auto save state was written:
+Mupen64Plus-Next deadlocked in GLideN64's threaded renderer, and without
+it crashed in Mesa (gdb backtraces on the R36S); the auto save was lost.
+runloop_event_deinit_core() already restores the rate once the core is
+unloaded (CMD_EVENT_CORE_DEINIT from RARCH_CTL_MAIN_DEINIT).
+
+--- a/retroarch.c
++++ b/retroarch.c
+@@ -8613,10 +8613,14 @@
+    }
+ #endif
+ 
+-   /* Restore original refresh rate, if it has been changed
+-    * automatically in SET_SYSTEM_AV_INFO */
+-   if (video_st->video_refresh_rate_original)
+-      video_display_server_restore_refresh_rate();
++   /* aArkOS: the original refresh rate is NOT restored here. On KMS the
++    * display server restores it by starting every driver again
++    * (CMD_EVENT_REINIT), and here that happened with the core still loaded
++    * and before its auto save state: a hardware-rendered core got a
++    * context_reset at quit (Mupen64Plus-Next: a deadlock, then a crash in
++    * Mesa) and the auto save was lost. runloop_event_deinit_core()
++    * restores it once the core is unloaded (CMD_EVENT_CORE_DEINIT, from
++    * RARCH_CTL_MAIN_DEINIT). */
+ 
+    if (!(runloop_st->flags & RUNLOOP_FLAG_SHUTDOWN_INITIATED))
+    {

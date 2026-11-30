@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 //! r36s-sysmenu: the aArkOS system menu daemon, drawn over whatever is on
 //! screen (docs/plan-phase2.md, docs/plan-phase3.md).
 //!
@@ -446,6 +447,10 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
                         STAGE,
                         &format!("RetroArch did not quit within {} s", retroarch::QUIT_TIMEOUT.as_secs()),
                     );
+                    // where it is stuck, before OpenRC kills it
+                    for t in p.threads() {
+                        log::log(STAGE, &format!("RetroArch thread {t}"));
+                    }
                 }
                 show_splash(&mut sys.disp);
             }

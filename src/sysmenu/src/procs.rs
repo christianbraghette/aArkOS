@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 //! The programs on tty1: pausing them while the menu is open, finding the
 //! game (RetroArch with a core loaded), watching it quit.
 
@@ -118,6 +119,35 @@ impl Proc {
             // SAFETY: plain kill(2) on a process we just checked.
             unsafe { libc::kill(self.pid, sig) };
         }
+    }
+
+    /// Its threads as "name(tid) state wchan", then each one's kernel stack
+    /// (where a thread in state D waits), for the log of a process that does
+    /// not answer
+    pub fn threads(self) -> Vec<String> {
+        let mut out = Vec::new();
+        let Ok(dir) = std::fs::read_dir(format!("/proc/{}/task", self.pid)) else { return out };
+        let mut tids: Vec<i32> = dir.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+        tids.sort_unstable();
+        for tid in tids {
+            let t = format!("/proc/{}/task/{tid}", self.pid);
+            let read = |f: &str| std::fs::read_to_string(format!("{t}/{f}")).unwrap_or_default();
+            let stat = read("stat");
+            let state = stat.rsplit_once(") ").and_then(|(_, r)| r.split(' ').next()).unwrap_or("?").to_string();
+            let stack = read("stack");
+            let stack: Vec<&str> = stack
+                .lines()
+                // "[<0>] function+0x1c/0x40" -> "function"
+                .filter_map(|l| l.split("] ").nth(1)?.split('+').next())
+                .collect();
+            out.push(format!(
+                "{}({tid}) {state} {}{}",
+                read("comm").trim(),
+                read("wchan").trim(),
+                if stack.is_empty() { String::new() } else { format!(" [{}]", stack.join(" < ")) }
+            ));
+        }
+        out
     }
 
     /// Its command line, one string per argument

@@ -1,11 +1,13 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: the data partition (ROOT, ext4: /data) clean at power off and
-# reboot. It holds the overlay's upper layer, so it can only go read-only
-# after / (the overlay) did: OpenRC's mount-ro tries /data first and fails
-# (busy), and the next boot had to replay ROOT's journal. Read-only, ext4
-# marks itself clean, as on a real unmount. Runs once killprocs
-# stopped everything that writes, before mount-ro (which does the rest).
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
+# R36S: the data partition (ROOT, ext4: /data) and EASYROMS (exFAT, /roms)
+# clean at power off and reboot. ROOT holds the overlay's upper layer, so
+# it can only go read-only after / (the overlay) did: OpenRC's mount-ro
+# tries /data first and fails (busy), and the next boot had to replay
+# ROOT's journal. Read-only, ext4 (and exFAT) marks itself clean, as on a
+# real unmount. Runs once killprocs stopped everything that writes, before
+# mount-ro (which does the rest).
 #
 # / refuses to go read-only while a file on it is open for writing (or
 # mapped shared and writable, or deleted but still open). What still holds
@@ -77,14 +79,46 @@ ro() {
 	return 1
 }
 
+# What is still running after killprocs (it sent TERM, then KILL): user
+# processes besides this script and its parents, as "name(pid) state
+# wchan". A process in state D (waiting inside the kernel) ignores KILL:
+# it shows where it is stuck.
+survivors() {
+	local skip p st g
+	skip=" 1 $(ancestors | tr '\n' ' ') "
+	# this script's own children (the subshells, cat, awk) share its group
+	g=$(sed 's/.*) //' /proc/$$/stat | awk '{ print $3 }')
+	for p in /proc/[0-9]*; do
+		p=${p#/proc/}
+		case "$skip" in *" $p "*) continue ;; esac
+		# kernel threads have no command line
+		[ -s /proc/$p/cmdline ] || continue
+		# after the name: state, parent, process group
+		st=$(sed 's/.*) //' /proc/$p/stat 2>/dev/null) || continue
+		set -- $st
+		[ "$3" = "$g" ] && continue
+		printf '%s(%s) %s %s; ' "$(cat /proc/$p/comm 2>/dev/null)" "$p" "$1" "$(cat /proc/$p/wchan 2>/dev/null)"
+	done
+}
+
 start() {
 	local r m
 	sync
-	for m in / /data; do
+	r=$(survivors)
+	[ -n "$r" ] && /usr/libexec/r36s/log shutdown "still running: ${r%; }"
+	r=
+	# EASYROMS (exFAT, /roms) too, if OpenRC's localmount left it mounted:
+	# the saves and save states are there
+	for m in /roms / /data; do
 		mountpoint -q $m || continue
 		r="$r $(ro $m 2>/run/r36s-ro.why),"
 		[ -s /run/r36s-ro.why ] && r="$r $(tr '\n' ' ' < /run/r36s-ro.why)"
 	done
+	# EASYROMS' VolumeDirty bit (exFAT boot sector, VolumeFlags at byte 106,
+	# bit 1) as Linux leaves it: set, the next boot warns "not properly
+	# unmounted"
+	m=$(findfs LABEL=EASYROMS 2>/dev/null) &&
+		r="$r EASYROMS $(grep -q "^$m " /proc/mounts && echo mounted || echo unmounted), volume flags $(od -An -tx2 -j106 -N2 "$m" | tr -d ' '),"
 	/usr/libexec/r36s/log shutdown "${r# }"
 	# The LEDs as the system leaves them (name=brightness [trigger]) and the
 	# battery: a LED that lights after this line is lit by the power off

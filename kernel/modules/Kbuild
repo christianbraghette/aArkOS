@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Christian Braghette <christianbraghette@gmail.com>
 # Out-of-tree modules for the R36S that Alpine's linux-stable does not ship
 # (or ships without the fixes the R36S needs).
 # The in-tree sources are fetched by build.sh for the exact kernel version.
@@ -13,3 +14,4 @@ obj-m += rockchip-dfi.o		# CONFIG_DEVFREQ_EVENT_ROCKCHIP_DFI, with the PX30 adde
 obj-m += px30-bus.o		# vdd_logic floor for the CPU rate (aArkOS, after the Rockchip kernel's rockchip_bus)
 obj-m += rk817_charger.o	# CONFIG_CHARGER_RK817, with ArchR's gauge fixes (rk817_charger.patch)
 obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl8xxxu.patch)
+obj-m += rockchipdrm/		# CONFIG_DRM_ROCKCHIP, rate switch on the vertical blank without a modeset (rockchip-vop-vfp.patch)
