@@ -31,8 +31,6 @@ pub const SLEEP_MINUTES: [u32; 5] = [0, 5, 10, 15, 30];
 pub const BRIGHTNESS_MIN: i32 = 5;
 /// The memory under Powersave, MHz: fixed at 328, or up to 528
 pub const RAM_POWERSAVE: [u32; 2] = [328, 528];
-/// The lowest memory speed under Balanced, MHz (up to config.txt ddr=)
-pub const RAM_BALANCED: [u32; 2] = [328, 528];
 /// px30-ddr's devfreq device
 const DMC: &str = "/sys/class/devfreq/dmc";
 
@@ -81,8 +79,6 @@ pub struct Settings {
     pub menu_sounds: bool,
     /// the highest memory speed under Powersave, MHz (RAM_POWERSAVE)
     pub ram_powersave: u32,
-    /// the lowest memory speed under Balanced, MHz (RAM_BALANCED)
-    pub ram_balanced: u32,
 }
 
 impl Default for Settings {
@@ -98,7 +94,6 @@ impl Default for Settings {
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
             ram_powersave: 528,
-            ram_balanced: 328,
         }
     }
 }
@@ -159,7 +154,6 @@ impl Settings {
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
                 "menu_sounds" => s.menu_sounds = num().map_or(s.menu_sounds, |n| n != 0),
                 "ram_powersave" => s.ram_powersave = choice(v, &RAM_POWERSAVE).unwrap_or(s.ram_powersave),
-                "ram_balanced" => s.ram_balanced = choice(v, &RAM_BALANCED).unwrap_or(s.ram_balanced),
                 _ => {}
             }
         }
@@ -168,7 +162,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nram_powersave={}\nram_balanced={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nram_powersave={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -178,8 +172,7 @@ impl Settings {
             self.power_key.name(),
             self.perf_overlay.name(),
             self.menu_sounds as u8,
-            self.ram_powersave,
-            self.ram_balanced
+            self.ram_powersave
         )
     }
 
@@ -199,7 +192,7 @@ impl Settings {
 
     /// What the profile puts into effect
     pub fn power(&self) -> Power {
-        Power { profile: self.profile, ram_powersave: self.ram_powersave, ram_balanced: self.ram_balanced }
+        Power { profile: self.profile, ram_powersave: self.ram_powersave }
     }
 
     pub fn save_to(&self, p: &Path) -> io::Result<()> {
@@ -309,7 +302,6 @@ impl Store {
 pub struct Power {
     pub profile: Profile,
     pub ram_powersave: u32,
-    pub ram_balanced: u32,
 }
 
 /// A change to put into effect
@@ -461,14 +453,14 @@ fn profile(pw: Power) -> io::Result<()> {
 /// The memory's range (min, max), Hz, for the profile, from the speeds the
 /// DDR offers (`points`: from 328 MHz up to config.txt ddr=):
 ///   - Performance: the top only;
-///   - Balanced: from ram_balanced (or the next speed above) to the top;
+///   - Balanced: the whole range, from the lowest to the top;
 ///   - Powersave: from the lowest to ram_powersave (or the next below).
 pub fn ram_range(pw: Power, points: &[u64]) -> Option<(u64, u64)> {
     let (lo, top) = (*points.iter().min()?, *points.iter().max()?);
     let hz = |mhz: u32| mhz as u64 * 1_000_000;
     Some(match pw.profile {
         Profile::Performance => (top, top),
-        Profile::Balanced => (points.iter().copied().filter(|&f| f >= hz(pw.ram_balanced)).min().unwrap_or(top), top),
+        Profile::Balanced => (lo, top),
         Profile::Powersave => (lo, points.iter().copied().filter(|&f| f <= hz(pw.ram_powersave)).max().unwrap_or(lo)),
     })
 }
@@ -509,7 +501,6 @@ mod tests {
             perf_overlay: PerfOverlay::Full,
             menu_sounds: false,
             ram_powersave: 328,
-            ram_balanced: 528,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -525,24 +516,23 @@ mod tests {
         assert!(d.with("perf_overlay", "huge").is_none());
         assert!(d.with("colour", "red").is_none());
         assert_eq!(d.with("ram_powersave", "328").unwrap().ram_powersave, 328);
-        assert!(d.with("ram_balanced", "666").is_none());
+        assert!(d.with("ram_powersave", "666").is_none());
     }
 
     #[test]
     fn ram_ranges() {
         let m = |v: u64| v * 1_000_000;
-        let pw = |profile, ram_powersave, ram_balanced| Power { profile, ram_powersave, ram_balanced };
+        let pw = |profile, ram_powersave| Power { profile, ram_powersave };
         let to786 = [m(328), m(528), m(666), m(786)];
-        assert_eq!(ram_range(pw(Profile::Performance, 528, 328), &to786), Some((m(786), m(786))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528, 328), &to786), Some((m(328), m(786))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528, 528), &to786), Some((m(528), m(786))));
-        assert_eq!(ram_range(pw(Profile::Powersave, 528, 328), &to786), Some((m(328), m(528))));
-        assert_eq!(ram_range(pw(Profile::Powersave, 328, 328), &to786), Some((m(328), m(328))));
+        assert_eq!(ram_range(pw(Profile::Performance, 528), &to786), Some((m(786), m(786))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528), &to786), Some((m(328), m(786))));
+        assert_eq!(ram_range(pw(Profile::Powersave, 528), &to786), Some((m(328), m(528))));
+        assert_eq!(ram_range(pw(Profile::Powersave, 328), &to786), Some((m(328), m(328))));
         // ddr=528: Powersave up to 528 is the whole range
         let to528 = [m(328), m(528)];
-        assert_eq!(ram_range(pw(Profile::Powersave, 528, 328), &to528), Some((m(328), m(528))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528, 528), &to528), Some((m(528), m(528))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528, 328), &[]), None);
+        assert_eq!(ram_range(pw(Profile::Powersave, 528), &to528), Some((m(328), m(528))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528), &to528), Some((m(328), m(528))));
+        assert_eq!(ram_range(pw(Profile::Balanced, 528), &[]), None);
     }
 
     #[test]

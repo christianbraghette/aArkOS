@@ -313,7 +313,7 @@
 		compatible = "operating-points-v2";
 
 		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq;
-		 * Powersave, and Balanced's lowest by default) */
+		 * Powersave, and Balanced's lowest) */
 		opp-328000000 {
 			opp-hz = /bits/ 64 <328000000>;
 			opp-microvolt = <950000>;

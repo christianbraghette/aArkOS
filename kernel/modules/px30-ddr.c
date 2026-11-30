@@ -23,7 +23,7 @@
  * the table from the lowest up to that one. The system's performance
  * profile narrows the range through the device's min_freq and max_freq
  * (ui::settings, r36s-settings): Powersave 328 or up to 528 MHz, Balanced
- * from 328 or 528 MHz to the top, Performance the top only. Within it:
+ * from 328 MHz to the top, Performance the top only. Within it:
  *
  *   - the load is the share of DDR cycles with an access (the DFI counters),
  *     every 100 ms, as bandwidth (load x rate), so samples taken at

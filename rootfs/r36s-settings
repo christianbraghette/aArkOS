@@ -26,9 +26,8 @@
 #               power over a game (r36s-sysmenu)
 #   menu_sounds 1 | 0     the blips of the buttons in Home and the menus
 #   ram_powersave 328 | 528   the memory under Powersave: fixed at 328 MHz,
-#               or up to 528
-#   ram_balanced  328 | 528   the lowest memory speed under Balanced (up to
-#               config.txt ddr=; Performance: always at ddr=)
+#               or up to 528 (Balanced: 328 up to config.txt ddr=;
+#               Performance: always at ddr=)
 #
 # While r36s-sysmenu runs, "set" hands the value to it (its command FIFO):
 # it keeps the settings in memory, applies and saves them.
@@ -45,7 +44,7 @@ DEF_VOLUME=60
 DEF_PROFILE=balanced
 # the settings that only r36s-sysmenu and Home use (ram_*: the profile,
 # apply_ram): key, default, values (a list, or "number")
-PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 ram_powersave:528:328|528 ram_balanced:328:328|528"
+PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 ram_powersave:528:328|528"
 SYSMENU_CMD=/run/r36s/sysmenu.cmd	# r36s-sysmenu's command FIFO
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 
@@ -134,25 +133,22 @@ apply_profile() {
 
 # The memory (px30-ddr's devfreq device) within the profile's range, from
 # the speeds it offers (328 MHz up to config.txt ddr=), as ui::settings
-# ram_range: Performance the top only; Balanced from ram_balanced (or the
-# next speed above) to the top; Powersave from the lowest to ram_powersave
+# ram_range: Performance the top only; Balanced the whole range; Powersave from the lowest to ram_powersave
 # (or the next below). No device (ddr=boot): a fixed rate.
 DMC=/sys/class/devfreq/dmc
 apply_ram() {
 	[ -r $DMC/available_frequencies ] || return 0
-	set -- $(awk -v p="$1" -v ps="$(get_plain ram_powersave)" -v bal="$(get_plain ram_balanced)" '{
-		lo = 0; top = 0; bmin = 0; pmax = 0
+	set -- $(awk -v p="$1" -v ps="$(get_plain ram_powersave)" '{
+		lo = 0; top = 0; pmax = 0
 		for (i = 1; i <= NF; i++) {
 			f = $i + 0
 			if (!lo || f < lo) lo = f
 			if (f > top) top = f
-			if (f >= bal * 1e6 && (!bmin || f < bmin)) bmin = f
 			if (f <= ps * 1e6 && f > pmax) pmax = f
 		}
-		if (!bmin) bmin = top
 		if (!pmax) pmax = lo
 		if (p == "performance") { min = top; max = top }
-		else if (p == "balanced") { min = bmin; max = top }
+		else if (p == "balanced") { min = lo; max = top }
 		else { min = lo; max = pmax }
 		printf "%.0f %.0f %.0f %.0f\n", lo, top, min, max
 	}' $DMC/available_frequencies)
@@ -225,7 +221,7 @@ set_value() {
 
 case "$1" in
 list)
-	for k in volume brightness profile screen_off dim sleep_after power_key perf_overlay menu_sounds ram_powersave ram_balanced; do
+	for k in volume brightness profile screen_off dim sleep_after power_key perf_overlay menu_sounds ram_powersave; do
 		echo "$k=$(get $k)"
 	done ;;
 get)

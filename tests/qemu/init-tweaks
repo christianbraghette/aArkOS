@@ -10,7 +10,7 @@
 #
 # Checks:
 #   settings: Settings > Tweaks, RAM top speed RIGHT (786 -> 924 MHz OC),
-#     RAM in Balanced RIGHT (from 328 -> 528 MHz: a setting, saved at once),
+#     RAM in Powersave LEFT (up to 528 -> 328 MHz: a setting, saved at once),
 #     Apply and test A, A -> config.txt ddr=924, cpu_uv=0, logic_uv=0, its
 #     other lines kept; the daemon runs reboot
 #   pass: a trial (tweaks-trial ddr=924 cpu_uv=50, tweaks-good ddr=786),
@@ -27,7 +27,7 @@
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
 GO_TWEAKS="$DOWN"                   # Settings (tiles, 3 a row): from Display
-GO_APPLY="$DOWN $DOWN $DOWN $DOWN"  # Tweaks: from RAM in Balanced
+GO_APPLY="$DOWN $DOWN $DOWN"        # Tweaks: from RAM in Powersave
 
 setup
 # stubs, first in PATH (/usr/sbin, /usr/bin); never write through a link
@@ -75,8 +75,8 @@ if sysmenu_cmd settings; then
 	if expect_menu "settings: Settings opens" $APP; then
 		keys $GO_TWEAKS $A; sleep 1.5
 		keys $RIGHT; sleep 0.5                  # RAM top speed 786 -> 924
-		keys $DOWN $RIGHT; sleep 0.5            # RAM in Balanced 328 -> 528
-		check_setting "settings" ram_balanced 528
+		keys $DOWN $LEFT; sleep 0.5             # RAM in Powersave 528 -> 328
+		check_setting "settings" ram_powersave 328
 		keys $GO_APPLY $A; sleep 1              # Apply and test: asks again
 		grab settings
 		keys $A

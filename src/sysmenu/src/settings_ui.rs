@@ -10,8 +10,8 @@
 //!   system/system     Performance, Sleep after, Power key, Performance
 //!                     overlay, Date and time
 //!   system/datetime   the five fields of the clock and "Set the clock"
-//!   system/tweaks     RAM top speed, RAM in Balanced, RAM in Powersave,
-//!                     CPU undervolt, Logic undervolt, Apply and test
+//!   system/tweaks     RAM top speed, RAM in Powersave, CPU undervolt,
+//!                     Logic undervolt, Apply and test
 //!   system/emulation  RetroArch settings, Reset RetroArch settings
 //!   system/about      version, kernel, card, battery, memory, temperature
 //!
@@ -19,8 +19,8 @@
 //! applied and saved at once. But the tweaks (memory top speed, undervolt)
 //! live in config.txt and take effect after a restart and a test
 //! (tweaks.rs): "Apply and test" writes them and asks the daemon to restart
-//! (the request "reboot"); the memory ranges of Balanced and Powersave are
-//! settings, in effect at once.
+//! (the request "reboot"); the memory range of Powersave is a setting, in
+//! effect at once.
 
 use ui::pocket::page::{Art, Control, Info, Item, Layout};
 use ui::pocket::art::Icon;
@@ -313,7 +313,6 @@ impl SystemSettings {
     fn tweaks_help(&self, id: &str) -> String {
         let mut h = match id {
             "ram_top" => "Top memory speed, always used by Performance. 924 and 1032 MHz are overclocks.".to_string(),
-            "ram_balanced" => "Balanced: the memory moves between this and the top speed with the load. Set at once.".into(),
             "ram_powersave" => "Powersave: the memory stays at 328 MHz, or goes up to 528 when busy. Set at once.".into(),
             "cpu_uv" => "Lower CPU voltage at every speed: less heat and power, same speed.".into(),
             "logic_uv" => "Lower voltage for the GPU, the memory and the bus (one rail).".into(),
@@ -430,7 +429,6 @@ impl SystemSettings {
                 };
                 vec![
                     it("ram_top", "RAM top speed", pick(&tweaks::DDR, t.ddr, &ddr_name)),
-                    it("ram_balanced", "RAM in Balanced", pick(&settings::RAM_BALANCED, v.ram_balanced, &|m| format!("From {m} MHz"))),
                     it(
                         "ram_powersave",
                         "RAM in Powersave",
@@ -487,8 +485,7 @@ impl SystemSettings {
             ("system", "sleep_after", _) => store.update(|s| s.sleep_after = settings::SLEEP_MINUTES[index]),
             ("system", "power_key", _) => store.update(|s| s.power_key = POWER_KEYS[index]),
             ("system", "perf_overlay", _) => store.update(|s| s.perf_overlay = PERF[index]),
-            // the performance profile's memory ranges: settings, in effect at once
-            ("tweaks", "ram_balanced", _) => store.update(|s| s.ram_balanced = settings::RAM_BALANCED[index]),
+            // Powersave's memory range: a setting, in effect at once
             ("tweaks", "ram_powersave", _) => store.update(|s| s.ram_powersave = settings::RAM_POWERSAVE[index]),
             // config.txt values: kept on the page until "Apply and test"
             ("tweaks", t, _) => {
