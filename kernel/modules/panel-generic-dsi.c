@@ -29,14 +29,7 @@
 #include <linux/version.h>
 #include <drm/drm_mipi_dsi.h>
 
-/*
- * Kernels from 6.18 on allocate panels with devm_drm_panel_alloc(); 7.x
- * dropped drm_panel_init() and renamed of_drm_get_panel_orientation().
- */
-#define R36S_NEW_PANEL_API (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
-#if R36S_NEW_PANEL_API
 #include <drm/drm_of.h>
-#endif
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
 
@@ -873,17 +866,11 @@ static int generic_panel_probe(struct mipi_dsi_device *dsi)
     struct display_timing *timing;
     int ret;
 
-#if R36S_NEW_PANEL_API
     /* drm_panel_init() is gone: allocation also initialises the panel */
     ctx = devm_drm_panel_alloc(dev, struct generic_panel, panel,
                                &generic_panel_funcs, DRM_MODE_CONNECTOR_DSI);
     if (IS_ERR(ctx))
         return PTR_ERR(ctx);
-#else
-    ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
-    if (!ctx)
-        return -ENOMEM;
-#endif
 
     ctx->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
     if (IS_ERR(ctx->enable_gpio)) {
@@ -913,11 +900,7 @@ static int generic_panel_probe(struct mipi_dsi_device *dsi)
         return ret;
     }
 
-#if R36S_NEW_PANEL_API
     ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
-#else
-    ret = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
-#endif
     if (ret < 0) {
         dev_err(dev, "%pOF: failed to get orientation %d\n", dev->of_node, ret);
         return ret;
@@ -959,11 +942,6 @@ static int generic_panel_probe(struct mipi_dsi_device *dsi)
     mipi_dsi_set_drvdata(dsi, ctx);
 
     dev_info(dev, "lanes %d, format %d, mode %lx\n", dsi->lanes, dsi->format, dsi->mode_flags);
-
-#if !R36S_NEW_PANEL_API
-    drm_panel_init(&ctx->panel, &dsi->dev, &generic_panel_funcs,
-               DRM_MODE_CONNECTOR_DSI);
-#endif
 
     ret = drm_panel_of_backlight(&ctx->panel);
     if (ret)
@@ -1010,13 +988,7 @@ static void generic_panel_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id generic_panel_of_match[] = {
-    { .compatible = "archr,generic-dsi" },
-    /* Also bind to overlays produced by ROCKNIX (overlay_server, nightly
-     * builds, dtbo-overlay branch) so users can flash ArchR with a DTBO
-     * generated upstream and have the panel come up. The init sequence
-     * and panel_description format are identical between the two — only
-     * the compatible string differs. */
-    { .compatible = "rocknix,generic-dsi" },
+    { .compatible = "aarkos,generic-dsi" },
     { /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, generic_panel_of_match);

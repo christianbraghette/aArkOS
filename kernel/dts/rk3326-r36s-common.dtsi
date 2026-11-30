@@ -119,14 +119,14 @@
 	status = "okay";
 
 	/*
-	 * The panel driver is out of tree: "archr,generic-dsi" (aka
-	 * "rocknix,generic-dsi", kernel/modules/panel-generic-dsi.c), because
+	 * The panel driver is out of tree: "aarkos,generic-dsi"
+	 * (kernel/modules/panel-generic-dsi.c), because
 	 * mainline has no entry for these panels. Its panel_description
 	 * (timings, DSI flags, init sequence) comes from a panel overlay,
 	 * e.g. overlays/r36s-panel8.dtso, applied as /dtbs/mipi-panel.dtbo.
 	 */
 	internal_display: panel@0 {
-		compatible = "archr,generic-dsi";
+		compatible = "aarkos,generic-dsi";
 		reg = <0>;
 		backlight = <&backlight>;
 

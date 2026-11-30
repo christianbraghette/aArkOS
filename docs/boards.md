@@ -27,7 +27,7 @@ starts clone, the default family. Which board runs is chosen on the device
 Mainline bindings: `gpio-keys` (volume keys), `adc-keys`, `io-channel-mux` +
 `gpio-mux` (the sticks), `gpio-leds`, `simple-audio-card`
 (+ `simple-audio-amplifier`). Two out-of-tree drivers (kernel/modules/):
-the panel's (`archr,generic-dsi`) and the gamepad's
+the panel's (`aarkos,generic-dsi`) and the gamepad's
 (`aarkos,r36s-joypad`: the buttons as `gpio-keys` children, the sticks as
 `adc-joystick` axes on the mux channels, the rumble PWM, one input device).
 
