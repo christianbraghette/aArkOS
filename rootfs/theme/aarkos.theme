@@ -32,8 +32,14 @@ PEACH = 0xffbe96
 GOLD = 0xffca64
 # errors, low battery
 SUNSET = 0xf06ea0
-# text shadow
+# text shadow, the drop shadow and outline of the pixel art
 SHADOW = 0x1e0032
+# the lip at the bottom of a panel (it looks pressed out of the screen)
+DEEP = 0x060c24
+# the lip of the selected tile or row
+PINK_LIP = 0xc8509a
+# the lip of a tile
+INDIGO_LIP = 0x1c1448
 
 # --- RetroArch's menu (RGUI) -------------------------------------------------
 rgui_entry_normal_color = SNOW

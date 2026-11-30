@@ -11,6 +11,16 @@ fn invalid<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
+/// Save a canvas as an RGB PNG file (previews, mockups)
+pub fn save_png(c: &Canvas, path: &str) -> io::Result<()> {
+    let mut enc = png::Encoder::new(io::BufWriter::new(File::create(path)?), c.w as u32, c.h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().map_err(invalid)?;
+    let data: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+    w.write_image_data(&data).map_err(invalid)
+}
+
 /// A PNG file as an XRGB8888 canvas (transparency blended over black)
 pub fn load_png(path: &str) -> io::Result<Canvas> {
     let mut dec = png::Decoder::new(BufReader::new(File::open(path)?));

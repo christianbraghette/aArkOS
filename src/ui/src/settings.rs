@@ -75,6 +75,8 @@ pub struct Settings {
     pub sleep_after: u32,
     pub power_key: PowerKey,
     pub perf_overlay: PerfOverlay,
+    /// the blips of the buttons in the menus (ui::pocket::sound)
+    pub menu_sounds: bool,
 }
 
 impl Default for Settings {
@@ -89,6 +91,7 @@ impl Default for Settings {
             sleep_after: 10,
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
+            menu_sounds: true,
         }
     }
 }
@@ -149,6 +152,7 @@ impl Settings {
                 "sleep_after" => s.sleep_after = num().map_or(s.sleep_after, |n| n.max(0) as u32),
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
+                "menu_sounds" => s.menu_sounds = num().map_or(s.menu_sounds, |n| n != 0),
                 _ => {}
             }
         }
@@ -157,7 +161,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nfont={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -166,7 +170,8 @@ impl Settings {
             self.font.name(),
             self.sleep_after,
             self.power_key.name(),
-            self.perf_overlay.name()
+            self.perf_overlay.name(),
+            self.menu_sounds as u8
         )
     }
 
@@ -443,6 +448,7 @@ mod tests {
             sleep_after: 0,
             power_key: PowerKey::Menu,
             perf_overlay: PerfOverlay::Full,
+            menu_sounds: false,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }

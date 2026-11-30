@@ -30,9 +30,16 @@ pub struct System {
 }
 
 impl System {
-    /// The name without the maker: "Game Boy Advance"
+    /// The name without the maker: "Game Boy Advance"; the few long ones
+    /// shortened to fit the screen
     pub fn short_name(&self) -> &str {
-        self.name.split_once(" - ").map_or(&self.name, |(_, s)| s)
+        match self.name.split_once(" - ").map_or(self.name.as_str(), |(_, s)| s) {
+            "Super Nintendo Entertainment System" => "Super Nintendo",
+            "Nintendo Entertainment System" => "NES",
+            "Family Computer Disk System" => "Famicom Disk System",
+            "Master System - Mark III" => "Master System",
+            s => s,
+        }
     }
 
     /// `path` has one of the extensions of the system

@@ -43,8 +43,10 @@ impl Canvas {
         Canvas { w, h, px: vec![0; (w * h) as usize], alpha: Some(vec![0; (w * h) as usize]) }
     }
 
+    /// One pixel of `col` with coverage `a` (0-255); outside the canvas,
+    /// nothing
     #[inline]
-    fn put(&mut self, x: i32, y: i32, col: u32, a: u32) {
+    pub fn put(&mut self, x: i32, y: i32, col: u32, a: u32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h || a == 0 {
             return;
         }

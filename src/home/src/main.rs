@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! aarkos-home: the aArkOS home screen, the first thing shown at power on.
 //!
-//! A launcher in the spirit of MinUI: Recently played, the systems that
-//! have games, their folders and games. It owns the display
-//! (DRM master on tty1) and the d-pad does everything:
+//! The systems that have games on a home row (the pocket look,
+//! docs/mockups/pocket), Recently played first; then their folders and
+//! games. It owns the display (DRM master on tty1); the buttons are the
+//! pocket kit's (ui::pocket::page), plus:
 //!
-//!   UP / DOWN               move (held: repeat)
-//!   LEFT / RIGHT, L1 / R1   page up / down
-//!   L2 / R2                 previous / next initial letter
-//!   A                       open, or launch
-//!   B                       back
+//!   X        (home row) play the most recent game again
+//!   L2 / R2  (lists) previous / next initial letter
 //!
 //! FN belongs to the system menu (r36s-sysmenu), which pauses Home and
 //! draws over it (Settings and Power are there too); the volume keys too.
@@ -20,7 +18,8 @@
 //! Home again, which reopens where it was (home.state).
 //!
 //! Signals (docs/plan-phase2.md):
-//!   SIGUSR1  the font setting changed: reload it and redraw (C8)
+//!   SIGUSR1  the settings changed (C8): read the menu sounds setting again
+//!            and redraw
 //!   SIGUSR2  the daemon wrote "retroarch" to /run/r36s/launch: exit 0
 //!            without writing it (C9)
 //!
@@ -32,18 +31,19 @@
 //!
 //! Environment (tests, previews): AARKOS_ROMS, AARKOS_SYSTEMS,
 //! AARKOS_HOME_DIR, AARKOS_RUN (config.rs), AARKOS_SETTINGS
-//! (ui::settings), AARKOS_FONTS (ui::font), AARKOS_WALLPAPER
-//! (ui::widgets).
+//! (ui::settings), AARKOS_WALLPAPER (ui::pocket::paint), AARKOS_SOUND=off.
 
 mod config;
 mod library;
 mod lists;
 mod persist;
-mod view;
+mod screens;
 
+use std::cell::RefCell;
 use std::ffi::c_int;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -51,11 +51,17 @@ use ui::draw::Canvas;
 use ui::input::{self, Event, Input};
 use ui::kms::Output;
 use ui::log::log;
+use ui::pocket::page::{Key, Place, Ui};
+use ui::pocket::parts::Status;
+use ui::pocket::sound::{Sound, Sounds};
+use ui::pocket::{self, paint};
+use ui::settings::Settings;
+use ui::theme::SUNSET;
 
 use config::Config;
-use lists::{Library, Nav};
-use persist::Launch;
-use view::View;
+use lists::Library;
+use persist::{Launch, Position};
+use screens::{HomeAction, Main, Shared};
 
 const STAGE: &str = "home";
 /// Redraw at least this often (the clock)
@@ -95,12 +101,16 @@ fn install_signals() {
     }
 }
 
-/// The lists, back where Home was the last time
-fn start(cfg: Config) -> (Library, Nav) {
-    let lib = Library::load(cfg);
-    let mut nav = Nav::new(&lib);
-    nav.restore(&lib, &persist::load_positions(&lib.cfg.state()));
-    (lib, nav)
+/// The screens, back where Home was the last time
+fn start(cfg: Config, sounds: Sounds) -> (Rc<Shared>, Ui<HomeAction>) {
+    let sh = Rc::new(Shared { lib: Library::load(cfg), thumbs: RefCell::default() });
+    let mut ui = Ui::new(Box::new(Main::new(sh.clone())), paint::background(), sounds);
+    let saved: Vec<Place> = persist::load_positions(&sh.lib.cfg.state())
+        .into_iter()
+        .map(|p| Place { id: p.key, sel: p.sel, label: p.label })
+        .collect();
+    screens::restore(&mut ui, &sh, &saved);
+    (sh, ui)
 }
 
 fn describe(l: &Launch) -> String {
@@ -110,22 +120,34 @@ fn describe(l: &Launch) -> String {
 
 /// Remember where we are (home.state); not fatal: Home just starts at the
 /// top next time
-fn save_position(lib: &Library, nav: &Nav) {
-    if let Err(e) = persist::save_positions(&lib.cfg.state(), &nav.positions(lib)) {
+fn save_position(sh: &Shared, ui: &Ui<HomeAction>) {
+    let pos: Vec<Position> =
+        ui.path().into_iter().map(|p| Position { key: p.id, sel: p.sel, label: p.label }).collect();
+    if let Err(e) = persist::save_positions(&sh.lib.cfg.state(), &pos) {
         log(STAGE, &format!("cannot save the position: {e}"));
     }
 }
 
 /// Hand `l` to the frontend
-fn launch(lib: &Library, nav: &Nav, l: &Launch) -> io::Result<()> {
-    save_position(lib, nav);
-    persist::write_launch(&lib.cfg.run, l)
+fn launch(sh: &Shared, ui: &Ui<HomeAction>, l: &Launch) -> io::Result<()> {
+    save_position(sh, ui);
+    persist::write_launch(&sh.lib.cfg.run, l)
+}
+
+fn sounds() -> Sounds {
+    Sounds::new(Settings::load().menu_sounds)
+}
+
+/// Draw the screens into the panel-sized canvas
+fn render(ui: &mut Ui<HomeAction>, logical: &mut Canvas, out: &mut Canvas, st: &Status) {
+    ui.draw(logical, st);
+    paint::present(logical, out);
 }
 
 fn run() -> i32 {
     log(STAGE, "started");
     install_signals();
-    let (lib, mut nav) = start(Config::from_env());
+    let (sh, mut ui) = start(Config::from_env(), sounds());
     // Another program may still hold the display (DRM master) for a moment:
     // RetroArch finishing its exit, the system menu drawing. Retry for 5 s.
     let mut tries = 0;
@@ -145,28 +167,27 @@ fn run() -> i32 {
             }
         }
     };
-    let mut view = View::new(out.w, out.h);
+    let mut logical = pocket::canvas();
     let mut canvas = Canvas::new(out.w, out.h);
     let mut inp: Option<Input> = None;
     let mut missing_logged = false;
-    let mut error: Option<String> = None;
     let mut dirty = true;
     let mut drawn = Instant::now();
 
     loop {
         if RETROARCH.swap(false, Ordering::SeqCst) {
             // the daemon has written the launch file: just leave
-            save_position(&lib, &nav);
+            save_position(&sh, &ui);
             log(STAGE, "RetroArch requested by the system menu, exiting");
             return 0;
         }
         if RELOAD.swap(false, Ordering::SeqCst) {
-            log(STAGE, "settings changed, reloading the font");
-            view.reload();
+            log(STAGE, "settings changed, reading them again");
+            ui.sounds = sounds();
             dirty = true;
         }
         if dirty || drawn.elapsed() >= Duration::from_millis(CLOCK_MS) {
-            view::draw(&mut canvas, &nav, &mut view, error.as_deref());
+            render(&mut ui, &mut logical, &mut canvas, &pocket::status_now());
             out.present(&canvas);
             drawn = Instant::now();
             dirty = false;
@@ -193,62 +214,43 @@ fn run() -> i32 {
             // FN combinations and the volume keys are the system menu's
             Event::Press(k) if i.fn_held() || k == input::KEY_VOLUMEUP || k == input::KEY_VOLUMEDOWN => {}
             Event::Press(k) => {
-                error = None;
-                dirty = true;
-                match nav.press(&lib, k) {
-                    Some(l) => match launch(&lib, &nav, &l) {
+                let Some(key) = Key::from_code(k) else { continue };
+                let (redraw, act) = ui.key(key);
+                dirty |= redraw;
+                if let Some(HomeAction::Launch(l)) = act {
+                    match launch(&sh, &ui, &l) {
                         Ok(()) => {
                             log(STAGE, &format!("launch {}", describe(&l)));
+                            ui.sounds.play_detached(Sound::Launch);
                             return 0;
                         }
                         Err(e) => {
                             log(STAGE, &format!("cannot launch {}: {e}", describe(&l)));
-                            error = Some(format!("Cannot start it: {e}"));
+                            ui.toast(&format!("Cannot start it: {e}"), SUNSET);
+                            ui.play(Sound::Error);
+                            dirty = true;
                         }
-                    },
-                    None => {}
+                    }
                 }
             }
         }
     }
 }
 
-fn key_code(name: &str) -> Option<u16> {
-    Some(match name.trim().to_ascii_lowercase().as_str() {
-        "up" => input::BTN_UP,
-        "down" => input::BTN_DOWN,
-        "left" => input::BTN_LEFT,
-        "right" => input::BTN_RIGHT,
-        "a" => input::BTN_A,
-        "b" => input::BTN_B,
-        "x" => input::BTN_X,
-        "y" => input::BTN_Y,
-        "l1" => input::BTN_L1,
-        "r1" => input::BTN_R1,
-        "l2" => input::BTN_L2,
-        "r2" => input::BTN_R2,
-        "start" => input::BTN_START,
-        "select" => input::BTN_SELECT,
-        _ => return None,
-    })
-}
-
 /// The screen after `keys`, into a PPM file; launches are printed
 fn preview(path: &str, keys: &str) -> Result<(), String> {
-    let (lib, mut nav) = start(Config::from_env());
+    let (_sh, mut ui) = start(Config::from_env(), Sounds::new(false));
     for k in keys.split(',').filter(|k| !k.trim().is_empty()) {
-        let code = key_code(k).ok_or_else(|| format!("unknown key \"{k}\""))?;
-        match nav.press(&lib, code) {
-            Some(l) => {
-                let line = l.line().unwrap_or_default();
-                println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
-            }
-            None => {}
+        let key = Key::from_name(&k.trim().to_ascii_lowercase()).ok_or_else(|| format!("unknown key \"{k}\""))?;
+        if let (_, Some(HomeAction::Launch(l))) = ui.key(key) {
+            let line = l.line().unwrap_or_default();
+            println!("launch: {}", std::ffi::OsStr::from_bytes(&line).to_string_lossy());
         }
     }
+    let mut logical = pocket::canvas();
     let mut c = Canvas::new(640, 480);
-    let mut view = View::preview(c.w, c.h);
-    view::draw(&mut c, &nav, &mut view, None);
+    let st = Status { battery: Some((82, false)), clock: "21:47".into() };
+    render(&mut ui, &mut logical, &mut c, &st);
     c.write_ppm(path).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -267,5 +269,77 @@ fn main() {
             eprintln!("usage: aarkos-home [--preview <out.ppm> [key,key,...]]");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn touch(p: &Path) {
+        if let Some(d) = p.parent() {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(p, b"").unwrap();
+    }
+
+    /// A small card: browse, save the position, start again, launch
+    #[test]
+    fn browse_save_restore() {
+        let t = std::env::temp_dir().join(format!("aarkos-home-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let roms = t.join("roms");
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("systems.list"), "# c\ngba|Nintendo - Game Boy Advance|x|gba zip|mgba\nnes|Nintendo - NES|x|nes|nestopia\n").unwrap();
+        touch(&roms.join("gba/B.gba"));
+        touch(&roms.join("gba/a.GBA"));
+        touch(&roms.join("gba/Sub/c.gba"));
+        touch(&roms.join("gba/Empty/x.txt"));
+        fs::create_dir_all(roms.join("nes")).unwrap();
+        let cfg = || Config { roms: roms.clone(), systems: t.join("systems.list"), home_dir: t.join("home"), run: t.join("run") };
+
+        let (sh, mut ui) = start(cfg(), Sounds::new(false));
+        let labels: Vec<String> = ui.top().page().items.iter().map(|i| i.label.clone()).collect();
+        assert_eq!(labels, ["Game Boy Advance"]);
+        assert_eq!(ui.key(Key::A).1, None);
+        let labels: Vec<String> = ui.top().page().items.iter().map(|i| i.label.clone()).collect();
+        assert_eq!(labels, ["Sub", "a", "B"]);
+        ui.key(Key::Down);
+        ui.key(Key::Down);
+        save_position(&sh, &ui);
+
+        let (_sh, mut ui) = start(cfg(), Sounds::new(false));
+        assert_eq!(ui.depth(), 2);
+        let Some(HomeAction::Launch(l)) = ui.key(Key::A).1 else { panic!("no launch") };
+        assert_eq!(l, Launch::Game { core: "mgba".into(), rom: roms.join("gba/B.gba") });
+        persist::write_launch(&cfg().run, &l).unwrap();
+        let line = fs::read(t.join("run/launch")).unwrap();
+        assert_eq!(line, format!("game\tmgba\t{}\n", roms.join("gba/B.gba").display()).into_bytes());
+
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn letters_jump() {
+        let t = std::env::temp_dir().join(format!("aarkos-home-jump-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let roms = t.join("roms");
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("systems.list"), "gba|Nintendo - Game Boy Advance|x|gba|mgba\n").unwrap();
+        for g in ["Alpha", "Apple", "Beta", "Bravo", "Charlie"] {
+            touch(&roms.join(format!("gba/{g}.gba")));
+        }
+        let cfg = Config { roms, systems: t.join("systems.list"), home_dir: t.join("home"), run: t.join("run") };
+        let (_sh, mut ui) = start(cfg, Sounds::new(false));
+        ui.key(Key::A);
+        ui.key(Key::R2);
+        assert_eq!(ui.cursor().sel, 2);
+        ui.key(Key::R2);
+        assert_eq!(ui.cursor().sel, 4);
+        ui.key(Key::L2);
+        assert_eq!(ui.cursor().sel, 2);
+        let _ = fs::remove_dir_all(&t);
     }
 }

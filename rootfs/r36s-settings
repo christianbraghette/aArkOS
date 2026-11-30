@@ -21,6 +21,7 @@
 #   power_key   sleep | menu      short press of POWER  (r36s-sysmenu)
 #   perf_overlay off | compact | full   CPU, GPU, memory, temperature and
 #               power over a game (r36s-sysmenu)
+#   menu_sounds 1 | 0     the blips of the buttons in Home and the menus
 #
 # While r36s-sysmenu runs, "set" hands the value to it (its command FIFO):
 # it keeps the settings in memory, applies and saves them.
@@ -37,7 +38,7 @@ DEF_VOLUME=60
 DEF_PROFILE=balanced
 # the settings that only r36s-sysmenu and Home use: key, default, values
 # (a list, or "number")
-PLAIN="screen_off:5:number dim:1:0|1 font:pixel:pixel|smooth sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full"
+PLAIN="screen_off:5:number dim:1:0|1 font:pixel:pixel|smooth sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1"
 SYSMENU_CMD=/run/r36s/sysmenu.cmd	# r36s-sysmenu's command FIFO
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 
@@ -184,7 +185,7 @@ set_value() {
 
 case "$1" in
 list)
-	for k in volume brightness profile screen_off dim font sleep_after power_key perf_overlay; do
+	for k in volume brightness profile screen_off dim font sleep_after power_key perf_overlay menu_sounds; do
 		echo "$k=$(get $k)"
 	done ;;
 get)

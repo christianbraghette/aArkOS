@@ -11,6 +11,9 @@
 //!   RetroArch's menu colours);
 //! - [`style`]: the typefaces chosen by the "font" setting;
 //! - [`widgets`]: header, rows, footer, panels, as in docs/mockups;
+//! - [`pocket`]: the pocket look (pixel art at 2x, docs/mockups/pocket):
+//!   font, icons, parts, pages and their buttons and sounds, the slots
+//!   that built-in parts and plugins fill;
 //! - [`input`]: the R36S buttons (gamepad + volume keys) with key repeat;
 //! - [`kms`]: the display: own it ([`kms::Output`], DRM master) or borrow
 //!   the frame being shown by another program ([`kms::Borrowed`]);
@@ -33,6 +36,7 @@ pub mod lease;
 pub mod log;
 pub mod pixelfont;
 mod pixelfont_data;
+pub mod pocket;
 pub mod settings;
 pub mod status;
 pub mod style;
