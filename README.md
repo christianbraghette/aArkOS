@@ -43,10 +43,10 @@ so the kernel, the cores and the rest of the system update with `apk`.
 | `build.sh` | builds the SD card image (run as root on Debian/Ubuntu or WSL2) |
 | `bootloader/` | U-Boot patches, device tree and defconfig for the RK3326 handhelds |
 | `kernel/dts/` | board families `rk3326-r36s-<family>.dts` (+ `-common.dtsi`), board variant overlays (`variants/`), display panel overlays (`overlays/`); see docs/boards.md |
-| `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `Kbuild`) |
+| `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `r36s-joypad.c`, `Kbuild`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
-| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `home/` (Home, the launcher), `sysmenu/` (system menu). C: `gamepad/` (merged controller), `input/` (keys/PMIC helper, also in the firmware) |
+| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `home/` (Home, the launcher), `sysmenu/` (system menu). C: `input/` (keys/PMIC helper, also in the firmware) |
 | `tools/` | build helpers: splash, panel overlay import |
 | `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
