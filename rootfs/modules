@@ -6,14 +6,11 @@ pl330
 rockchipdrm
 panel-generic-dsi
 pwm_bl
+r36s-joypad
 gpio_keys
 adc_keys
 mux-gpio
 iio-mux
-adc-joystick
-pwm-vibra
-# merged gamepad (r36s-gamepad)
-uinput
 # a crashed boot's kernel log for the next boot (ramoops, /sys/fs/pstore)
 # and the SoC watchdog (r36s-watchdog): loaded early, before the services
 ramoops

@@ -53,7 +53,7 @@ statici. **Linguaggio (decisione dell'utente, 2026-11-25): la UI è in Rust**,
 cargo workspace in `src/` (crate `ui` libreria, binari `home` e `sysmenu`),
 target `aarch64-unknown-linux-musl`, binari statici, `unsafe` solo per
 ioctl/mmap ben delimitati. Restano in C i pezzi piccoli e stabili:
-`r36s-gamepad`, `r36s-input` (anche nel firmware), il core `aarkos_launcher`
+`r36s-input` (anche nel firmware), il core `aarkos_launcher`
 (da togliere).
 
 ## Architettura

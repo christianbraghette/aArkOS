@@ -80,10 +80,98 @@
 	/* Input                                                              */
 	/* ------------------------------------------------------------------ */
 
-	gpio_keys: gpio-keys {
+	/* Volume keys: GPIOs here (the clone boards use an ADC ladder) */
+	volume-keys {
 		compatible = "gpio-keys";
+		label = "volume-keys";
+		autorepeat;
+		pinctrl-names = "default";
+		pinctrl-0 = <&btn_pins_vol>;
+
+		button-vol-up {
+			gpios = <&gpio2 RK_PA0 GPIO_ACTIVE_LOW>;
+			label = "VOLUMEUP";
+			linux,code = <KEY_VOLUMEUP>;
+		};
+		button-vol-down {
+			gpios = <&gpio2 RK_PA1 GPIO_ACTIVE_LOW>;
+			label = "VOLUMEDOWN";
+			linux,code = <KEY_VOLUMEDOWN>;
+		};
+	};
+
+	/*
+	 * Analog sticks: 4-way analog mux in front of SARADC channel 1.
+	 * Select lines A = gpio3 PB3, B = gpio3 PB0; mux input = 2*A + B.
+	 * Enable = gpio3 PB5, active low (held enabled by a hog below).
+	 * No "amux-channel-mapping" in the factory trees: the vendor driver's
+	 * default, inputs 0 = right Y, 1 = right X, 2 = left Y, 3 = left X.
+	 */
+	amux: mux-controller {
+		compatible = "gpio-mux";
+		#mux-control-cells = <0>;
+		mux-gpios = <&gpio3 RK_PB0 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
+			    <&gpio3 RK_PB3 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
+	};
+
+	amux_adc: adc-mux {
+		compatible = "io-channel-mux";
+		io-channels = <&saradc 1>;
+		io-channel-names = "parent";
+		#io-channel-cells = <1>;
+		mux-controls = <&amux>;
+		settle-time-us = <10>;
+		channels = "right-y", "right-x", "left-y", "left-x";
+	};
+
+	/* As the clone boards: left X and Y inverted ("invert-absx/y") */
+	joypad: odroidgo3-joypad {
+		/*
+		 * Buttons, sticks and rumble as one gamepad, "R36S Gamepad"
+		 * (kernel/modules/r36s-joypad.c). The node name, as dArkOS's, gives
+		 * /dev/input/by-path/platform-odroidgo3-joypad-event-joystick, the
+		 * link PortMaster's scripts look for.
+		 */
+		compatible = "aarkos,r36s-joypad";
 		pinctrl-names = "default";
 		pinctrl-0 = <&btn_pins>;
+		io-channels = <&amux_adc 3>, <&amux_adc 2>,
+			      <&amux_adc 1>, <&amux_adc 0>;
+		poll-interval = <10>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		axis@0 {
+			reg = <0>;
+			linux,code = <ABS_X>;
+			abs-range = <768 256>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@1 {
+			reg = <1>;
+			linux,code = <ABS_Y>;
+			abs-range = <768 256>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@2 {
+			reg = <2>;
+			linux,code = <ABS_RX>;
+			abs-range = <256 768>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@3 {
+			reg = <3>;
+			linux,code = <ABS_RY>;
+			abs-range = <256 768>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
 
 		button-dpad-up {
 			gpios = <&gpio1 RK_PB4 GPIO_ACTIVE_LOW>;
@@ -170,92 +258,6 @@
 			gpios = <&gpio2 RK_PA3 GPIO_ACTIVE_LOW>;
 			label = "THUMBR";
 			linux,code = <BTN_THUMBR>;
-		};
-	};
-
-	/* Volume keys: GPIOs here (the clone boards use an ADC ladder) */
-	volume-keys {
-		compatible = "gpio-keys";
-		label = "volume-keys";
-		autorepeat;
-		pinctrl-names = "default";
-		pinctrl-0 = <&btn_pins_vol>;
-
-		button-vol-up {
-			gpios = <&gpio2 RK_PA0 GPIO_ACTIVE_LOW>;
-			label = "VOLUMEUP";
-			linux,code = <KEY_VOLUMEUP>;
-		};
-		button-vol-down {
-			gpios = <&gpio2 RK_PA1 GPIO_ACTIVE_LOW>;
-			label = "VOLUMEDOWN";
-			linux,code = <KEY_VOLUMEDOWN>;
-		};
-	};
-
-	/*
-	 * Analog sticks: 4-way analog mux in front of SARADC channel 1.
-	 * Select lines A = gpio3 PB3, B = gpio3 PB0; mux input = 2*A + B.
-	 * Enable = gpio3 PB5, active low (held enabled by a hog below).
-	 * No "amux-channel-mapping" in the factory trees: the vendor driver's
-	 * default, inputs 0 = right Y, 1 = right X, 2 = left Y, 3 = left X.
-	 */
-	amux: mux-controller {
-		compatible = "gpio-mux";
-		#mux-control-cells = <0>;
-		mux-gpios = <&gpio3 RK_PB0 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
-			    <&gpio3 RK_PB3 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
-	};
-
-	amux_adc: adc-mux {
-		compatible = "io-channel-mux";
-		io-channels = <&saradc 1>;
-		io-channel-names = "parent";
-		#io-channel-cells = <1>;
-		mux-controls = <&amux>;
-		settle-time-us = <10>;
-		channels = "right-y", "right-x", "left-y", "left-x";
-	};
-
-	/* As the clone boards: left X and Y inverted ("invert-absx/y") */
-	joystick: adc-joystick {
-		compatible = "adc-joystick";
-		io-channels = <&amux_adc 3>, <&amux_adc 2>,
-			      <&amux_adc 1>, <&amux_adc 0>;
-		poll-interval = <10>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		axis@0 {
-			reg = <0>;
-			linux,code = <ABS_X>;
-			abs-range = <768 256>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@1 {
-			reg = <1>;
-			linux,code = <ABS_Y>;
-			abs-range = <768 256>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@2 {
-			reg = <2>;
-			linux,code = <ABS_RX>;
-			abs-range = <256 768>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@3 {
-			reg = <3>;
-			linux,code = <ABS_RY>;
-			abs-range = <256 768>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
 		};
 	};
 

@@ -3,12 +3,11 @@
 # (or ships without the fixes the R36S needs).
 # The in-tree sources are fetched by build.sh for the exact kernel version.
 obj-m += panel-generic-dsi.o	# ArchR/ROCKNIX generic MIPI-DSI panel driver
-obj-m += gpio_keys.o		# CONFIG_KEYBOARD_GPIO
-obj-m += adc-joystick.o		# CONFIG_JOYSTICK_ADC
+obj-m += r36s-joypad.o		# buttons + sticks + rumble as one gamepad (aArkOS)
+obj-m += gpio_keys.o		# CONFIG_KEYBOARD_GPIO (volume keys of the original and soysauce boards)
 obj-m += iio-mux.o		# CONFIG_IIO_MUX
 obj-m += mux-gpio.o		# CONFIG_MUX_GPIO
 mux-gpio-y := gpio.o
-obj-m += pwm-vibra.o		# CONFIG_INPUT_PWM_VIBRA
 obj-m += px30-ddr.o		# DDR rate through BL31, fixed or scaled (aArkOS, after ArchR and the Rockchip kernel)
 obj-m += rockchip-dfi.o		# CONFIG_DEVFREQ_EVENT_ROCKCHIP_DFI, with the PX30 added (rockchip-dfi.patch)
 obj-m += px30-bus.o		# vdd_logic floor for the CPU rate (aArkOS, after the Rockchip kernel's rockchip_bus)

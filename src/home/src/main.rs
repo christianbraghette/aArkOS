@@ -172,7 +172,7 @@ fn run() -> i32 {
             dirty = false;
         }
         let Some(i) = inp.as_mut() else {
-            // the gamepad comes from r36s-gamepad: it may not be there yet
+            // the gamepad driver is a module: it may not be there yet
             inp = Input::open();
             if inp.is_some() {
                 log(STAGE, &format!("listening to \"{}\"", input::GAMEPAD));

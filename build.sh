@@ -533,10 +533,6 @@ stage_rootfs() {
 	install -D -m 0644 -t "$R/usr/share/r36s/rgui" "$HERE"/rootfs/rgui/aarkos-wallpaper.png
 	rgui_theme "$HERE/rootfs/theme/aarkos.theme" > "$R/usr/share/r36s/rgui/aarkos.cfg"
 	install -m 0644 "$HERE/rootfs/R36S-Gamepad.cfg" "$R/usr/share/libretro/autoconfig/udev/"
-	# Buttons + sticks as one gamepad (SDL ignores gpio-keys on its own)
-	${CROSS}gcc -static -Os -Wall -o "$R/usr/bin/r36s-gamepad" "$HERE/src/gamepad/r36s-gamepad.c"
-	${CROSS}strip "$R/usr/bin/r36s-gamepad"
-	install -m 0755 "$HERE/rootfs/r36s-gamepad.initd" "$R/etc/init.d/r36s-gamepad"
 	install -m 0755 "$HERE/rootfs/roms.start" "$R/etc/local.d/20-roms.start"
 	# Suspend helper, used by the system menu (power key, power menu, sleep
 	# after N minutes)
@@ -601,7 +597,6 @@ stage_rootfs() {
 		# seedrng: the kernel's RNG needs no seed file.
 		for s in localmount modules sysctl hostname bootmisc syslog osclock networking; do rc-update add \$s boot; done
 		rc-update add local default
-		rc-update add r36s-gamepad default
 		rc-update add r36s-settings default
 		rc-update add r36s-sysmenu default
 		rc-update add r36s-zram boot
@@ -670,13 +665,12 @@ stage_modules() {
 	M="$R/tmp/r36s-mod"
 	rm -rf "$M"; mkdir -p "$M"
 	cp "$HERE/kernel/modules/Kbuild" "$HERE/kernel/modules/panel-generic-dsi.c" \
-		"$HERE/kernel/modules/px30-ddr.c" "$HERE/kernel/modules/px30-bus.c" "$M/"
+		"$HERE/kernel/modules/px30-ddr.c" "$HERE/kernel/modules/px30-bus.c" \
+		"$HERE/kernel/modules/r36s-joypad.c" "$M/"
 	local B="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain"
 	curl -fsSL "$B/drivers/input/keyboard/gpio_keys.c?h=$TAG" -o "$M/gpio_keys.c"
-	curl -fsSL "$B/drivers/input/joystick/adc-joystick.c?h=$TAG" -o "$M/adc-joystick.c"
 	curl -fsSL "$B/drivers/iio/multiplexer/iio-mux.c?h=$TAG" -o "$M/iio-mux.c"
 	curl -fsSL "$B/drivers/mux/gpio.c?h=$TAG" -o "$M/gpio.c"
-	curl -fsSL "$B/drivers/input/misc/pwm-vibra.c?h=$TAG" -o "$M/pwm-vibra.c"
 	# The battery gauge with ArchR's fixes (see the patch); it replaces
 	# Alpine's rk817_charger module below. A new kernel the patch no longer
 	# applies to stops the build here.
@@ -946,6 +940,10 @@ stage_firmware() {
 	cp "$HERE/kernel/modules/panel-generic-dsi.c" "$KS/drivers/gpu/drm/panel/"
 	grep -q "panel-generic-dsi.o" "$KS/drivers/gpu/drm/panel/Makefile" ||
 		echo "obj-y += panel-generic-dsi.o" >> "$KS/drivers/gpu/drm/panel/Makefile"
+	# The gamepad driver too: the buttons of the board trees are its node
+	cp "$HERE/kernel/modules/r36s-joypad.c" "$KS/drivers/input/misc/"
+	grep -q "r36s-joypad.o" "$KS/drivers/input/misc/Makefile" ||
+		echo "obj-y += r36s-joypad.o" >> "$KS/drivers/input/misc/Makefile"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
@@ -1000,6 +998,7 @@ stage_firmware() {
 	{ echo "id=$( { ( cd "$IR" && find . -type f | LC_ALL=C sort | xargs sha256sum )
 	              sha256sum < "$HERE/firmware/config.fragment"
 	              sha256sum < "$HERE/kernel/modules/panel-generic-dsi.c"
+	              sha256sum < "$HERE/kernel/modules/r36s-joypad.c"
 	              echo "$UPV"; } | sha256sum | cut -c1-12)"
 	  echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"; } > "$MW/firmware.txt"
 	cp "$MW/firmware.txt" "$IR/firmware.txt"

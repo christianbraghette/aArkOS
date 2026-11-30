@@ -82,10 +82,103 @@
 	/* Input: every button on gpio3 (L3 on gpio0)                         */
 	/* ------------------------------------------------------------------ */
 
-	gpio_keys: gpio-keys {
+	volume-keys {
 		compatible = "gpio-keys";
+		label = "volume-keys";
+		autorepeat;
+		pinctrl-names = "default";
+		pinctrl-0 = <&btn_pins_vol>;
+
+		button-vol-up {
+			gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
+			label = "VOLUMEUP";
+			linux,code = <KEY_VOLUMEUP>;
+		};
+		button-vol-down {
+			gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
+			label = "VOLUMEDOWN";
+			linux,code = <KEY_VOLUMEDOWN>;
+		};
+	};
+
+	/*
+	 * Analog sticks: 4-way analog mux in front of SARADC channel 1.
+	 * Select lines A = gpio0 PB5, B = gpio0 PB4; mux input = 2*A + B.
+	 * Enable = gpio0 PC1, active low (held enabled by a hog below).
+	 * Factory "amux-channel-mapping = <3 2 0 1>": inputs 0 = left Y,
+	 * 1 = left X, 2 = right X, 3 = right Y.
+	 */
+	amux: mux-controller {
+		compatible = "gpio-mux";
+		#mux-control-cells = <0>;
+		mux-gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
+			    <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
+	};
+
+	amux_adc: adc-mux {
+		compatible = "io-channel-mux";
+		io-channels = <&saradc 1>;
+		io-channel-names = "parent";
+		#io-channel-cells = <1>;
+		mux-controls = <&amux>;
+		settle-time-us = <10>;
+		channels = "left-y", "left-x", "right-x", "right-y";
+	};
+
+	/*
+	 * Left X and Y inverted. Arch R: these sticks only reach ~76% of the
+	 * travel of the other boards at full deflection, so the range is
+	 * narrower (512 +- 183 instead of 512 +- 256).
+	 */
+	joypad: odroidgo3-joypad {
+		/*
+		 * Buttons, sticks and rumble as one gamepad, "R36S Gamepad"
+		 * (kernel/modules/r36s-joypad.c). The node name, as dArkOS's, gives
+		 * /dev/input/by-path/platform-odroidgo3-joypad-event-joystick, the
+		 * link PortMaster's scripts look for.
+		 */
+		compatible = "aarkos,r36s-joypad";
 		pinctrl-names = "default";
 		pinctrl-0 = <&btn_pins>;
+		io-channels = <&amux_adc 1>, <&amux_adc 0>,
+			      <&amux_adc 2>, <&amux_adc 3>;
+		poll-interval = <10>;
+		pwms = <&pwm0 0 1000000 0>;
+		pwm-names = "rumble";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		axis@0 {
+			reg = <0>;
+			linux,code = <ABS_X>;
+			abs-range = <695 329>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@1 {
+			reg = <1>;
+			linux,code = <ABS_Y>;
+			abs-range = <695 329>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@2 {
+			reg = <2>;
+			linux,code = <ABS_RX>;
+			abs-range = <329 695>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@3 {
+			reg = <3>;
+			linux,code = <ABS_RY>;
+			abs-range = <329 695>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
 
 		button-dpad-up {
 			gpios = <&gpio3 RK_PA7 GPIO_ACTIVE_LOW>;
@@ -173,101 +266,6 @@
 			label = "THUMBR";
 			linux,code = <BTN_THUMBR>;
 		};
-	};
-
-	volume-keys {
-		compatible = "gpio-keys";
-		label = "volume-keys";
-		autorepeat;
-		pinctrl-names = "default";
-		pinctrl-0 = <&btn_pins_vol>;
-
-		button-vol-up {
-			gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
-			label = "VOLUMEUP";
-			linux,code = <KEY_VOLUMEUP>;
-		};
-		button-vol-down {
-			gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
-			label = "VOLUMEDOWN";
-			linux,code = <KEY_VOLUMEDOWN>;
-		};
-	};
-
-	/*
-	 * Analog sticks: 4-way analog mux in front of SARADC channel 1.
-	 * Select lines A = gpio0 PB5, B = gpio0 PB4; mux input = 2*A + B.
-	 * Enable = gpio0 PC1, active low (held enabled by a hog below).
-	 * Factory "amux-channel-mapping = <3 2 0 1>": inputs 0 = left Y,
-	 * 1 = left X, 2 = right X, 3 = right Y.
-	 */
-	amux: mux-controller {
-		compatible = "gpio-mux";
-		#mux-control-cells = <0>;
-		mux-gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
-			    <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
-	};
-
-	amux_adc: adc-mux {
-		compatible = "io-channel-mux";
-		io-channels = <&saradc 1>;
-		io-channel-names = "parent";
-		#io-channel-cells = <1>;
-		mux-controls = <&amux>;
-		settle-time-us = <10>;
-		channels = "left-y", "left-x", "right-x", "right-y";
-	};
-
-	/*
-	 * Left X and Y inverted. Arch R: these sticks only reach ~76% of the
-	 * travel of the other boards at full deflection, so the range is
-	 * narrower (512 +- 183 instead of 512 +- 256).
-	 */
-	joystick: adc-joystick {
-		compatible = "adc-joystick";
-		io-channels = <&amux_adc 1>, <&amux_adc 0>,
-			      <&amux_adc 2>, <&amux_adc 3>;
-		poll-interval = <10>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		axis@0 {
-			reg = <0>;
-			linux,code = <ABS_X>;
-			abs-range = <695 329>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@1 {
-			reg = <1>;
-			linux,code = <ABS_Y>;
-			abs-range = <695 329>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@2 {
-			reg = <2>;
-			linux,code = <ABS_RX>;
-			abs-range = <329 695>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@3 {
-			reg = <3>;
-			linux,code = <ABS_RY>;
-			abs-range = <329 695>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-	};
-
-	vibrator {
-		compatible = "pwm-vibrator";
-		pwms = <&pwm0 0 1000000 0>;
-		pwm-names = "enable";
 	};
 
 	/*

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The R36S buttons: the merged gamepad of r36s-gamepad ("R36S Gamepad":
+//! The R36S buttons: the gamepad of the r36s-joypad driver ("R36S Gamepad":
 //! every button, FN included, and the sticks) and the volume keys, a device
 //! of their own: "adc-keys" (a resistor ladder on the SARADC, clone boards)
 //! or "volume-keys" (two GPIOs, the other board families).
@@ -62,7 +62,7 @@ pub enum Event {
     /// nothing within the timeout (or a signal arrived, or the extra fd of
     /// [`Input::next_or_fd`] is readable)
     Timeout,
-    /// a device went away (r36s-gamepad restarted): open them again
+    /// a device went away (a driver unloaded): open them again
     Gone,
 }
 
