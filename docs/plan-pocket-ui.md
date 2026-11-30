@@ -61,6 +61,10 @@ handed to `aplay` before Home exits (`Sounds::play_detached`).
       the performance overlay in the pocket font. Lease mode: a
       transparent logical layer on the overlay plane; borrow mode: the
       paused frame scaled down and veiled.
+- [x] Settings › Tweaks (from phase4-boot, tweaks.rs): a tile and a page
+      of the `system` provider; "Apply and test" asks for the request
+      "reboot"; the test screen (tweak_test.rs) is a `well` on the veiled
+      backdrop (`--preview <ppm> tweaks [0|1|2]`).
 - [x] Removed `ui::widgets`, `ui::style`, `ui::font` (DejaVu, fontdue),
       `ui::pixelfont` (RGUI) and the `font` setting; the fonts are no longer
       installed. Home gets SIGUSR1 when `menu_sounds` changes (C8).

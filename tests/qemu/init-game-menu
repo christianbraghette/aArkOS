@@ -36,9 +36,9 @@
 #     Load, Restart / Options, Quit game, Settings, Power; the menu opens
 #     on Resume; the volume keys change the volume; Load starts on the
 #     newest state (Resume left of slot 0);
-#   - Settings tiles, 3 a row: Display, Sound, System / Emulation, About
-#     (opens on Display); Emulation's first row is RetroArch settings; A
-#     opens;
+#   - Settings tiles, 3 a row: Display, Sound, System / Tweaks, Emulation,
+#     About (opens on Display); Emulation's first row is RetroArch
+#     settings; A opens;
 #   - on Save / Load, L1/R1 pick the slot, A acts; the slot shown first is
 #     0 (Resume / auto is below 0); Save and Load close the menu, no
 #     confirmation;
@@ -56,7 +56,7 @@ GO_OPTIONS="545"                   # DOWN to Options
 GO_RESET="547 547 547"             # RIGHT x3 to Restart
 GO_SETTINGS="545 547 547"          # DOWN, RIGHT x2 to Settings
 GO_QUIT="545 547"                  # DOWN, RIGHT to Quit game
-GO_EMULATION="545"                 # in Settings (tiles, 3 a row): DOWN from Display to Emulation
+GO_EMULATION="545 547"             # in Settings (tiles, 3 a row): DOWN from Display to Tweaks, RIGHT to Emulation
 SLOT2="311 311"                    # R1 x2: Save starts on the current slot 0 -> slot 2
 LOAD_SLOT2=""                      # Load starts on the newest state: slot 2, just saved
 DO_SAVE="305"                      # A

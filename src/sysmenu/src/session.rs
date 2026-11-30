@@ -132,6 +132,8 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u3
             Some(Act::Req(Request::Action(a))) if a == "retroarch-settings" => {
                 return if in_game { After::MenuToggle } else { After::RetroArch };
             }
+            // Settings > Tweaks wrote new values: restart to test them
+            Some(Act::Req(Request::Action(a))) if a == "reboot" => return After::Run("reboot"),
             Some(Act::Req(Request::CloseMenu)) => return After::Nothing,
             // a plugin's program: over Home only (the frontend runs it once
             // Home has exited); a game keeps the screen

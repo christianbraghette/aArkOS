@@ -38,21 +38,33 @@ panel=auto
 board=auto
 variant=
 
-# ddr: the memory speed
+# ddr: the highest memory speed. The performance profile (Settings >
+# System) moves the memory between 328 MHz and this: Performance always
+# at it, Balanced as busy as it is, Powersave at 328 or up to 528
+# (Settings > Tweaks).
 #
 #   528   528 MHz, set at power on, as in the factory system: about a third
 #         faster than the loader's speed
 #   666   666 MHz
 #   786   786 MHz, the highest speed of Rockchip's own kernel
+#   924   overclock: 924 MHz (at 1.125 V on the logic rail)
+#   1032  overclock: 1032 MHz (at 1.15 V, the highest the rail allows)
 #   boot  the 333 MHz the loader sets, also when this line is missing.
 #         Black screen after the firmware? Try this.
-ddr=528
+ddr=786
 
-# ddr_min: TESTING, variable memory speed. With 328 (or 528) the memory
-# runs between that and the ddr speed above, following how busy it is:
-# up at once, down after a second of light use. Empty or missing: always
-# at the ddr speed.
-ddr_min=
+# cpu_uv, logic_uv: undervolt in mV. The CPU's voltage (cpu_uv, 0-150)
+# and that of the GPU, the memory and the bus (logic_uv, 0-100, one
+# rail) lowered by that much at every speed: less heat and power, the
+# same speed. Too low gives errors or freezes.
+#
+# A change to ddr, cpu_uv or logic_uv (here or in Settings > Tweaks) is a
+# trial: right after the next start the system tests it for about four
+# minutes and keeps it only if the test passes; otherwise, or after a
+# freeze, the last good values come back here by themselves
+# (tweaks-good, tweaks-result on this partition).
+cpu_uv=0
+logic_uv=0
 
 # bus_high_uv: TEMPORARY, for testing the logic rail. The lowest voltage
 # (in microvolts) the logic rail may drop to while the CPU runs at

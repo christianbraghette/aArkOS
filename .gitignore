@@ -16,3 +16,5 @@ __pycache__/
 Thumbs.db
 desktop.ini
 /tests/qemu/out/
+
+.new

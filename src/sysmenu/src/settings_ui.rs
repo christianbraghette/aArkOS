@@ -3,17 +3,24 @@
 //! "settings" slot, as a provider of the pocket registry. Plugins add their
 //! own groups to the same slot.
 //!
-//!   settings          Display, Sound, System, Emulation, About (tiles)
+//!   settings          Display, Sound, System, Tweaks, Emulation, About
+//!                     (tiles)
 //!   system/display    Brightness, Screen off after, Dim before screen off
 //!   system/sound      Volume, Menu sounds
 //!   system/system     Performance, Sleep after, Power key, Performance
 //!                     overlay, Date and time
 //!   system/datetime   the five fields of the clock and "Set the clock"
+//!   system/tweaks     RAM top speed, RAM in Balanced, RAM in Powersave,
+//!                     CPU undervolt, Logic undervolt, Apply and test
 //!   system/emulation  RetroArch settings, Reset RetroArch settings
 //!   system/about      version, kernel, card, battery, memory, temperature
 //!
 //! Every change goes through the settings in memory (ui::settings::Store):
-//! applied and saved at once.
+//! applied and saved at once. But the tweaks (memory top speed, undervolt)
+//! live in config.txt and take effect after a restart and a test
+//! (tweaks.rs): "Apply and test" writes them and asks the daemon to restart
+//! (the request "reboot"); the memory ranges of Balanced and Powersave are
+//! settings, in effect at once.
 
 use ui::pocket::page::{Art, Control, Info, Item, Layout};
 use ui::pocket::art::Icon;
@@ -23,6 +30,7 @@ use ui::status;
 
 use crate::clock;
 use crate::session::SharedStore;
+use crate::tweaks::{self, Tweaks};
 
 const STAGE: &str = "sysmenu";
 /// volume / brightness step, percent
@@ -244,11 +252,29 @@ fn nearest(list: &[u32], v: u32) -> usize {
     list.iter().position(|&x| x >= v).unwrap_or(list.len() - 1)
 }
 
-/// The groups: (id, label, icon, sub-label, page title, help)
-const GROUPS: [(&str, &str, &str, &str); 5] = [
+/// "786 MHz", "924 MHz OC", "333 MHz" (the loader's)
+fn ddr_name(mhz: u32) -> String {
+    match mhz {
+        0 => "333 MHz".into(),
+        924 | 1032 => format!("{mhz} MHz OC"),
+        m => format!("{m} MHz"),
+    }
+}
+
+fn uv_name(mv: u32) -> String {
+    if mv == 0 {
+        "Off".into()
+    } else {
+        format!("-{mv} mV")
+    }
+}
+
+/// The groups: (id, label, icon, sub-label)
+const GROUPS: [(&str, &str, &str, &str); 6] = [
     ("display", "Display", "display", "brightness, sleep"),
     ("sound", "Sound", "sound", "volume, blips"),
     ("system", "System", "system", "speed, power key"),
+    ("tweaks", "Tweaks", "tools", "memory, undervolt"),
     ("emulation", "Emulation", "emulation", "RetroArch"),
     ("about", "About", "about", ""),
 ];
@@ -257,14 +283,48 @@ pub struct SystemSettings {
     store: SharedStore,
     in_game: bool,
     date: DateEdit,
-    /// "Reset RetroArch settings" was pressed once
+    /// "Reset RetroArch settings" or "Apply and test" was pressed once
     armed: bool,
     about: About,
+    /// the tweaks in config.txt, and as edited on the page
+    tweaks_now: Tweaks,
+    tweaks: Tweaks,
+    /// how the last trial of tweaks ended
+    tweaks_result: Option<String>,
 }
 
 impl SystemSettings {
     pub fn new(store: SharedStore, in_game: bool) -> SystemSettings {
-        SystemSettings { store, in_game, date: DateEdit::new(clock::now_local()), armed: false, about: About::read() }
+        let t = Tweaks::read();
+        SystemSettings {
+            store,
+            in_game,
+            date: DateEdit::new(clock::now_local()),
+            armed: false,
+            about: About::read(),
+            tweaks_now: t,
+            tweaks: t,
+            tweaks_result: tweaks::last_result(),
+        }
+    }
+
+    /// The help of a row of Tweaks: what it does, then what Apply would do
+    /// (or how the last test ended)
+    fn tweaks_help(&self, id: &str) -> String {
+        let mut h = match id {
+            "ram_top" => "Top memory speed, always used by Performance. 924 and 1032 MHz are overclocks.".to_string(),
+            "ram_balanced" => "Balanced: the memory moves between this and the top speed with the load. Set at once.".into(),
+            "ram_powersave" => "Powersave: the memory stays at 328 MHz, or goes up to 528 when busy. Set at once.".into(),
+            "cpu_uv" => "Lower CPU voltage at every speed: less heat and power, same speed.".into(),
+            "logic_uv" => "Lower voltage for the GPU, the memory and the bus (one rail).".into(),
+            _ => format!("Now: {}.", self.tweaks_now.describe()),
+        };
+        if self.tweaks != self.tweaks_now {
+            h += &format!(" Restarts and tests: {}. Kept only if the test passes.", self.tweaks.describe());
+        } else if let Some(r) = &self.tweaks_result {
+            h += &format!(" Last test: {r}");
+        }
+        h
     }
 
     fn values(&self) -> Settings {
@@ -272,12 +332,20 @@ impl SystemSettings {
     }
 
     /// The help of an item (its information panel)
-    fn help(&self, page: &str, id: &str) -> &'static str {
+    fn help(&self, page: &str, id: &str) -> String {
+        if page == "tweaks" {
+            return self.tweaks_help(id);
+        }
+        self.help_static(page, id).into()
+    }
+
+    fn help_static(&self, page: &str, id: &str) -> &'static str {
         let v = self.values();
         match (page, id) {
             ("settings", "display") => "Brightness, Screen off after, Dim before screen off.",
             ("settings", "sound") => "Volume and the sounds of the menus.",
             ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, Date and time.",
+            ("settings", "tweaks") => "Memory speed and undervolt: tried after a restart, kept only if a test passes.",
             ("settings", "emulation") => "RetroArch's own settings: video, audio, input.",
             ("settings", "about") => "Version, kernel, games card, battery, memory, temperature.",
             ("display", "brightness") => "How bright the screen is. FN + volume keys change it from anywhere, even in a game.",
@@ -355,6 +423,24 @@ impl SystemSettings {
                 rows.push(it("set", "Set the clock", Control::Detail(format!("{} {}", weekday(d[0], d[1], d[2]), date_text(d)))));
                 rows
             }
+            "tweaks" => {
+                let t = self.tweaks;
+                let pick = |list: &[u32], v: u32, name: &dyn Fn(u32) -> String| {
+                    choice(list.iter().map(|&x| name(x)).collect(), list.iter().position(|&x| x == v).unwrap_or(0))
+                };
+                vec![
+                    it("ram_top", "RAM top speed", pick(&tweaks::DDR, t.ddr, &ddr_name)),
+                    it("ram_balanced", "RAM in Balanced", pick(&settings::RAM_BALANCED, v.ram_balanced, &|m| format!("From {m} MHz"))),
+                    it(
+                        "ram_powersave",
+                        "RAM in Powersave",
+                        pick(&settings::RAM_POWERSAVE, v.ram_powersave, &|m| if m == 328 { "328 MHz".into() } else { format!("Up to {m} MHz") }),
+                    ),
+                    it("cpu_uv", "CPU undervolt", pick(&tweaks::CPU_UV, t.cpu_uv, &uv_name)),
+                    it("logic_uv", "Logic undervolt", pick(&tweaks::LOGIC_UV, t.logic_uv, &uv_name)),
+                    it("apply", if self.armed { "Press A again to restart and test" } else { "Apply and test" }, Control::Action),
+                ]
+            }
             "emulation" => vec![
                 it("retroarch", "RetroArch settings", Control::Open(Some("video, audio, input".into()))),
                 it("reset", if self.armed { "Press A again to reset" } else { "Reset RetroArch settings" }, Control::Action),
@@ -401,6 +487,21 @@ impl SystemSettings {
             ("system", "sleep_after", _) => store.update(|s| s.sleep_after = settings::SLEEP_MINUTES[index]),
             ("system", "power_key", _) => store.update(|s| s.power_key = POWER_KEYS[index]),
             ("system", "perf_overlay", _) => store.update(|s| s.perf_overlay = PERF[index]),
+            // the performance profile's memory ranges: settings, in effect at once
+            ("tweaks", "ram_balanced", _) => store.update(|s| s.ram_balanced = settings::RAM_BALANCED[index]),
+            ("tweaks", "ram_powersave", _) => store.update(|s| s.ram_powersave = settings::RAM_POWERSAVE[index]),
+            // config.txt values: kept on the page until "Apply and test"
+            ("tweaks", t, _) => {
+                drop(store);
+                match t {
+                    "ram_top" => self.tweaks.ddr = tweaks::DDR[index],
+                    "cpu_uv" => self.tweaks.cpu_uv = tweaks::CPU_UV[index],
+                    "logic_uv" => self.tweaks.logic_uv = tweaks::LOGIC_UV[index],
+                    _ => return Reply::None,
+                }
+                // the help says what Apply would do
+                return Reply::Refresh;
+            }
             ("datetime", f, _) => {
                 drop(store);
                 if let Ok(f) = f.parse() {
@@ -432,10 +533,12 @@ impl Provider for SystemSettings {
                         "display" => format!("brightness {}%", v.brightness),
                         "sound" => format!("volume {}%", v.volume),
                         "system" => profile_name(v.profile).to_lowercase(),
+                        "tweaks" => format!("RAM {}", ddr_name(self.tweaks_now.ddr)),
                         "about" => self.about.short.clone(),
                         _ => sub.to_string(),
                     };
                     let help = self.help("settings", id);
+                    let help = help.as_str();
                     (i as i32 * 10, Item::new(id, label, Control::Open(None)).icon(icon).sub(&sub).help(help))
                 })
                 .collect();
@@ -506,6 +609,24 @@ impl Provider for SystemSettings {
                 Err(e) => {
                     ui::log::log(STAGE, &format!("cannot set the clock: {e}"));
                     Reply::Error("Clock not set".into())
+                }
+            },
+            ("tweaks", "apply", Event::Activate) if self.tweaks == self.tweaks_now => {
+                Reply::Toast("Nothing changed".into())
+            }
+            ("tweaks", "apply", Event::Activate) if self.in_game => Reply::Error("Quit the game first".into()),
+            ("tweaks", "apply", Event::Activate) if !armed => {
+                self.armed = true;
+                Reply::Refresh
+            }
+            ("tweaks", "apply", Event::Activate) => match self.tweaks.write() {
+                Ok(()) => {
+                    ui::log::log(STAGE, &format!("tweaks: {} written, restart to test them", self.tweaks.describe()));
+                    Reply::Request(Request::Action("reboot".into()))
+                }
+                Err(e) => {
+                    ui::log::log(STAGE, &format!("tweaks: cannot write {}: {e}", tweaks::CONFIG));
+                    Reply::Error("config.txt not written".into())
                 }
             },
             ("emulation", "retroarch", Event::Activate) => Reply::Request(Request::Action("retroarch-settings".into())),

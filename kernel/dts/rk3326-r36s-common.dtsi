@@ -119,14 +119,14 @@
 	status = "okay";
 
 	/*
-	 * The panel driver is out of tree: "archr,generic-dsi" (aka
-	 * "rocknix,generic-dsi", kernel/modules/panel-generic-dsi.c), because
+	 * The panel driver is out of tree: "aarkos,generic-dsi"
+	 * (kernel/modules/panel-generic-dsi.c), because
 	 * mainline has no entry for these panels. Its panel_description
 	 * (timings, DSI flags, init sequence) comes from a panel overlay,
 	 * e.g. overlays/r36s-panel8.dtso, applied as /dtbs/mipi-panel.dtbo.
 	 */
 	internal_display: panel@0 {
-		compatible = "archr,generic-dsi";
+		compatible = "aarkos,generic-dsi";
 		reg = <0>;
 		backlight = <&backlight>;
 
@@ -279,8 +279,9 @@
  * by the initramfs once the display is on): Rockchip's BL31 retrains it at the
  * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing,
  * with the screen type and the vertical blank wait in the request as the
- * Rockchip kernel does; with config.txt ddr_min= it then scales between the
- * two with the traffic the DDR monitor (dfi) counts. 528 MHz at 975 mV
+ * Rockchip kernel does; it then scales between the lowest point and that
+ * one with the traffic the DDR monitor (dfi) counts, within the range of
+ * the performance profile (ui::settings). 528 MHz at 975 mV
  * minimum on vdd_logic as the Rockchip kernel (px30.dtsi dmc_opp_table;
  * ArchR holds 1.1 V), rate and timing as ArchR's
  * (052-arm64-dts-px30-run-the-ddr-at-528-mhz.patch): about a third more
@@ -297,7 +298,7 @@
 		center-supply = <&vdd_logic>;
 		operating-points-v2 = <&dmc_opp_table>;
 		ddr_timing = <&ddr_timing>;
-		/* The traffic, for scaling (config.txt ddr_min=) */
+		/* The traffic, for scaling */
 		devfreq-events = <&dfi>;
 	};
 
@@ -311,7 +312,8 @@
 	dmc_opp_table: opp-table-dmc {
 		compatible = "operating-points-v2";
 
-		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq) */
+		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq;
+		 * Powersave, and Balanced's lowest by default) */
 		opp-328000000 {
 			opp-hz = /bits/ 64 <328000000>;
 			opp-microvolt = <950000>;
@@ -329,6 +331,21 @@
 		opp-786000000 {
 			opp-hz = /bits/ 64 <786000000>;
 			opp-microvolt = <1100000>;
+		};
+		/*
+		 * Overclock, config.txt ddr=924/1032 (Settings > Tweaks, tested
+		 * before it is kept: firmware/init). Above the Rockchip kernel's
+		 * table; R36 Tuner (zenmode-adri/r36-tuner) runs them on dArkOSRE's
+		 * BL31 (asking 928/1040 MHz, BL31 gave 924/1032). 1032 needs the
+		 * highest voltage the vdd_logic regulator allows.
+		 */
+		opp-924000000 {
+			opp-hz = /bits/ 64 <924000000>;
+			opp-microvolt = <1125000>;
+		};
+		opp-1032000000 {
+			opp-hz = /bits/ 64 <1032000000>;
+			opp-microvolt = <1150000>;
 		};
 	};
 

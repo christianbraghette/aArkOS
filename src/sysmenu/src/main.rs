@@ -9,7 +9,8 @@
 //!   POWER                        sleep or the power menu ("Power key");
 //!                                held 1 s: the power menu
 //!   /run/r36s/sysmenu.cmd        "settings", "power", "set KEY VALUE"
-//!                                (contract C7)
+//!                                (contract C7), "tweak-test" (the test of
+//!                                new performance tweaks, tweaks.rs)
 //!   /run/r36s/display.sock       DRM leases for the program on screen
 //!                                (contract C10, lease mode)
 //!
@@ -29,7 +30,7 @@
 //! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|osd|perf> [<entry> [<slot>]]
+//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|osd|perf|tweaks> [<entry> [<slot>]]
 //!                                 draw a screen into a 640x480 PPM file
 //!                                 (no device needed). Background:
 //!                                 AARKOS_WALLPAPER, else a test pattern.
@@ -55,6 +56,8 @@ mod procs;
 mod retroarch;
 mod session;
 mod settings_ui;
+mod tweak_test;
+mod tweaks;
 
 use std::cell::RefCell;
 use std::process::Command;
@@ -356,6 +359,8 @@ enum First {
     Settings,
     /// volume pop-up (the key is already applied)
     Osd,
+    /// the test of new performance tweaks (tweaks.rs)
+    TweakTest,
 }
 
 fn log_open(ov: &Overlay, game: &Option<Game>, tracker: &mut SlotTracker) {
@@ -401,6 +406,7 @@ fn session(sys: &mut Sys, first: First, t0: Instant) {
                 }
                 osd::End::Power(held) => break power::key(sys, &mut ov, held),
             },
+            First::TweakTest => break tweak_test::run(sys, &mut ov),
             first => {
                 let in_game = game.is_some();
                 let reg = registry(&sys.store, in_game);
@@ -668,6 +674,20 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
         }
         "power" => Box::new(power::PowerDialog::new()),
         "settings" => menu::settings_screen(&reg),
+        // the tweaks test screen over the screen: entry 0 running, 1
+        // passed, 2 failed
+        "tweaks" => {
+            let st = match entry {
+                Some(1) => tweaks::Status::Pass,
+                Some(2) => tweaks::Status::Fail("memory errors".into()),
+                _ => tweaks::Status::Step("Memory and CPU load".into()),
+            };
+            let trial = tweaks::Tweaks { ddr: 924, cpu_uv: 50, logic_uv: 0 }.describe();
+            let mut l = ui::pocket::canvas();
+            tweaks::draw(&mut l, &paint::veiled_frame(&screen, session::VEIL_GAME as i32), &trial, &st, 75);
+            paint::present(&l, &mut c);
+            return c.write_ppm(path);
+        }
         "osd" => {
             c.copy_from(&screen);
             let v = store.borrow().values.volume;
@@ -877,6 +897,8 @@ fn main() {
             Ev::Cmd(c) => match c.as_str() {
                 "settings" => session(&mut sys, First::Settings, Instant::now()),
                 "power" => session(&mut sys, First::Power, Instant::now()),
+                // the frontend runs the test of new tweaks (rootfs/tweak-test)
+                "tweak-test" => session(&mut sys, First::TweakTest, Instant::now()),
                 // r36s-settings set (the launcher's Settings, scripts): the
                 // value goes through the settings in memory, applied and saved
                 set if set.starts_with("set ") => {

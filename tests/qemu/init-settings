@@ -27,11 +27,10 @@
 #   -date, -emulation, -about, -reset.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - tiles, 3 a row: Display, Sound, System / Emulation, About (opens on
-#     Display; the pocket kit's grid: DOWN from a tile with nothing below
-#     goes to the last one); A opens a page, B goes back one level (to the
-#     same tile), B on the first level closes Settings; every page opens on
-#     its first row; DOWN moves by one;
+#   - tiles, 3 a row: Display, Sound, System / Tweaks, Emulation, About
+#     (opens on Display; Tweaks is init-tweaks'); A opens a page, B goes
+#     back one level (to the same tile), B on the first level closes
+#     Settings; every page opens on its first row; DOWN moves by one;
 #   - LEFT/RIGHT change the selected value (choices in the order of the
 #     plan's table: screen off never,1,2,5,10; sleep never,5,10,15,30;
 #     performance powersave,balanced,performance; power key sleep,menu;
@@ -42,7 +41,7 @@
 . /test/lib.sh
 GO_SOUND="$RIGHT"           # from Display, on the first level (tiles, 3 a row)
 GO_SYSTEM="$RIGHT"          # from Sound
-GO_EMULATION="$DOWN $LEFT"  # from System: DOWN lands on About (the short row)
+GO_EMULATION="$DOWN $LEFT"  # from System: DOWN to About, LEFT to Emulation
 GO_ABOUT="$RIGHT"           # from Emulation
 GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
 CONFIRM_RESET="$A"

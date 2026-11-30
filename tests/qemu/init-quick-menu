@@ -24,9 +24,10 @@
 # ASSUMPTIONS (adjust the variables below when merging):
 #   - quick menu rows: Brightness, Volume, Settings, Power; it opens on
 #     Brightness; UP/DOWN wrap; LEFT/RIGHT change a slider by 5 %; B closes;
-#   - Settings rows: Display, Sound, System, Emulation, About, opening on
-#     Display; Display opens on Brightness (LEFT/RIGHT 5 %); B goes back one
-#     level (close_menus presses B until Home runs again).
+#   - Settings tiles, 3 a row: Display, Sound, System / Tweaks, Emulation,
+#     About, opening on Display; Display opens on Brightness (LEFT/RIGHT
+#     5 %); B goes back one level (close_menus presses B until Home runs
+#     again).
 . /test/lib.sh
 GO_VOLUME="$DOWN"
 GO_SETTINGS="$DOWN $DOWN"
