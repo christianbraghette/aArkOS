@@ -24,10 +24,12 @@ On the card (BOOT partition): `dtbs/rk3326-r36s-<family>.dtb`,
 starts clone, the default family. Which board runs is chosen on the device
 (see "Choosing the board").
 
-Only mainline bindings: `gpio-keys`, `adc-keys`, `adc-joystick` behind
-`io-channel-mux` + `gpio-mux`, `pwm-vibrator`, `gpio-leds`,
-`simple-audio-card` (+ `simple-audio-amplifier`). The one out-of-tree
-driver is the panel's (`archr,generic-dsi`, kernel/modules/).
+Mainline bindings: `gpio-keys` (volume keys), `adc-keys`, `io-channel-mux` +
+`gpio-mux` (the sticks), `gpio-leds`, `simple-audio-card`
+(+ `simple-audio-amplifier`). Two out-of-tree drivers (kernel/modules/):
+the panel's (`archr,generic-dsi`) and the gamepad's
+(`aarkos,r36s-joypad`: the buttons as `gpio-keys` children, the sticks as
+`adc-joystick` axes on the mux channels, the rumble PWM, one input device).
 
 ## Families
 

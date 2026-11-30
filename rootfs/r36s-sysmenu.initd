@@ -5,8 +5,7 @@ command=/usr/bin/r36s-sysmenu
 supervisor=supervise-daemon
 
 depend() {
-	need r36s-gamepad
-	# the power key (rk805 pwrkey) is a module
+	# the gamepad (r36s-joypad) and the power key (rk805 pwrkey) are modules
 	after r36s-settings udev-settle modules
 }
 

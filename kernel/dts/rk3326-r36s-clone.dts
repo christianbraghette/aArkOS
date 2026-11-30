@@ -121,10 +121,137 @@
 	/* Input                                                              */
 	/* ------------------------------------------------------------------ */
 
-	gpio_keys: gpio-keys {
-		compatible = "gpio-keys";
+	/* Volume keys: resistor ladder on SARADC channel 2 (factory values) */
+	adc-keys {
+		compatible = "adc-keys";
+		io-channels = <&saradc 2>;
+		io-channel-names = "buttons";
+		keyup-threshold-microvolt = <1800000>;
+		poll-interval = <100>;
+
+		button-vol-up {
+			label = "VOLUMEUP";
+			linux,code = <KEY_VOLUMEUP>;
+			press-threshold-microvolt = <15000>;
+		};
+
+		button-vol-down {
+			label = "VOLUMEDOWN";
+			linux,code = <KEY_VOLUMEDOWN>;
+			press-threshold-microvolt = <295000>;
+		};
+	};
+
+	/*
+	 * Analog sticks: a 4-way analog mux in front of SARADC channel 1.
+	 * Select lines A = gpio2 PC0, B = gpio2 PB7; mux input = 2*A + B.
+	 * Enable = gpio2 PB3, active low (held enabled by a hog below).
+	 * Mux inputs, from the factory/dArkOS "amux-channel-mapping = <2 3 1 0>":
+	 *   0 = left X, 1 = left Y, 2 = right Y, 3 = right X
+	 */
+	amux: mux-controller {
+		compatible = "gpio-mux";
+		#mux-control-cells = <0>;
+		mux-gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
+			    <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
+	};
+
+	amux_adc: adc-mux {
+		compatible = "io-channel-mux";
+		io-channels = <&saradc 1>;
+		io-channel-names = "parent";
+		#io-channel-cells = <1>;
+		mux-controls = <&amux>;
+		settle-time-us = <10>;
+		channels = "left-x", "left-y", "right-y", "right-x";
+	};
+
+	/*
+	 * Red/blue LED between SELECT and START. Factory DTS, rk817 battery
+	 * node: charge_red_gpio = gpio0 PC1, charge_blue_gpio = gpio0 PA0,
+	 * active high (the red/green/blue-gpio of the factory gamepad node,
+	 * gpio2 PA0-PA2, light nothing on this board).
+	 * U-Boot turns blue on at power on (bootloader/led-r36s-clone.dtsi); it
+	 * stays on ("keep") through our firmware (/FIRMWARE), the kexec
+	 * into Alpine and as long as the console is on (r36s-led makes
+	 * sure of it at the end of the boot), like the original board's green.
+	 * Red follows charging, as with the factory firmware (our firmware's
+	 * charge screen included).
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led-red {
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_CHARGING;
+			gpios = <&gpio0 RK_PC1 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "rk817-battery-charging";
+		};
+
+		led-blue {
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
+			default-state = "keep";
+			/* leds-gpio turns its LEDs off on shutdown, kexec included */
+			retain-state-shutdown;
+		};
+	};
+
+	/*
+	 * SARADC is 10 bit (0..1023, centre ~512). The factory driver doubled
+	 * the reading, so the stick travel is roughly 256..768. X and Y of the
+	 * left stick are inverted (min > max). Fine-tune per unit if needed.
+	 */
+	joypad: odroidgo3-joypad {
+		/*
+		 * Buttons, sticks and rumble as one gamepad, "R36S Gamepad"
+		 * (kernel/modules/r36s-joypad.c). The node name, as dArkOS's, gives
+		 * /dev/input/by-path/platform-odroidgo3-joypad-event-joystick, the
+		 * link PortMaster's scripts look for.
+		 */
+		compatible = "aarkos,r36s-joypad";
 		pinctrl-names = "default";
 		pinctrl-0 = <&btn_pins>;
+		io-channels = <&amux_adc 0>, <&amux_adc 1>,
+			      <&amux_adc 3>, <&amux_adc 2>;
+		poll-interval = <10>;
+		pwms = <&pwm0 0 1000000 0>;
+		pwm-names = "rumble";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		axis@0 {
+			reg = <0>;
+			linux,code = <ABS_X>;
+			abs-range = <768 256>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@1 {
+			reg = <1>;
+			linux,code = <ABS_Y>;
+			abs-range = <768 256>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@2 {
+			reg = <2>;
+			linux,code = <ABS_RX>;
+			abs-range = <256 768>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
+
+		axis@3 {
+			reg = <3>;
+			linux,code = <ABS_RY>;
+			abs-range = <256 768>;
+			abs-fuzz = <32>;
+			abs-flat = <32>;
+		};
 
 		button-dpad-up {
 			gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
@@ -215,135 +342,6 @@
 		 * The factory tree also lists gpio3 PB7 as a key input, but no
 		 * physical button is known for it; left out on purpose.
 		 */
-	};
-
-	/* Volume keys: resistor ladder on SARADC channel 2 (factory values) */
-	adc-keys {
-		compatible = "adc-keys";
-		io-channels = <&saradc 2>;
-		io-channel-names = "buttons";
-		keyup-threshold-microvolt = <1800000>;
-		poll-interval = <100>;
-
-		button-vol-up {
-			label = "VOLUMEUP";
-			linux,code = <KEY_VOLUMEUP>;
-			press-threshold-microvolt = <15000>;
-		};
-
-		button-vol-down {
-			label = "VOLUMEDOWN";
-			linux,code = <KEY_VOLUMEDOWN>;
-			press-threshold-microvolt = <295000>;
-		};
-	};
-
-	/*
-	 * Analog sticks: a 4-way analog mux in front of SARADC channel 1.
-	 * Select lines A = gpio2 PC0, B = gpio2 PB7; mux input = 2*A + B.
-	 * Enable = gpio2 PB3, active low (held enabled by a hog below).
-	 * Mux inputs, from the factory/dArkOS "amux-channel-mapping = <2 3 1 0>":
-	 *   0 = left X, 1 = left Y, 2 = right Y, 3 = right X
-	 */
-	amux: mux-controller {
-		compatible = "gpio-mux";
-		#mux-control-cells = <0>;
-		mux-gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>,	/* bit 0: B */
-			    <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;	/* bit 1: A */
-	};
-
-	amux_adc: adc-mux {
-		compatible = "io-channel-mux";
-		io-channels = <&saradc 1>;
-		io-channel-names = "parent";
-		#io-channel-cells = <1>;
-		mux-controls = <&amux>;
-		settle-time-us = <10>;
-		channels = "left-x", "left-y", "right-y", "right-x";
-	};
-
-	/*
-	 * Red/blue LED between SELECT and START. Factory DTS, rk817 battery
-	 * node: charge_red_gpio = gpio0 PC1, charge_blue_gpio = gpio0 PA0,
-	 * active high (the red/green/blue-gpio of the factory gamepad node,
-	 * gpio2 PA0-PA2, light nothing on this board).
-	 * U-Boot turns blue on at power on (bootloader/led-r36s-clone.dtsi); it
-	 * stays on ("keep") through our firmware (/FIRMWARE), the kexec
-	 * into Alpine and as long as the console is on (r36s-led makes
-	 * sure of it at the end of the boot), like the original board's green.
-	 * Red follows charging, as with the factory firmware (our firmware's
-	 * charge screen included).
-	 */
-	leds {
-		compatible = "gpio-leds";
-
-		led-red {
-			color = <LED_COLOR_ID_RED>;
-			function = LED_FUNCTION_CHARGING;
-			gpios = <&gpio0 RK_PC1 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "rk817-battery-charging";
-		};
-
-		led-blue {
-			color = <LED_COLOR_ID_BLUE>;
-			function = LED_FUNCTION_POWER;
-			gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
-			default-state = "keep";
-			/* leds-gpio turns its LEDs off on shutdown, kexec included */
-			retain-state-shutdown;
-		};
-	};
-
-	/*
-	 * SARADC is 10 bit (0..1023, centre ~512). The factory driver doubled
-	 * the reading, so the stick travel is roughly 256..768. X and Y of the
-	 * left stick are inverted (min > max). Fine-tune per unit if needed.
-	 */
-	joystick: adc-joystick {
-		compatible = "adc-joystick";
-		io-channels = <&amux_adc 0>, <&amux_adc 1>,
-			      <&amux_adc 3>, <&amux_adc 2>;
-		poll-interval = <10>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		axis@0 {
-			reg = <0>;
-			linux,code = <ABS_X>;
-			abs-range = <768 256>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@1 {
-			reg = <1>;
-			linux,code = <ABS_Y>;
-			abs-range = <768 256>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@2 {
-			reg = <2>;
-			linux,code = <ABS_RX>;
-			abs-range = <256 768>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-
-		axis@3 {
-			reg = <3>;
-			linux,code = <ABS_RY>;
-			abs-range = <256 768>;
-			abs-fuzz = <32>;
-			abs-flat = <32>;
-		};
-	};
-
-	vibrator {
-		compatible = "pwm-vibrator";
-		pwms = <&pwm0 0 1000000 0>;
-		pwm-names = "enable";
 	};
 
 	/* ------------------------------------------------------------------ */

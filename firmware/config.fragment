@@ -21,7 +21,7 @@ CONFIG_LOG_BUF_SHIFT=16
 # U-Boot starts the uImage directly (no extlinux) and passes no bootargs,
 # so the command line is built in. A bootloader command line, if any,
 # replaces it (CMDLINE_FROM_BOOTLOADER is the default).
-CONFIG_CMDLINE="quiet loglevel=3 vt.global_cursor_default=0 maxcpus=1 console=ttyS5,1500000"
+CONFIG_CMDLINE="quiet loglevel=3 vt.global_cursor_default=0 maxcpus=1 console=ttyS5,1500000 r36s_joypad.sticks=0"
 CONFIG_PRINTK=y
 # timestamps in logs/system.log (where the time before init goes)
 CONFIG_PRINTK_TIME=y
@@ -122,7 +122,11 @@ CONFIG_LEDS_CLASS=y
 CONFIG_LEDS_GPIO=y
 CONFIG_LEDS_TRIGGERS=y
 
-# Input: gamepad (gpio-keys), volume (adc-keys on the SARADC), power key
+# Input: gamepad (r36s-joypad, built in by build.sh; buttons only, see
+# r36s_joypad.sticks=0 above), volume (adc-keys on the SARADC, gpio-keys on
+# the original and soysauce boards), power key. The gamepad node points at
+# the stick mux (io-channel-mux + gpio-mux): with their drivers it probes
+# as on Alpine, without waiting for suppliers that never come.
 CONFIG_INPUT=y
 CONFIG_INPUT_EVDEV=y
 CONFIG_INPUT_KEYBOARD=y
@@ -132,6 +136,9 @@ CONFIG_INPUT_MISC=y
 CONFIG_INPUT_RK805_PWRKEY=y
 CONFIG_IIO=y
 CONFIG_ROCKCHIP_SARADC=y
+CONFIG_MUX_CORE=y
+CONFIG_MUX_GPIO=y
+CONFIG_IIO_MUX=y
 
 # Charge screen: battery/charger status, ON_SOURCE read via /dev/i2c-0
 CONFIG_POWER_SUPPLY=y
