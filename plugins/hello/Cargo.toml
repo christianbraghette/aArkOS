@@ -1,0 +1,18 @@
+[package]
+name = "hello"
+description = "The example aArkOS plugin"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aarkos-plugin = { path = "../../src/plugin-sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

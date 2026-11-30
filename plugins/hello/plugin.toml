@@ -1,0 +1,6 @@
+# The example plugin (plugins/README.md)
+name = "hello"
+version = "0.1.0"
+description = "Says hello; an example"
+permissions = ["store"]
+slots = ["settings", "home"]

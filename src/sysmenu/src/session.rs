@@ -133,7 +133,13 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u3
                 return if in_game { After::MenuToggle } else { After::RetroArch };
             }
             Some(Act::Req(Request::CloseMenu)) => return After::Nothing,
-            Some(Act::Req(r)) => log::log(crate::STAGE, &format!("menu: request not handled: {r:?}")),
+            Some(Act::Req(r)) => {
+                // Run (a plugin starting a program) needs a launch contract
+                // of its own with the frontend: not there yet
+                log::log(crate::STAGE, &format!("menu: request not handled: {r:?}"));
+                ui.toast("Not possible from here yet", ui::theme::SUNSET);
+                dirty = true;
+            }
         }
     }
 }

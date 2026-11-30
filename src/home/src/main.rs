@@ -52,6 +52,7 @@ use ui::input::{self, Event, Input};
 use ui::kms::Output;
 use ui::log::log;
 use ui::pocket::page::{Key, Place, Ui};
+use ui::pocket::registry::Registry;
 use ui::pocket::parts::Status;
 use ui::pocket::sound::{Sound, Sounds};
 use ui::pocket::{self, paint};
@@ -103,7 +104,9 @@ fn install_signals() {
 
 /// The screens, back where Home was the last time
 fn start(cfg: Config, sounds: Sounds) -> (Rc<Shared>, Ui<HomeAction>) {
-    let sh = Rc::new(Shared { lib: Library::load(cfg), thumbs: RefCell::default() });
+    let reg = Registry::new();
+    plugins::register_all(&mut reg.borrow_mut());
+    let sh = Rc::new(Shared { lib: Library::load(cfg), thumbs: RefCell::default(), reg });
     let mut ui = Ui::new(Box::new(Main::new(sh.clone())), paint::background(), sounds);
     let saved: Vec<Place> = persist::load_positions(&sh.lib.cfg.state())
         .into_iter()
@@ -217,6 +220,14 @@ fn run() -> i32 {
                 let Some(key) = Key::from_code(k) else { continue };
                 let (redraw, act) = ui.key(key);
                 dirty |= redraw;
+                if let Some(HomeAction::Request(r)) = &act {
+                    // a plugin starting a program needs a launch contract
+                    // of its own with the frontend: not there yet
+                    log(STAGE, &format!("plugin request not handled: {r:?}"));
+                    ui.toast("Not possible from here yet", SUNSET);
+                    ui.play(Sound::Error);
+                    dirty = true;
+                }
                 if let Some(HomeAction::Launch(l)) = act {
                     match launch(&sh, &ui, &l) {
                         Ok(()) => {

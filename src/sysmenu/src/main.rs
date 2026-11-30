@@ -335,11 +335,13 @@ impl Sys {
     }
 }
 
-/// The registry of a session: the built-in Settings groups (plugins will
-/// be registered here too)
+/// The registry of a session: the built-in Settings groups and the plugins
+/// (EASYROMS/plugins). Dropped when the menus close: the plugins' modules
+/// with it.
 fn registry(store: &SharedStore, in_game: bool) -> Rc<RefCell<Registry>> {
     let reg = Registry::new();
     reg.borrow_mut().register(Box::new(settings_ui::SystemSettings::new(store.clone(), in_game)));
+    plugins::register_all(&mut reg.borrow_mut());
     reg
 }
 

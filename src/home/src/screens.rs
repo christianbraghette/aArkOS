@@ -22,15 +22,41 @@ use ui::pocket::art::Icon;
 use ui::pocket::look;
 use ui::pocket::page::{Art, Card, Control, Cursor, Info, Item, Key, Layout, Outcome, Page, Place, Response, Screen, Ui};
 use ui::pocket::parts::Side;
+use ui::pocket::registry::{slot, Event, Registry, Reply, Request, SlotScreen};
+use ui::theme::{GOLD, SUNSET};
 
 use crate::library;
 use crate::lists::{Action, Entry, Library, List, ListKey, Mark};
 use crate::persist::Launch;
 
 /// What Home's screens ask of the program
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum HomeAction {
     Launch(Launch),
+    /// a plugin's request
+    Request(Request),
+}
+
+impl From<Request> for HomeAction {
+    fn from(r: Request) -> HomeAction {
+        HomeAction::Request(r)
+    }
+}
+
+/// A plugin's answer as a screen's
+fn reply(reg: &Rc<RefCell<Registry>>, id: &str, r: Reply) -> Response<HomeAction> {
+    match r {
+        Reply::None | Reply::Close => Response::Redraw,
+        Reply::Refresh => Response::Redraw,
+        Reply::Toast(m) => Response::Toast(m, GOLD),
+        Reply::Error(m) => Response::Toast(m, SUNSET),
+        Reply::Open(spec) => {
+            let owner = id.split_once(':').map_or("", |(p, _)| p);
+            let s = SlotScreen::new(reg.clone(), &format!("{owner}/{}", spec.id), &spec.title, spec.layout);
+            Response::Push(Box::new(s))
+        }
+        Reply::Request(r) => Response::App(HomeAction::Request(r)),
+    }
 }
 
 /// Save state pictures, read once
@@ -53,6 +79,8 @@ impl Thumbs {
 pub struct Shared {
     pub lib: Library,
     pub thumbs: RefCell<Thumbs>,
+    /// the plugins (the "home" slot: after the systems on the home row)
+    pub reg: Rc<RefCell<Registry>>,
 }
 
 /// (icon, accent) of a list
@@ -98,6 +126,7 @@ impl Main {
                 let sub = if n == 1 { "1 GAME".to_string() } else { format!("{n} GAMES") };
                 Item::new(&i.to_string(), &e.label, Control::Open(None)).icon(icon).accent(accent).sub(&sub)
             })
+            .chain(Self::plugin_items(&sh))
             .collect();
         let mut page = Page::new(&list.title, Layout::Carousel { action: "OPEN".into() }, items);
         if !sh.lib.recents.is_empty() {
@@ -105,6 +134,25 @@ impl Main {
         }
         page = page.hint("FN", "Menu", Side::Centre).hint("A", "Open", Side::Right);
         Main { sh, list, page }
+    }
+
+    /// The plugins' entries (ids "<plugin>:<id>")
+    fn plugin_items(sh: &Shared) -> Vec<Item> {
+        let mut items = sh.reg.borrow_mut().items(slot::HOME);
+        for it in &mut items {
+            if it.accent.is_none() {
+                it.accent = Some(look::TOOLS.1);
+            }
+        }
+        items
+    }
+
+    /// Ask the plugins again (a Refresh)
+    fn refresh_plugins(&mut self) {
+        let n = self.list.entries.len();
+        self.page.items.truncate(n);
+        let more = Self::plugin_items(&self.sh);
+        self.page.items.extend(more);
     }
 }
 
@@ -117,6 +165,20 @@ impl Screen<HomeAction> for Main {
     }
 
     fn info(&mut self, sel: usize) -> Info {
+        if let Some(it) = self.page.items.get(sel).filter(|i| i.id.contains(':')) {
+            // a plugin's entry
+            let fallback = Info {
+                kicker: "PLUGIN".into(),
+                title: it.label.clone(),
+                body: it.help.clone().unwrap_or_default(),
+                art: it.icon.clone().map_or(Art::None, Art::Icon),
+                ..Info::default()
+            };
+            let id = it.id.clone();
+            let mut i = self.sh.reg.borrow_mut().info(slot::HOME, &id).unwrap_or(fallback);
+            i.accent = i.accent.or(self.page.items[sel].accent);
+            return i;
+        }
         let Some(e) = self.list.entries.get(sel) else {
             // nothing on the card
             return Info {
@@ -156,6 +218,13 @@ impl Screen<HomeAction> for Main {
 
     fn event(&mut self, o: Outcome, _: &Cursor) -> Response<HomeAction> {
         match o {
+            Outcome::Activate(id) if id.contains(':') => {
+                let r = self.sh.reg.borrow_mut().event(slot::HOME, &id, &Event::Activate);
+                if r == Reply::Refresh {
+                    self.refresh_plugins();
+                }
+                reply(&self.sh.reg, &id, r)
+            }
             Outcome::Activate(id) => {
                 let Some(e) = id.parse::<usize>().ok().and_then(|i| self.list.entries.get(i)) else {
                     return Response::None;
