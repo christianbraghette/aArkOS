@@ -51,7 +51,27 @@ RESULT=/boot/tweaks-result STATUS=/run/r36s/tweak-test LOG=/usr/libexec/r36s/log
 SECS=${TWEAK_TEST_SECS:-120}
 OUT=/run/r36s/tweak-test.out
 
-status() { echo "$*" > $STATUS.new && mv -f $STATUS.new $STATUS; }
+status() {
+	echo "$*" > $STATUS.new && mv -f $STATUS.new $STATUS
+	# each step in boot.log at once: a freeze shows where it stopped
+	case "$1" in step*) $LOG tweaks "step: ${1#step }"; sync ;; esac
+}
+# heartbeat_start <step>: every 10 s, how long the step has run and the
+# state of the logic rail, the SoC and the memory, synced to boot.log
+# (a freeze leaves the last one); heartbeat_stop ends it
+heartbeat_start() {
+	(
+		vl=$(grep -lx vdd_logic /sys/class/regulator/*/name 2>/dev/null | head -n 1)
+		t=0
+		while sleep 10; do
+			t=$((t + 10))
+			$LOG tweaks "$1: ${t} s, vdd_logic $(($(cat ${vl%/name}/microvolts 2>/dev/null || echo 0) / 1000)) mV, SoC $(($(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000)) C, memory $(mhz $(cat $DMC/cur_freq 2>/dev/null || echo 0)) MHz, CPU $(($(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
+			sync
+		done
+	) &
+	hb=$!
+}
+heartbeat_stop() { [ -n "$hb" ] && kill $hb 2>/dev/null; hb=""; }
 values() { tr '\n' ' ' < $1 | sed 's/ $//'; }
 
 # config_set <key> <value>: as the firmware's (CRLF, replace or add)
@@ -166,9 +186,11 @@ else
 fi
 if [ -z "$why" ]; then
 	status "step CPU, GPU and memory under load"
+	heartbeat_start "under load"
 	stress-ng --cpu 4 --cpu-method all --vm 1 --vm-bytes 128M --verify \
 		--timeout ${SECS}s --metrics-brief > $OUT.stress 2>&1
 	rc=$?
+	heartbeat_stop
 	[ $rc = 0 ] || why="CPU or memory errors (stress-ng exit $rc)"
 	# the CPU's work done (bogo ops: compare one top speed with another, a
 	# speed the PLL reports but the core does not run shows no gain)
@@ -186,8 +208,10 @@ fi
 
 if [ -z "$why" ]; then
 	status "step Memory test"
+	heartbeat_start "memory test"
 	memtester-static 96M 1 > $OUT.mem 2>&1
 	rc=$?
+	heartbeat_stop
 	[ $rc = 0 ] || why="memory errors (memtester exit $rc)"
 fi
 
@@ -218,8 +242,10 @@ if [ -z "$why" ] && [ -n "$DDR_TOP" ]; then
 	for p in $points; do
 		ddr_pin $p || { ddr_fail $p; break; }
 		$LOG tweaks "memory at $(mhz $p) MHz for $HOLD s"
+		sync
 		sleep $HOLD
 	done
+	[ -z "$why" ] && $LOG tweaks "memory: $FLIPS switches $(mhz $DDR_LO) <-> $(mhz $DDR_TOP) MHz" && sync
 	i=0
 	while [ -z "$why" ] && [ $i -lt $FLIPS ]; do
 		ddr_pin $DDR_LO || { ddr_fail $DDR_LO; break; }

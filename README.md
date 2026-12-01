@@ -2,12 +2,11 @@
 
 An operating system for the **R36S** retro handheld (Rockchip RK3326) built on
 **Alpine Linux** with the mainline kernel from Alpine's `linux-stable`
-package. Games run in **RetroArch** with the libretro cores packaged by Alpine,
-so the kernel, the cores and the rest of the system update with `apk`.
+package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 
 > **Status: alpha.** Builds are not compatible with each other: always flash
 > the full image or copy the whole update. Developed and tested on one clone
-> board ("type 1", panel 8: ST7703 640x480).
+> board tested (clone v12 (v1), panel 8: ST7703 640x480).
 
 ## Features
 
