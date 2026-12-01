@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Performance tweaks: the memory (DDR) speed, overclock included, and the
-//! undervolt of the CPU (vdd_arm) and of the logic rail (vdd_logic: GPU,
-//! memory controller, bus).
+//! Performance tweaks: the top speeds of the memory (DDR) and of the CPU,
+//! overclocks included, and the undervolt of the CPU (vdd_arm) and of the
+//! logic rail (vdd_logic: GPU, memory controller, bus).
 //!
-//! The values live in config.txt on the BOOT partition (ddr=, cpu_uv=,
-//! logic_uv=), where the firmware reads them (firmware/init): it lowers the
-//! voltages of the device tree before starting the system, and treats new
-//! values as a trial. Settings > Tweaks writes them and restarts; the
-//! frontend then runs the test (rootfs/tweak-test) and this screen shows
-//! it. The test keeps the values when it passes and puts the last good ones
-//! back when it fails; a freeze or a reset during it ends the same way at
-//! the next power on. The test screen's loop is in tweak_test.rs; its
+//! The values live in config.txt on the BOOT partition (ddr=, cpu_max=,
+//! cpu_uv=, logic_uv=), where the firmware reads them (firmware/init): it
+//! drops the CPU points above cpu_max and lowers the voltages of the device
+//! tree before starting the system, and treats new values as a trial.
+//! Settings > Tweaks writes them, says in tweaks-ask what to do with them
+//! ([`Ask`]) and restarts:
+//!   - Apply: kept once the system has started (the boot is the test);
+//!   - Apply and test: the frontend runs the test (rootfs/tweak-test) and
+//!     this screen shows it; kept when it passes;
+//!   - Test: the values in use, unchanged, through the same test.
+//! A failed test puts the last tested values back; a freeze or a reset
+//! before the end does the same at the next power on (after Apply: the
+//! values in use before). The test screen's loop is in tweak_test.rs; its
 //! picture: r36s-sysmenu --preview <ppm> tweaks.
 
 use std::io;
@@ -25,22 +30,29 @@ pub const CONFIG: &str = "/boot/config.txt";
 pub const TRIAL: &str = "/boot/tweaks-trial";
 /// one line: how the last trial ended
 pub const RESULT: &str = "/boot/tweaks-result";
+/// what the next power on does with the values (firmware/init): [`Ask`]
+pub const ASK: &str = "/boot/tweaks-ask";
 /// the test's progress (rootfs/tweak-test): "step <text>", "pass", "fail <why>"
 pub const STATUS: &str = "/run/r36s/tweak-test";
 
 /// DDR choices in MHz; 0: the loader's 333 MHz ("ddr=boot")
 pub const DDR: [u32; 6] = [0, 528, 666, 786, 924, 1032];
+/// CPU top speeds in MHz: 1512 the RK3326's rated maximum, above it
+/// overclocks (kernel/dts/rk3326-r36s-common.dtsi)
+pub const CPU: [u32; 3] = [1512, 1560, 1608];
 /// undervolt choices in mV
 pub const CPU_UV: [u32; 7] = [0, 25, 50, 75, 100, 125, 150];
 pub const LOGIC_UV: [u32; 5] = [0, 25, 50, 75, 100];
-/// about how long the test runs (stress 120 s, then the memory test)
-const TEST_SECS: u64 = 210;
+/// about how long the test runs (stress 120 s, the memory test, the
+/// memory's speed changes)
+const TEST_SECS: u64 = 280;
 /// the result stays on screen this long
 pub const RESULT_SECS: u64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tweaks {
     pub ddr: u32,
+    pub cpu_max: u32,
     pub cpu_uv: u32,
     pub logic_uv: u32,
 }
@@ -61,6 +73,7 @@ impl Tweaks {
         let num = |k: &str| get(k).and_then(|v| v.parse::<u32>().ok());
         Tweaks {
             ddr: num("ddr").filter(|d| DDR.contains(d)).unwrap_or(0),
+            cpu_max: num("cpu_max").filter(|c| CPU.contains(c)).unwrap_or(CPU[0]),
             cpu_uv: num("cpu_uv").unwrap_or(0).min(150),
             logic_uv: num("logic_uv").unwrap_or(0).min(100),
         }
@@ -70,16 +83,21 @@ impl Tweaks {
         Tweaks::parse(&std::fs::read_to_string(CONFIG).unwrap_or_default())
     }
 
-    fn pairs(&self) -> [(&'static str, String); 3] {
+    fn pairs(&self) -> [(&'static str, String); 4] {
         let ddr = if self.ddr == 0 { "boot".to_string() } else { self.ddr.to_string() };
-        [("ddr", ddr), ("cpu_uv", self.cpu_uv.to_string()), ("logic_uv", self.logic_uv.to_string())]
+        [
+            ("ddr", ddr),
+            ("cpu_max", self.cpu_max.to_string()),
+            ("cpu_uv", self.cpu_uv.to_string()),
+            ("logic_uv", self.logic_uv.to_string()),
+        ]
     }
 
     /// config.txt text with these values: each key's line replaced (with
     /// its own line ending), or added at the end
     pub fn apply_to(&self, text: &str) -> String {
         let mut out = String::new();
-        let mut done = [false; 3];
+        let mut done = [false; 4];
         let pairs = self.pairs();
         for line in text.split_inclusive('\n') {
             let body = line.trim_end_matches(['\n', '\r']);
@@ -116,11 +134,12 @@ impl Tweaks {
         Ok(())
     }
 
-    /// "RAM 924 MHz, CPU -50 mV, logic -25 mV" (undervolts only when set)
+    /// "RAM 924 MHz, CPU 1608 MHz -50 mV, logic -25 mV" (undervolts only
+    /// when set)
     pub fn describe(&self) -> String {
-        let mut s = format!("RAM {} MHz", if self.ddr == 0 { 333 } else { self.ddr });
+        let mut s = format!("RAM {} MHz, CPU {} MHz", if self.ddr == 0 { 333 } else { self.ddr }, self.cpu_max);
         if self.cpu_uv > 0 {
-            s += &format!(", CPU -{} mV", self.cpu_uv);
+            s += &format!(" -{} mV", self.cpu_uv);
         }
         if self.logic_uv > 0 {
             s += &format!(", logic -{} mV", self.logic_uv);
@@ -130,6 +149,23 @@ impl Tweaks {
         }
         s
     }
+}
+
+/// What the next power on does with the values in config.txt
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// keep them once the system has started (Apply)
+    Boot,
+    /// run the test on them (Apply and test, Test)
+    Test,
+}
+
+/// Tell the firmware (tweaks-ask, read and removed at the next power on)
+pub fn ask(a: Ask) -> io::Result<()> {
+    std::fs::write(ASK, if a == Ask::Boot { "boot\n" } else { "test\n" })?;
+    // SAFETY: plain sync(2): a restart follows
+    unsafe { libc::sync() };
+    Ok(())
 }
 
 /// How the last trial ended, for Settings
@@ -204,16 +240,25 @@ mod tests {
     fn parse_and_apply() {
         let text = "# ddr: comment ddr=1\r\nddr=786\r\npanel=auto\r\ncpu_uv=\r\n";
         let t = Tweaks::parse(text);
-        assert_eq!(t, Tweaks { ddr: 786, cpu_uv: 0, logic_uv: 0 });
-        let new = Tweaks { ddr: 924, cpu_uv: 50, logic_uv: 25 };
+        assert_eq!(t, Tweaks { ddr: 786, cpu_max: 1512, cpu_uv: 0, logic_uv: 0 });
+        let new = Tweaks { ddr: 924, cpu_max: 1608, cpu_uv: 50, logic_uv: 25 };
         let out = new.apply_to(text);
-        assert_eq!(out, "# ddr: comment ddr=1\r\nddr=924\r\npanel=auto\r\ncpu_uv=50\r\nlogic_uv=25\r\n");
+        assert_eq!(
+            out,
+            "# ddr: comment ddr=1\r\nddr=924\r\npanel=auto\r\ncpu_uv=50\r\ncpu_max=1608\r\nlogic_uv=25\r\n"
+        );
         assert_eq!(Tweaks::parse(&out), new);
         // LF file, no newline at the end
-        assert_eq!(new.apply_to("ddr=528"), "ddr=924\r\ncpu_uv=50\r\nlogic_uv=25\r\n");
-        assert_eq!(Tweaks { ddr: 0, ..new }.apply_to("ddr=528\n"), "ddr=boot\ncpu_uv=50\r\nlogic_uv=25\r\n");
+        assert_eq!(new.apply_to("ddr=528"), "ddr=924\r\ncpu_max=1608\r\ncpu_uv=50\r\nlogic_uv=25\r\n");
+        assert_eq!(
+            Tweaks { ddr: 0, ..new }.apply_to("ddr=528\n"),
+            "ddr=boot\ncpu_max=1608\r\ncpu_uv=50\r\nlogic_uv=25\r\n"
+        );
         // unknown speeds and missing lines
-        assert_eq!(Tweaks::parse("ddr=boot\nddr=999"), Tweaks { ddr: 0, cpu_uv: 0, logic_uv: 0 });
+        assert_eq!(
+            Tweaks::parse("ddr=boot\nddr=999\ncpu_max=2000"),
+            Tweaks { ddr: 0, cpu_max: 1512, cpu_uv: 0, logic_uv: 0 }
+        );
     }
 
     #[test]
@@ -226,8 +271,11 @@ mod tests {
 
     #[test]
     fn describe() {
-        let t = Tweaks { ddr: 924, cpu_uv: 50, logic_uv: 0 };
-        assert_eq!(t.describe(), "RAM 924 MHz, CPU -50 mV");
-        assert_eq!(Tweaks { ddr: 0, cpu_uv: 0, logic_uv: 0 }.describe(), "RAM 333 MHz, no undervolt");
+        let t = Tweaks { ddr: 924, cpu_max: 1608, cpu_uv: 50, logic_uv: 0 };
+        assert_eq!(t.describe(), "RAM 924 MHz, CPU 1608 MHz -50 mV");
+        assert_eq!(
+            Tweaks { ddr: 0, cpu_max: 1512, cpu_uv: 0, logic_uv: 0 }.describe(),
+            "RAM 333 MHz, CPU 1512 MHz, no undervolt"
+        );
     }
 }

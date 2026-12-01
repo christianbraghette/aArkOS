@@ -682,7 +682,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
                 Some(2) => tweaks::Status::Fail("memory errors".into()),
                 _ => tweaks::Status::Step("Memory and CPU load".into()),
             };
-            let trial = tweaks::Tweaks { ddr: 924, cpu_uv: 50, logic_uv: 0 }.describe();
+            let trial = tweaks::Tweaks { ddr: 924, cpu_max: 1608, cpu_uv: 50, logic_uv: 0 }.describe();
             let mut l = ui::pocket::canvas();
             tweaks::draw(&mut l, &paint::veiled_frame(&screen, session::VEIL_GAME as i32), &trial, &st, 75);
             paint::present(&l, &mut c);

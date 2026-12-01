@@ -81,7 +81,16 @@
 /*
  * Above mainline's 1296 MHz: 1416 and 1512 MHz, the RK3326's rated maximum,
  * at 1.35 V as in the factory device tree and Rockchip's own kernel. They
- * need vdd_logic at least 1.1 V meanwhile (&px30_bus below).
+ * need vdd_logic at least 1.1 V meanwhile (&px30_bus below: 1560 and 1608
+ * MHz, above its table, get its highest point's).
+ *
+ * Overclock, config.txt cpu_max=1560/1608 (Settings > Tweaks, tested before
+ * it is kept): disabled here, the firmware enables the points up to cpu_max
+ * (firmware/init cpu_dtb). Mainline's clk-px30 has both rates in its PLL
+ * and CPU clock tables. 1.375 V and 1.4 V, Rockchip's absolute maximum for
+ * the RK3326's vdd_arm (teacupx/overclock-r36s, docs/OVERCLOCK.md); the
+ * community's kernels stop at 1512, so nobody has shown these to run, nor
+ * to run faster: tweak-test logs the CPU's bogo ops at each top speed.
  */
 &cpu0_opp_table {
 	opp-1416000000 {
@@ -94,6 +103,20 @@
 		opp-hz = /bits/ 64 <1512000000>;
 		opp-microvolt = <1350000 1350000 1350000>;
 		clock-latency-ns = <40000>;
+	};
+
+	opp-1560000000 {
+		opp-hz = /bits/ 64 <1560000000>;
+		opp-microvolt = <1375000 1375000 1375000>;
+		clock-latency-ns = <40000>;
+		status = "disabled";
+	};
+
+	opp-1608000000 {
+		opp-hz = /bits/ 64 <1608000000>;
+		opp-microvolt = <1400000 1400000 1400000>;
+		clock-latency-ns = <40000>;
+		status = "disabled";
 	};
 };
 

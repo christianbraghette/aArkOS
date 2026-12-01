@@ -1,10 +1,17 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# aArkOS: the test of new performance tweaks (config.txt ddr=, cpu_uv=,
-# logic_uv=; Settings > Tweaks). The firmware booted them as a trial
-# (firmware/init: BOOT:tweaks-trial, r36s.tweak_trial on the command line);
-# the frontend runs this before Home, outside tty1 (the system menu pauses
-# tty1 while it shows the test: src/sysmenu/src/tweak_test.rs).
+# aArkOS: the test of new performance tweaks (config.txt ddr=, cpu_max=,
+# cpu_uv=, logic_uv=; Settings > Tweaks). The firmware booted them as a
+# trial (firmware/init: BOOT:tweaks-trial, r36s.tweak_trial=boot|test on
+# the command line); the frontend runs this before Home with the trial's
+# kind, outside tty1 (the system menu pauses tty1 while it shows the test:
+# src/sysmenu/src/tweak_test.rs).
+#
+#   tweak-test boot   (Settings > Apply) the system started: the values are
+#                     the ones in use (BOOT:tweaks-boot), untested
+#   tweak-test test   (Apply and test, Test) the test below
+#
+# First of all, cpu_max= must have taken too: the CPU's top speed that.
 #
 #   1. CPU, GPU and memory under load at once, the results checked:
 #      stress-ng (all CPU methods on 4 cores and a 128 MB memory stressor,
@@ -31,13 +38,15 @@
 # Under the Performance profile whatever the saved one (r36s-settings
 # apply): the CPU and the memory at their top speeds, those being tried.
 # The saved profile comes back at the end.
-# Passed: the values are the good ones (BOOT:tweaks-good), the trial file
-# goes. Failed: the good values back in config.txt; the system menu shows
+# Passed: the values are the good ones (BOOT:tweaks-good and tweaks-boot),
+# the trial file goes. Failed: the good values back in config.txt (each
+# key; one tweaks-good lacks, empty: its default); the system menu shows
 # it and restarts. A freeze ends the same way at the next power on (the
 # firmware finds the trial file). Progress for the screen in
 # /run/r36s/tweak-test: "step <text>", then "pass" or "fail <why>"; the
 # result line for Settings in BOOT:tweaks-result.
 B=/boot CONFIG=/boot/config.txt TRIAL=/boot/tweaks-trial GOOD=/boot/tweaks-good
+BOOT=/boot/tweaks-boot MODE=/boot/tweaks-mode KEYS="ddr cpu_max cpu_uv logic_uv"
 RESULT=/boot/tweaks-result STATUS=/run/r36s/tweak-test LOG=/usr/libexec/r36s/log
 SECS=${TWEAK_TEST_SECS:-120}
 OUT=/run/r36s/tweak-test.out
@@ -52,6 +61,11 @@ config_set() {
 		line !~ /^[ \t]*#/ && key == k && !done { print k "=" v "\r"; done = 1; next }
 		{ print }
 		END { if (!done) print k "=" v "\r" }' $CONFIG > $CONFIG.new && mv -f $CONFIG.new $CONFIG
+}
+
+# tweaks_restore <file>: every tweak key as in the file, as the firmware's
+tweaks_restore() {
+	for k in $KEYS; do config_set $k "$(sed -n "s/^$k=//p" $1 2>/dev/null | tail -n 1)"; done
 }
 
 DMC=/sys/class/devfreq/dmc
@@ -83,6 +97,15 @@ ddr_fail() {
 [ -f $TRIAL ] || exit 0
 mkdir -p /run/r36s
 trial=$(values $TRIAL)
+# Apply: started, so kept (untested)
+if [ "$1" = boot ]; then
+	cp $TRIAL $BOOT
+	rm -f $TRIAL $MODE
+	echo "applied: $trial (started fine; not tested)" > $RESULT
+	sync
+	$LOG tweaks "applied: $trial: the system started, kept (not tested)"
+	exit 0
+fi
 $LOG tweaks "test of $trial: started"
 status "step Starting"
 r36s-settings apply performance || $LOG tweaks "cannot set the Performance profile for the test"
@@ -111,6 +134,13 @@ case "$ddr" in
 		$LOG tweaks "memory at $ddr MHz without scaling (no dmc devfreq device): speed changes not tested"
 	fi ;;
 esac
+# cpu_max= took (firmware/init enables the CPU points up to it)
+cpu=$(sed -n 's/^cpu_max=//p' $TRIAL | tr -d '\r')
+case "$cpu" in 1560|1608) ;; *) cpu=1512 ;; esac
+top=/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq
+if [ -z "$why" ] && [ -r $top ] && [ $(($(cat $top) / 1000)) != $cpu ]; then
+	why="CPU top speed $(($(cat $top) / 1000)) MHz, not cpu_max=$cpu"
+fi
 [ -n "$why" ] && $LOG tweaks "$why"
 rm -f $OUT.*
 faults() { dmesg | grep -ciE 'panfrost.*(fault|timeout|reset)'; }
@@ -140,6 +170,9 @@ if [ -z "$why" ]; then
 		--timeout ${SECS}s --metrics-brief > $OUT.stress 2>&1
 	rc=$?
 	[ $rc = 0 ] || why="CPU or memory errors (stress-ng exit $rc)"
+	# the CPU's work done (bogo ops: compare one top speed with another, a
+	# speed the PLL reports but the core does not run shows no gain)
+	$LOG tweaks "stress-ng at $(($(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz: $(grep -E '\] +cpu ' $OUT.stress | sed 's/.*\] *//' | tr -s ' ')"
 	if kill -0 $gpu 2>/dev/null; then
 		kill $gpu
 		wait $gpu 2>/dev/null
@@ -209,21 +242,17 @@ fi
 r36s-settings apply || $LOG tweaks "cannot put the saved profile back"
 if [ -z "$why" ]; then
 	cp $TRIAL $GOOD
-	rm -f $TRIAL
+	cp $TRIAL $BOOT
+	rm -f $TRIAL $MODE
 	echo "passed: $trial" > $RESULT
 	sync
 	$LOG tweaks "test of $trial: passed, kept"
 	status pass
 else
-	if [ -f $GOOD ]; then
-		good=$(values $GOOD)
-		while IFS='=' read -r k v; do config_set "$k" "$v"; done < $GOOD
-	else
-		good="no undervolt"
-		config_set cpu_uv 0
-		config_set logic_uv 0
-	fi
-	rm -f $TRIAL
+	good=$(values $GOOD 2>/dev/null)
+	tweaks_restore $GOOD
+	cp $GOOD $BOOT 2>/dev/null
+	rm -f $TRIAL $MODE
 	echo "failed: $trial ($why)" > $RESULT
 	sync
 	$LOG tweaks "test of $trial: FAILED ($why), back to $good"

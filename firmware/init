@@ -246,8 +246,9 @@ load_next() {
 	# kernel/modules/px30-ddr.c); anything else or no line, 333
 	v=$(config_get ddr)
 	case "$v" in 528|666|786|924|1032) append="$append r36s.ddr=$v" ;; esac
-	# the system runs the test of the trial (rootfs/frontend, tweak-test)
-	[ $TWEAK_ON = yes ] && append="$append r36s.tweak_trial"
+	# the system confirms the trial once started, or runs its test
+	# (rootfs/frontend, tweak-test): r36s.tweak_trial=boot|test
+	[ $TWEAK_ON != no ] && append="$append r36s.tweak_trial=$TWEAK_ON"
 	# config.txt bus_high_uv=<uV> (temporary, for the step test of
 	# kernel/modules/px30-bus.c): vdd_logic's floor at 1416/1512 MHz
 	v=$(config_get bus_high_uv); case "$v" in [0-9]*) append="$append px30_bus.high_uv=$v" ;; esac
@@ -262,6 +263,11 @@ load_next() {
 		cp "$B$fdt" /next.dtb
 	fi
 	if [ -f /next.dtb ]; then
+		# config.txt cpu_max=1512 (1560/1608: overclock): the CPU's top
+		# speed; anything else or no line, 1512
+		v=$(config_get cpu_max)
+		case "$v" in 1560|1608) ;; *) v=1512 ;; esac
+		cpu_dtb /next.dtb $v
 		# config.txt cpu_uv= / logic_uv=: undervolt in mV (0-150 / 0-100)
 		cuv=$(config_get cpu_uv) luv=$(config_get logic_uv)
 		case "$cuv" in [0-9]|[0-9][0-9]|1[0-4][0-9]|150) ;; *) cuv=0 ;; esac
@@ -512,20 +518,34 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 }
 
 # --------------------------------------------------------------------------
-# Performance tweaks (config.txt ddr=, cpu_uv=, logic_uv=; set by Settings >
-# Tweaks). New values are a trial: the system tests them right after
-# booting (rootfs/tweak-test) and keeps them only when the test passes. If
-# the device freezes, is reset by the watchdog or powered off before that,
-# the next power on finds the trial file still there and puts the last good
-# values back.
-#   tweaks-good    "key=value" lines: the values that passed (or the first
-#                  ones seen)
-#   tweaks-trial   the values being tried; gone once the test passed
+# Performance tweaks (config.txt ddr=, cpu_max=, cpu_uv=, logic_uv=; set by
+# Settings > Tweaks). Values other than those in use are a trial, and so
+# are the ones in use when Settings asks for a test. A trial is one of:
+#   boot  (Settings > Apply): kept once the system has started (the
+#         frontend confirms it); a freeze before that puts the values in
+#         use before back
+#   test  (Apply and test, Test, or config.txt edited by hand): the system
+#         tests them right after booting (rootfs/tweak-test) and keeps them
+#         only when the test passes; a failure, or a freeze before the end,
+#         puts the last tested values back
+# A freeze, a reset by the watchdog or a power off during a trial leaves its
+# file: the next power on finds it and reverts.
+#   tweaks-good    "key=value" lines: the values that passed the test (or
+#                  the first ones seen)
+#   tweaks-boot    the values in use, known to start (Apply keeps untested
+#                  ones here)
+#   tweaks-trial   the values being tried; gone once confirmed
+#   tweaks-mode    the trial's kind: boot or test
+#   tweaks-ask     from Settings, for the next power on: boot or test
 #   tweaks-result  one line for Settings: how the last trial ended
-TWEAK_KEYS="ddr cpu_uv logic_uv"
-TWEAK_GOOD=$B/tweaks-good TWEAK_TRIAL=$B/tweaks-trial TWEAK_RESULT=$B/tweaks-result
+TWEAK_KEYS="ddr cpu_max cpu_uv logic_uv"
+TWEAK_GOOD=$B/tweaks-good TWEAK_BOOT=$B/tweaks-boot TWEAK_TRIAL=$B/tweaks-trial
+TWEAK_MODE=$B/tweaks-mode TWEAK_ASK=$B/tweaks-ask TWEAK_RESULT=$B/tweaks-result
 TWEAK_ON=no
 tweaks_now() { for k in $TWEAK_KEYS; do echo "$k=$(config_get $k)"; done; }
+# tweaks_of <file>: its values as tweaks_now prints them (a key it lacks:
+# empty, the default), so that files of other versions compare
+tweaks_of() { for k in $TWEAK_KEYS; do echo "$k=$(sed -n "s/^$k=//p" $1 2>/dev/null | tail -n 1)"; done; }
 # Once per power on: load_next runs again after a menu cancelled the
 # preload, and must not take its own trial file for an unconfirmed one
 tweaks_check() {
@@ -537,24 +557,52 @@ tweaks_check() {
 	echo $TWEAK_ON > /tmp/tweaks.on
 }
 tweaks_check_once() {
+	local ask mode back what
+	[ -f $TWEAK_GOOD ] || tweaks_now > $TWEAK_GOOD
+	[ -f $TWEAK_BOOT ] || tweaks_now > $TWEAK_BOOT
+	ask=$(cat $TWEAK_ASK 2>/dev/null)
+	rm -f $TWEAK_ASK
 	if [ -f $TWEAK_TRIAL ]; then
-		log "tweaks: trial not confirmed ($(tr '\n' ' ' < $TWEAK_TRIAL)), back to: $(tr '\n' ' ' < $TWEAK_GOOD 2>/dev/null)"
-		if [ -f $TWEAK_GOOD ]; then
-			while IFS='=' read -r k v; do config_set "$k" "$v"; done < $TWEAK_GOOD
+		mode=$(cat $TWEAK_MODE 2>/dev/null)
+		if [ "$mode" = boot ]; then
+			back=$TWEAK_BOOT what="the system started"
 		else
-			config_set cpu_uv 0; config_set logic_uv 0
+			back=$TWEAK_GOOD what="the test ended"
 		fi
-		echo "reverted: $(tr '\n' ' ' < $TWEAK_TRIAL)(the device stopped before the test ended)" > $TWEAK_RESULT
-		rm -f $TWEAK_TRIAL; sync
+		log "tweaks: $mode trial not confirmed ($(tr '\n' ' ' < $TWEAK_TRIAL)), back to: $(tr '\n' ' ' < $back)"
+		tweaks_restore $back
+		[ $back = $TWEAK_BOOT ] || cp $TWEAK_GOOD $TWEAK_BOOT
+		echo "reverted: $(tr '\n' ' ' < $TWEAK_TRIAL)(the device stopped before $what)" > $TWEAK_RESULT
+		rm -f $TWEAK_TRIAL $TWEAK_MODE; sync
 		return
 	fi
-	if [ ! -f $TWEAK_GOOD ]; then
-		tweaks_now > $TWEAK_GOOD; sync
-	elif [ "$(tweaks_now)" != "$(cat $TWEAK_GOOD)" ]; then
-		tweaks_now > $TWEAK_TRIAL; sync
-		log "tweaks: trying $(tr '\n' ' ' < $TWEAK_TRIAL)"
-		TWEAK_ON=yes
+	if [ "$(tweaks_now)" != "$(tweaks_of $TWEAK_BOOT)" ] || [ "$ask" = test ]; then
+		mode=test
+		[ "$ask" = boot ] && mode=boot
+		tweaks_now > $TWEAK_TRIAL
+		echo $mode > $TWEAK_MODE
+		log "tweaks: $mode trial of $(tr '\n' ' ' < $TWEAK_TRIAL)"
+		TWEAK_ON=$mode
 	fi
+	sync
+}
+
+# tweaks_restore <file>: every tweak key as in the file; a key it lacks
+# empty (the default)
+tweaks_restore() {
+	for k in $TWEAK_KEYS; do config_set $k "$(sed -n "s/^$k=//p" $1 | tail -n 1)"; done
+}
+
+# cpu_dtb <dtb> <MHz>: the CPU points up to that speed enabled (the
+# overclock ones are disabled in the device tree: without this, 1512 MHz)
+cpu_dtb() {
+	local path n
+	path=$(fdtget -t s $1 /__symbols__ cpu0_opp_table 2>/dev/null) || { log "tweaks: no cpu0_opp_table in the device tree"; return; }
+	for n in $(fdtget -l $1 $path); do
+		[ "$(fdtget -t s $1 $path/$n status 2>/dev/null)" = disabled ] || continue
+		[ "${n#opp-}" -le $(($2 * 1000000)) ] 2>/dev/null && fdtput -t s $1 $path/$n status okay
+	done
+	log "tweaks: CPU up to $2 MHz"
 }
 
 # tweak_dtb <dtb> <cpu mV> <logic mV>: every point of the CPU table

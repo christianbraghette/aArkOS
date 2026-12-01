@@ -374,7 +374,8 @@
 			vdd_arm: DCDC_REG2 {
 				regulator-name = "vdd_arm";
 				regulator-min-microvolt = <950000>;
-				regulator-max-microvolt = <1350000>;
+				/* 1.4 V: the CPU overclock (rk3326-r36s-common.dtsi) */
+				regulator-max-microvolt = <1400000>;
 				regulator-ramp-delay = <6001>;
 				regulator-always-on;
 				regulator-boot-on;

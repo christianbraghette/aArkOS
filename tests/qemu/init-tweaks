@@ -10,8 +10,15 @@
 #
 # Checks:
 #   settings: Settings > Tweaks, RAM top speed RIGHT (786 -> 924 MHz OC),
-#     Apply and test A, A -> config.txt ddr=924, cpu_uv=0, logic_uv=0, its
-#     other lines kept; the daemon runs reboot
+#     Apply and test A, A -> config.txt ddr=924, cpu_max=1512, cpu_uv=0,
+#     logic_uv=0, its other lines kept, tweaks-ask "test"; the daemon runs
+#     reboot
+#   apply: CPU top speed RIGHT (1512 -> 1560 MHz OC), Apply A, A ->
+#     config.txt cpu_max=1560, tweaks-ask "boot", reboot
+#   testonly: Test A, A -> config.txt untouched, tweaks-ask "test", reboot
+#   boot: a trial of the kind boot (Apply): tweak-test boot keeps it at
+#     once (tweaks-boot = the trial, tweaks-trial and tweaks-mode gone,
+#     tweaks-result "applied"), no test screen, no stress-ng
 #   pass: a trial (tweaks-trial ddr=boot cpu_uv=50, tweaks-good ddr=boot:
 #     no px30-ddr here, so a ddr= of a speed would fail the test),
 #     tweak-test with the stubs passing: the test screen opens (app
@@ -29,7 +36,12 @@
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
 GO_TWEAKS="$DOWN"                   # Settings (tiles, 3 a row): from Display
-GO_APPLY="$DOWN $DOWN $DOWN"        # Tweaks: from RAM top speed
+# Tweaks, from RAM top speed: CPU top speed, CPU undervolt, Logic
+# undervolt, Apply, Apply and test, Test
+GO_CPU="$DOWN"
+GO_APPLY="$DOWN $DOWN $DOWN $DOWN"
+GO_APPLY_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN"
+GO_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN"
 
 setup
 # stubs, first in PATH (/usr/sbin, /usr/bin); never write through a link
@@ -77,13 +89,14 @@ if sysmenu_cmd settings; then
 	if expect_menu "settings: Settings opens" $APP; then
 		keys $GO_TWEAKS $A; sleep 1.5
 		keys $RIGHT; sleep 0.5                  # RAM top speed 786 -> 924
-		keys $GO_APPLY $A; sleep 1              # Apply and test: asks again
+		keys $GO_APPLY_TEST $A; sleep 1         # Apply and test: asks again
 		grab settings
 		keys $A
 		wait_for '[ -s /tmp/reboot ]' 8
 		check "settings: config.txt ddr=924" 'cfg ddr=924'
-		check "settings: config.txt cpu_uv=0, logic_uv=0" 'cfg cpu_uv=0 && cfg logic_uv=0'
+		check "settings: config.txt cpu_max=1512, cpu_uv=0, logic_uv=0" 'cfg cpu_max=1512 && cfg cpu_uv=0 && cfg logic_uv=0'
 		check "settings: config.txt keeps its other lines" 'cfg panel=auto'
+		check "settings: tweaks-ask test" 'grep -qx test /boot/tweaks-ask'
 		check "settings: the daemon restarts (reboot)" '[ -s /tmp/reboot ]'
 	fi
 fi
@@ -92,11 +105,57 @@ fi
 restart() {
 	kill $SYSMENU
 	wait_for '! alive $SYSMENU' 5 || kill -9 $SYSMENU
-	rm -f /run/r36s/going-down /tmp/reboot /tmp/stress /tmp/glmark2 /tmp/glmark2-rc /run/r36s/tweak-test
+	rm -f /run/r36s/going-down /tmp/reboot /tmp/stress /tmp/glmark2 /tmp/glmark2-rc /run/r36s/tweak-test /boot/tweaks-ask
 	kill -CONT $APP
 	: > /tmp/syslog
 	start_sysmenu
 }
+
+# --- Settings > Tweaks: CPU 1560 MHz, Apply (no test)
+restart
+if sysmenu_cmd settings; then
+	sleep 1.5
+	if expect_menu "apply: Settings opens" $APP; then
+		keys $GO_TWEAKS $A; sleep 1.5
+		keys $GO_CPU $RIGHT; sleep 0.5          # CPU top speed 1512 -> 1560
+		keys $GO_APPLY $A; sleep 1              # Apply: asks again
+		keys $A
+		wait_for '[ -s /tmp/reboot ]' 8
+		check "apply: config.txt cpu_max=1560" 'cfg cpu_max=1560'
+		check "apply: tweaks-ask boot" 'grep -qx boot /boot/tweaks-ask'
+		check "apply: the daemon restarts (reboot)" '[ -s /tmp/reboot ]'
+	fi
+fi
+
+# --- Settings > Tweaks: Test (the values in use)
+restart
+cp /boot/config.txt /tmp/config.before
+if sysmenu_cmd settings; then
+	sleep 1.5
+	if expect_menu "testonly: Settings opens" $APP; then
+		keys $GO_TWEAKS $A; sleep 1.5
+		keys $GO_TEST $A; sleep 1               # Test: asks again
+		keys $A
+		wait_for '[ -s /tmp/reboot ]' 8
+		check "testonly: config.txt untouched" 'cmp -s /boot/config.txt /tmp/config.before'
+		check "testonly: tweaks-ask test" 'grep -qx test /boot/tweaks-ask'
+		check "testonly: the daemon restarts (reboot)" '[ -s /tmp/reboot ]'
+	fi
+fi
+
+# --- a trial of the kind boot (Apply): kept once started
+restart
+printf 'ddr=boot\ncpu_max=1512\ncpu_uv=0\nlogic_uv=0\n' > /boot/tweaks-good
+cp /boot/tweaks-good /boot/tweaks-boot
+printf 'ddr=boot\ncpu_max=1512\ncpu_uv=25\nlogic_uv=0\n' > /boot/tweaks-trial
+echo boot > /boot/tweaks-mode
+rm -f /boot/tweaks-result
+/usr/libexec/r36s/tweak-test boot > /tmp/tweak-test.log 2>&1
+check "boot: tweaks-boot is the trial" 'grep -qx cpu_uv=25 /boot/tweaks-boot'
+check "boot: tweaks-good unchanged" 'grep -qx cpu_uv=0 /boot/tweaks-good'
+check "boot: tweaks-trial and tweaks-mode gone" '[ ! -f /boot/tweaks-trial ] && [ ! -f /boot/tweaks-mode ]'
+check "boot: tweaks-result says applied" 'grep -q "^applied: " /boot/tweaks-result'
+check "boot: no stress-ng, no test screen" '[ ! -s /tmp/stress ] && ! paused $APP'
 # trial <stress-ng exit code> [glmark2 exit code] [ddr]: a trial of
 # cpu_uv=50 (and ddr, default boot: unchanged) and its test
 trial() {
@@ -104,9 +163,10 @@ trial() {
 	[ -n "$2" ] && echo "$2" > /tmp/glmark2-rc
 	printf 'ddr=boot\ncpu_uv=0\nlogic_uv=0\n' > /boot/tweaks-good
 	printf 'ddr=%s\ncpu_uv=50\nlogic_uv=0\n' ${3:-boot} > /boot/tweaks-trial
+	echo test > /boot/tweaks-mode
 	printf 'panel=auto\r\nddr=%s\r\ncpu_uv=50\r\nlogic_uv=0\r\n' ${3:-boot} > /boot/config.txt
 	cp /boot/config.txt /tmp/config.trial
-	setsid /usr/libexec/r36s/tweak-test > /tmp/tweak-test.log 2>&1 &
+	setsid /usr/libexec/r36s/tweak-test test > /tmp/tweak-test.log 2>&1 &
 	TT=$!
 	sleep 2
 }
@@ -122,6 +182,7 @@ check "pass: status pass" '[ "$(cat /run/r36s/tweak-test)" = pass ]'
 sleep 1 # the screen redraws every 0.5 s
 grab pass
 check "pass: tweaks-good is the trial" 'grep -qx ddr=boot /boot/tweaks-good && grep -qx cpu_uv=50 /boot/tweaks-good'
+check "pass: tweaks-boot is the trial too" 'grep -qx cpu_uv=50 /boot/tweaks-boot'
 check "pass: tweaks-trial gone" '[ ! -f /boot/tweaks-trial ]'
 check "pass: tweaks-result says passed" 'grep -q "^passed: ddr=boot" /boot/tweaks-result'
 check "pass: config.txt untouched" 'cmp -s /boot/config.txt /tmp/config.trial'
@@ -142,6 +203,7 @@ sleep 1 # the screen redraws every 0.5 s
 grab fail
 check "fail: no memtester after the failed stress" '! grep -q ^memtester /tmp/stress'
 check "fail: config.txt back to the good values" 'cfg ddr=boot && cfg cpu_uv=0 && cfg logic_uv=0'
+check "fail: tweaks-boot is the good values" 'grep -qx cpu_uv=0 /boot/tweaks-boot'
 check "fail: config.txt keeps its other lines" 'cfg panel=auto'
 check "fail: tweaks-trial gone" '[ ! -f /boot/tweaks-trial ]'
 check "fail: tweaks-result says failed" 'grep -q "^failed: ddr=boot" /boot/tweaks-result'
