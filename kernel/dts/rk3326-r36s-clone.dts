@@ -684,6 +684,8 @@
 	cap-sd-highspeed;
 	card-detect-delay = <200>;
 	cd-gpios = <&gpio0 RK_PA2 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&sdio_bus4 &sdio_cmd &sdio_clk &sdio_det>;
+	pinctrl-1 = <&sdio_idle &sdio_det>;
 	max-frequency = <100000000>;
 	sd-uhs-sdr12;
 	sd-uhs-sdr25;
@@ -738,6 +740,18 @@
 };
 
 &pinctrl {
+	sdio {
+		/*
+		 * TF2 card detect with its pull-up, as dArkOS's clone trees
+		 * (sdio-det-gpio0-a2): without it the pin reads low with the
+		 * slot empty, "card present", and the slot is probed in vain
+		 * at every boot and resume.
+		 */
+		sdio_det: sdio-det {
+			rockchip,pins = <0 RK_PA2 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
 	btns {
 		btn_pins: btn-pins {
 			rockchip,pins =
