@@ -50,7 +50,6 @@ so the kernel, the cores and the rest of the system update with `apk`.
 | `tools/` | build helpers: splash, panel overlay import |
 | `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
-| `reference/` | reference device trees: the factory DTS (`original.dts`, the authoritative hardware description), earlier hand-made trees |
 | `docs/` | plans and notes |
 | `out/` | build output (not in git) |
 
@@ -111,7 +110,6 @@ stated in their `SPDX-License-Identifier` header or below:
 | `kernel/dts/rk3326-r36s-*.dts*`, `kernel/dts/variants/` | GPL-2.0+ OR MIT | written for aArkOS from the factory device trees and Arch R's mainline trees, structure following mainline RK3326 trees |
 | `kernel/dts/overlays/*.dtso` | GPL-2.0+ OR MIT | generated with ArchR's panel converter from vendor device trees |
 | `bootloader/` | GPL-2.0+ (U-Boot) | U-Boot device trees and patches; `0001-*.patch` by Danil Zagoskin, recipe as in ArchR |
-| `reference/` | vendor (decompiled DTBs; the Rockchip BSP trees they come from are GPL-2.0) | factory device tree and earlier trees, kept for reference only, not used by the build |
 
 The kernel module is built as a separate module for the Linux kernel (GPL-2.0)
 and is not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
@@ -125,5 +123,4 @@ aArkOS learned a lot from [ArchR](https://github.com/archr-linux/Arch-R),
 [ROCKNIX](https://github.com/ROCKNIX/distribution) and
 [dArkOS](https://github.com/christianhaitian/dArkOS), and it stands on
 [Alpine Linux](https://alpinelinux.org), [U-Boot](https://u-boot.org),
-[RetroArch and libretro](https://www.libretro.com). Home takes
-ideas, but no code, from MinUI.
+[RetroArch and libretro](https://www.libretro.com).

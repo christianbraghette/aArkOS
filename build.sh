@@ -705,6 +705,20 @@ stage_modules() {
 		curl -fsSL "$B/drivers/gpu/drm/rockchip/$f?h=$TAG" -o "$M/rockchipdrm/$f"
 	done
 	patch -d "$M/rockchipdrm" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-vop-vfp.patch"
+	# The MMC core with the SD card power fixes and the slots that share
+	# their I/O regulator (see the patch), replacing Alpine's below. Only
+	# mmc_core itself: Alpine's mmc_block, pwrseq_* and sdio_uart stay.
+	mkdir -p "$M/mmc_core"
+	for f in Makefile bus.c bus.h card.h core.c core.h crypto.c crypto.h \
+		debugfs.c host.c host.h mmc.c mmc_ops.c mmc_ops.h pwrseq.c pwrseq.h \
+		quirks.h regulator.c sd.c sd.h sd_ops.c sd_ops.h sd_uhs2.c sdio.c \
+		sdio_bus.c sdio_bus.h sdio_cis.c sdio_cis.h sdio_io.c sdio_irq.c \
+		sdio_ops.c sdio_ops.h slot-gpio.c slot-gpio.h; do
+		curl -fsSL "$B/drivers/mmc/core/$f?h=$TAG" -o "$M/mmc_core/$f"
+	done
+	patch -d "$M/mmc_core" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/mmc_core.patch"
+	sed -i -E '/^obj-\$\(CONFIG_(PWRSEQ_|MMC_BLOCK|MMC_TEST|SDIO_UART)/d; /^mmc_block-objs/d' \
+		"$M/mmc_core/Makefile"
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -717,7 +731,8 @@ stage_modules() {
 		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
 			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
 			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko* \
-			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko*
+			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
+			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"

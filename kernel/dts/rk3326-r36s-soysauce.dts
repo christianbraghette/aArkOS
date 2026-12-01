@@ -486,7 +486,11 @@
 				};
 			};
 
-			/* TF1 + TF2 I/O voltage (Arch R: both slots share it) */
+			/*
+			 * TF1 + TF2 I/O voltage, 3.3 V <-> 1.8 V as ArchR's Soy
+			 * Sauce tree. The slots share it, and our mmc_core keeps
+			 * them on one level (aarkos,shared-vqmmc).
+			 */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
@@ -595,9 +599,11 @@
 };
 
 /*
- * Both slots: no UHS-I, high speed at 3.3 V I/O (factory trees: no
- * sd-uhs-*; Arch R #59: with UHS the slots fight over vccio_sd and some
- * cards lock up). Card clocks from the 50% duty dividers, as the factory
+ * Both slots on vccio_sd: UHS-I (1.8 V) only for a card alone in the two
+ * slots, high speed at 3.3 V with a card in each (our mmc_core, see
+ * aarkos,shared-vqmmc). With both cards free to switch, the slots fought
+ * over vccio_sd and some cards locked up (Arch R #59), so ArchR turns UHS-I
+ * off on both. Card clocks from the 50% duty dividers, as the factory
  * trees (Arch R: TF2 re-initialised in a loop otherwise).
  */
 &sdmmc {
@@ -606,10 +612,7 @@
 	assigned-clock-parents = <&cru SCLK_SDMMC_DIV50>;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
-	/delete-property/ sd-uhs-sdr12;
-	/delete-property/ sd-uhs-sdr25;
-	/delete-property/ sd-uhs-sdr50;
-	/delete-property/ sd-uhs-sdr104;
+	aarkos,shared-vqmmc;
 };
 
 /* TF2 (card detect gpio0 PB2: free here, the PMIC interrupt moved) */
@@ -620,6 +623,11 @@
 	cd-gpios = <&gpio0 RK_PB2 GPIO_ACTIVE_LOW>;
 	assigned-clocks = <&cru SCLK_SDIO>;
 	assigned-clock-parents = <&cru SCLK_SDIO_DIV50>;
+	aarkos,shared-vqmmc;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
 	status = "okay";

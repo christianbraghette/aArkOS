@@ -1,0 +1,750 @@
+aArkOS: the MMC core with the SD card power fixes and the slots that share
+their I/O regulator (sd_power.c):
+- a card's power stays off long enough for it to reset (200 ms, and the bus
+  pins idle meanwhile), as the Rockchip kernel's dw_mmc;
+- shutdown and reboot put the I/O back to 3.3 V, as the Rockchip kernel's
+  mmc_sd_shutdown;
+- a card that does not come back from a suspend is power cycled and tried
+  once more (Arch R, Jacob Cook);
+- slots marked aarkos,shared-vqmmc (original R36S, Soy Sauce) keep one I/O
+  level: 1.8 V only for a card alone in them, a card that would have to
+  start at 1.8 V waits for the next resume or boot.
+
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/Makefile
++++ b/Makefile
+@@ -9,6 +9,7 @@
+ 				   sdio.o sdio_ops.o sdio_bus.o \
+ 				   sdio_cis.o sdio_io.o sdio_irq.o sd_uhs2.o\
+ 				   slot-gpio.o regulator.o
++mmc_core-y			+= sd_power.o
+ mmc_core-$(CONFIG_OF)		+= pwrseq.o
+ obj-$(CONFIG_PWRSEQ_SIMPLE)	+= pwrseq_simple.o
+ obj-$(CONFIG_PWRSEQ_SD8787)	+= pwrseq_sd8787.o
+--- a/core.c
++++ b/core.c
+@@ -41,6 +41,7 @@
+ #include "host.h"
+ #include "sdio_bus.h"
+ #include "pwrseq.h"
++#include "sd_power.h"
+ 
+ #include "mmc_ops.h"
+ #include "sd_ops.h"
+@@ -1163,6 +1164,11 @@
+ 	int err = 0;
+ 	int old_signal_voltage = host->ios.signal_voltage;
+ 
++	/* A slot sharing its I/O regulator: the level its group can take */
++	err = mmc_sdp_set_signal_voltage(host, signal_voltage);
++	if (err)
++		return err;
++
+ 	host->ios.signal_voltage = signal_voltage;
+ 	if (host->ops->start_signal_voltage_switch)
+ 		err = host->ops->start_signal_voltage_switch(host, &host->ios);
+@@ -1340,6 +1346,9 @@
+ 	if (host->ios.power_mode == MMC_POWER_ON)
+ 		return;
+ 
++	/* Off long enough for the card to reset, then the bus pins back */
++	mmc_sdp_power_up(host);
++
+ 	mmc_pwrseq_pre_power_on(host);
+ 
+ 	host->ios.vdd = fls(ocr) - 1;
+@@ -1383,6 +1392,9 @@
+ 	/* Set initial state and call mmc_set_ios */
+ 	mmc_set_initial_state(host);
+ 
++	/* The bus pins idle, so that they do not power the card */
++	mmc_sdp_power_off(host);
++
+ 	/*
+ 	 * Some configurations, such as the 802.11 SDIO card in the OLPC
+ 	 * XO-1.5, require a short delay after poweroff before the card
+@@ -2253,7 +2265,7 @@
+ {
+ 	struct mmc_host *host =
+ 		container_of(work, struct mmc_host, detect.work);
+-	int i;
++	int i, err;
+ 
+ 	if (host->rescan_disable)
+ 		return;
+@@ -2280,18 +2292,31 @@
+ 	if (host->bus_ops != NULL)
+ 		goto out;
+ 
++	/*
++	 * Slots sharing their I/O regulator bring a card up one at a time,
++	 * once all of them are registered; a card that would have to start
++	 * at 1.8 V waits for the next resume or boot.
++	 */
++	err = mmc_sdp_scan_begin(host);
++	if (err == -EAGAIN) {
++		mmc_schedule_delayed_work(&host->detect, msecs_to_jiffies(100));
++		return;
++	}
++	if (err)
++		goto out;
++
+ 	mmc_claim_host(host);
+ 	if (mmc_card_is_removable(host) && host->ops->get_cd &&
+ 			host->ops->get_cd(host) == 0) {
+ 		mmc_power_off(host);
+ 		mmc_release_host(host);
+-		goto out;
++		goto scanned;
+ 	}
+ 
+ 	/* If an SD express card is present, then leave it as is. */
+ 	if (mmc_card_sd_express(host)) {
+ 		mmc_release_host(host);
+-		goto out;
++		goto scanned;
+ 	}
+ 
+ 	/*
+@@ -2303,7 +2328,7 @@
+ 	 */
+ 	if (!mmc_attach_sd_uhs2(host)) {
+ 		mmc_release_host(host);
+-		goto out;
++		goto scanned;
+ 	}
+ 
+ 	for (i = 0; i < ARRAY_SIZE(freqs); i++) {
+@@ -2331,6 +2356,8 @@
+ 	host->err_stats[MMC_ERR_CMD_TIMEOUT] = 0;
+ 	mmc_release_host(host);
+ 
++ scanned:
++	mmc_sdp_scan_end(host);
+  out:
+ 	if (host->caps & MMC_CAP_NEEDS_POLL)
+ 		mmc_schedule_delayed_work(&host->detect, HZ);
+@@ -2344,6 +2371,8 @@
+ 	host->f_init = max(min(freqs[0], host->f_max), host->f_min);
+ 	host->rescan_disable = 0;
+ 
++	mmc_sdp_add(host);
++
+ 	if (power_up) {
+ 		mmc_claim_host(host);
+ 		mmc_power_up(host, host->ocr_avail);
+@@ -2382,12 +2411,14 @@
+ 		mmc_detach_bus(host);
+ 		mmc_power_off(host);
+ 		mmc_release_host(host);
++		mmc_sdp_remove(host);
+ 		return;
+ 	}
+ 
+ 	mmc_claim_host(host);
+ 	mmc_power_off(host);
+ 	mmc_release_host(host);
++	mmc_sdp_remove(host);
+ }
+ 
+ static int __init mmc_init(void)
+--- a/sd.c
++++ b/sd.c
+@@ -30,6 +30,7 @@
+ #include "quirks.h"
+ #include "sd.h"
+ #include "sd_ops.h"
++#include "sd_power.h"
+ 
+ static const unsigned int tran_exp[] = {
+ 	10000,		100000,		1000000,	10000000,
+@@ -862,9 +863,10 @@
+ 	/*
+ 	 * If the host supports one of UHS-I modes, request the card
+ 	 * to switch to 1.8V signaling level. If the card has failed
+-	 * repeatedly to switch however, skip this.
++	 * repeatedly to switch however, skip this. A slot sharing its I/O
++	 * regulator asks only when its card is the only one in the group.
+ 	 */
+-	if (retries && mmc_host_can_uhs(host))
++	if (retries && mmc_host_can_uhs(host) && mmc_sdp_uhs_allowed(host))
+ 		ocr |= SD_OCR_S18R;
+ 
+ 	/*
+@@ -1417,12 +1419,13 @@
+ 	u32 cid[4];
+ 	u32 rocr = 0;
+ 	bool v18_fixup_failed = false;
++	bool resume_retried = false;
+ 
+ 	WARN_ON(!host->claimed);
+ retry:
+ 	err = mmc_sd_get_cid(host, ocr, cid, &rocr);
+ 	if (err)
+-		return err;
++		goto resume_retry;
+ 
+ 	if (oldcard) {
+ 		if (memcmp(cid, oldcard->raw_cid, sizeof(cid)) != 0) {
+@@ -1500,7 +1503,7 @@
+ 	 * transfer mode.
+ 	 */
+ 	if (!v18_fixup_failed && !mmc_host_is_spi(host) && mmc_host_can_uhs(host) &&
+-	    mmc_sd_card_using_v18(card) &&
++	    mmc_sdp_uhs_allowed(host) && mmc_sd_card_using_v18(card) &&
+ 	    host->ios.signal_voltage != MMC_SIGNAL_VOLTAGE_180) {
+ 		if (mmc_host_set_uhs_voltage(host) ||
+ 		    mmc_sd_init_uhs_card(card)) {
+@@ -1599,6 +1602,20 @@
+ 	if (!oldcard)
+ 		mmc_remove_card(card);
+ 
++resume_retry:
++	/*
++	 * A card that does not come back from a suspend gets one more try
++	 * after a power cycle (Arch R: Jacob Cook): the system card would be
++	 * lost otherwise.
++	 */
++	if (oldcard && mmc_card_suspended(oldcard) && !resume_retried) {
++		resume_retried = true;
++		pr_warn("%s: resume failed (%d), retrying after a power cycle\n",
++			mmc_hostname(host), err);
++		mmc_power_cycle(host, ocr);
++		goto retry;
++	}
++
+ 	return err;
+ }
+ 
+@@ -1765,6 +1782,8 @@
+ {
+ 	int err = 0;
+ 
++	/* One card at a time on a shared I/O regulator */
++	mmc_sdp_resume_begin(host);
+ 	mmc_claim_host(host);
+ 
+ 	if (!mmc_card_suspended(host->card))
+@@ -1776,6 +1795,7 @@
+ 
+ out:
+ 	mmc_release_host(host);
++	mmc_sdp_scan_end(host);
+ 	return err;
+ }
+ 
+@@ -1821,6 +1841,23 @@
+ 	return 0;
+ }
+ 
++/*
++ * Callback for shutdown and reboot: as a suspend, then the I/O back to
++ * 3.3 V, where the boot ROM and U-Boot start the card (as the Rockchip
++ * kernel; the PMIC keeps its levels over a warm reboot).
++ */
++static int mmc_sd_shutdown(struct mmc_host *host)
++{
++	int err;
++
++	err = mmc_sd_suspend(host);
++	mmc_claim_host(host);
++	mmc_sdp_shutdown(host);
++	mmc_release_host(host);
++
++	return err;
++}
++
+ static int mmc_sd_hw_reset(struct mmc_host *host)
+ {
+ 	mmc_power_cycle(host, host->card->ocr);
+@@ -1835,7 +1872,7 @@
+ 	.suspend = mmc_sd_suspend,
+ 	.resume = mmc_sd_resume,
+ 	.alive = mmc_sd_alive,
+-	.shutdown = mmc_sd_suspend,
++	.shutdown = mmc_sd_shutdown,
+ 	.hw_reset = mmc_sd_hw_reset,
+ 	.cache_enabled = sd_cache_enabled,
+ 	.flush_cache = sd_flush_cache,
+--- a/sd_power.c
++++ b/sd_power.c
+@@ -0,0 +1,446 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * SD card power and I/O voltage on the R36S boards (aArkOS)
++ *
++ * Copyright (C) 2026 Christian Braghette
++ *
++ * Power off: the card's power stays off at least "power-off-delay-ms"
++ * (200 ms by default, as the Rockchip kernel's dw_mmc), and the bus goes to
++ * the host's "idle" pinctrl state when it has one, so that the pull-ups on
++ * CMD and DAT (to the always-on I/O rail) do not keep the card alive. A card
++ * that is not really powered off keeps its 1.8 V signaling and does not
++ * answer at 3.3 V on resume.
++ *
++ * Shutdown and reboot: the I/O goes back to 3.3 V, the level the boot ROM
++ * and U-Boot start a card at (as the Rockchip kernel's mmc_sd_shutdown). The
++ * PMIC is not reset on a warm reboot.
++ *
++ * Shared I/O regulator: slots marked "aarkos,shared-vqmmc" (both slots of
++ * the original R36S and of the Soy Sauce run off vccio_sd) agree on one
++ * level. A card starts at 3.3 V and must not see 1.8 V before its own
++ * voltage switch (some lock up, Arch R #59), so:
++ * - a card switches to 1.8 V (UHS-I) only when it is the only card in the
++ *   group; with a card in each slot both run at 3.3 V (high speed);
++ * - a card put in while another one runs at 1.8 V is left unpowered until
++ *   the next resume or boot, when the group starts again at 3.3 V;
++ * - the slots come up one at a time, and the first scan waits for all of
++ *   them to be registered, so that it knows which slots hold a card.
++ * The regulator core only sets a voltage every consumer accepts, an idle
++ * one too: when the level changes, the other slots release their requests.
++ */
++
++#include <linux/delay.h>
++#include <linux/jiffies.h>
++#include <linux/ktime.h>
++#include <linux/mmc/card.h>
++#include <linux/mmc/host.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++
++#include "card.h"
++#include "sd_power.h"
++
++#define SDP_MAX_HOSTS		4
++#define SDP_OFF_DELAY_MS	200
++#define SDP_WAIT_MEMBERS_MS	5000
++
++struct sdp_host {
++	struct mmc_host *host;
++	struct pinctrl *pinctrl;
++	struct pinctrl_state *pins_default;
++	struct pinctrl_state *pins_idle;
++	ktime_t off_since;	/* when the card's power went off; 0: not yet */
++	u32 off_delay_ms;
++	bool shared;		/* aarkos,shared-vqmmc */
++	bool scanning;		/* a card is coming up in this slot */
++	bool parked;		/* the card waits for the next resume or boot */
++};
++
++static DEFINE_MUTEX(sdp_lock);		/* the table and the shared level */
++static DEFINE_MUTEX(sdp_scan_lock);	/* one card comes up at a time */
++static struct sdp_host sdp_hosts[SDP_MAX_HOSTS];
++static int sdp_level = MMC_SIGNAL_VOLTAGE_330;
++static unsigned long sdp_first_member;	/* jiffies; 0: no member yet */
++
++static struct sdp_host *sdp_find(struct mmc_host *host)
++{
++	int i;
++
++	for (i = 0; i < SDP_MAX_HOSTS; i++)
++		if (sdp_hosts[i].host == host)
++			return &sdp_hosts[i];
++	return NULL;
++}
++
++void mmc_sdp_add(struct mmc_host *host)
++{
++	struct device *dev = host->parent;
++	struct sdp_host *sdp;
++	int i;
++
++	if (!dev)
++		return;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	for (i = 0; !sdp && i < SDP_MAX_HOSTS; i++)
++		if (!sdp_hosts[i].host)
++			sdp = &sdp_hosts[i];
++	if (!sdp) {
++		mutex_unlock(&sdp_lock);
++		dev_warn(dev, "no room to track the card's power\n");
++		return;
++	}
++
++	memset(sdp, 0, sizeof(*sdp));
++	sdp->host = host;
++	sdp->off_delay_ms = SDP_OFF_DELAY_MS;
++	device_property_read_u32(dev, "power-off-delay-ms", &sdp->off_delay_ms);
++	sdp->shared = device_property_read_bool(dev, "aarkos,shared-vqmmc") &&
++		      !IS_ERR(host->supply.vqmmc);
++	if (sdp->shared && !sdp_first_member)
++		sdp_first_member = jiffies ?: 1;
++
++	sdp->pinctrl = pinctrl_get(dev);
++	if (IS_ERR(sdp->pinctrl)) {
++		sdp->pinctrl = NULL;
++	} else {
++		sdp->pins_default = pinctrl_lookup_state(sdp->pinctrl,
++						PINCTRL_STATE_DEFAULT);
++		sdp->pins_idle = pinctrl_lookup_state(sdp->pinctrl,
++						      PINCTRL_STATE_IDLE);
++		if (IS_ERR(sdp->pins_default) || IS_ERR(sdp->pins_idle)) {
++			sdp->pins_default = NULL;
++			sdp->pins_idle = NULL;
++		}
++	}
++	mutex_unlock(&sdp_lock);
++}
++
++void mmc_sdp_remove(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp) {
++		if (sdp->pinctrl)
++			pinctrl_put(sdp->pinctrl);
++		memset(sdp, 0, sizeof(*sdp));
++	}
++	mutex_unlock(&sdp_lock);
++}
++
++/* Hosts sharing this one's card power (vmmc), this one included */
++static bool sdp_same_power(struct sdp_host *a, struct sdp_host *b)
++{
++	struct regulator *ra = a->host->supply.vmmc;
++	struct regulator *rb = b->host->supply.vmmc;
++
++	if (a == b)
++		return true;
++	return !IS_ERR(ra) && !IS_ERR(rb) && regulator_is_equal(ra, rb);
++}
++
++void mmc_sdp_power_up(struct mmc_host *host)
++{
++	struct pinctrl_state *pins = NULL;
++	struct pinctrl *pinctrl = NULL;
++	ktime_t off = 0;
++	s64 wait_ms = 0;
++	struct sdp_host *sdp;
++	int i;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp) {
++		/*
++		 * The power goes off only when every host on it is off: wait
++		 * from the last one to go off (one never on does not count),
++		 * and not at all if one is still on.
++		 */
++		for (i = 0; i < SDP_MAX_HOSTS; i++) {
++			struct sdp_host *o = &sdp_hosts[i];
++
++			if (!o->host || !sdp_same_power(sdp, o))
++				continue;
++			if (o != sdp && o->host->ios.power_mode != MMC_POWER_OFF) {
++				off = 0;
++				break;
++			}
++			if (o->off_since && ktime_after(o->off_since, off))
++				off = o->off_since;
++		}
++		if (off)
++			wait_ms = sdp->off_delay_ms -
++				  ktime_ms_delta(ktime_get_boottime(), off);
++		pinctrl = sdp->pinctrl;
++		pins = sdp->pins_default;
++	}
++	mutex_unlock(&sdp_lock);
++
++	if (wait_ms > 0)
++		msleep(wait_ms);
++	if (pins)
++		pinctrl_select_state(pinctrl, pins);
++}
++
++void mmc_sdp_power_off(struct mmc_host *host)
++{
++	struct pinctrl_state *pins = NULL;
++	struct pinctrl *pinctrl = NULL;
++	struct sdp_host *sdp;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp) {
++		sdp->off_since = ktime_get_boottime();
++		pinctrl = sdp->pinctrl;
++		pins = sdp->pins_idle;
++	}
++	mutex_unlock(&sdp_lock);
++
++	if (pins)
++		pinctrl_select_state(pinctrl, pins);
++}
++
++/*
++ * A slot's request on its I/O regulator: any level, so that the slot using
++ * the regulator sets it alone (the regulator refuses requests that do not
++ * overlap, so the old one would block the new level); or, for shutdown,
++ * 3.3 V itself.
++ */
++static void sdp_release(struct sdp_host *sdp)
++{
++	struct regulator *reg = sdp->host->supply.vqmmc;
++
++	if (!IS_ERR(reg))
++		regulator_set_voltage(reg, 1700000, 3600000);
++}
++
++static void sdp_request_330(struct sdp_host *sdp)
++{
++	struct regulator *reg = sdp->host->supply.vqmmc;
++
++	if (!IS_ERR(reg))
++		regulator_set_voltage_triplet(reg, 2700000, 3300000, 3600000);
++}
++
++/* A card is up, or coming up, in another slot of the group */
++static bool sdp_others_busy(struct sdp_host *sdp)
++{
++	int i;
++
++	for (i = 0; i < SDP_MAX_HOSTS; i++) {
++		struct sdp_host *o = &sdp_hosts[i];
++		struct mmc_host *h = o->host;
++		struct mmc_card *card;
++
++		if (!h || o == sdp || !o->shared)
++			continue;
++		if (o->scanning)
++			return true;
++		card = READ_ONCE(h->card);
++		if (card && !mmc_card_suspended(card) &&
++		    h->ios.power_mode != MMC_POWER_OFF)
++			return true;
++	}
++	return false;
++}
++
++/* The group's level changes: the other slots release their requests */
++static void sdp_set_level(struct sdp_host *sdp, int signal_voltage)
++{
++	int i;
++
++	sdp_level = signal_voltage;
++	for (i = 0; i < SDP_MAX_HOSTS; i++) {
++		struct sdp_host *o = &sdp_hosts[i];
++
++		if (o->host && o != sdp && o->shared)
++			sdp_release(o);
++	}
++}
++
++/*
++ * Before a host changes its I/O level: 0 lets it, -EBUSY refuses a level
++ * the other slots' cards cannot take.
++ */
++int mmc_sdp_set_signal_voltage(struct mmc_host *host, int signal_voltage)
++{
++	struct sdp_host *sdp;
++	int err = 0;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp && sdp->shared && signal_voltage != sdp_level) {
++		if (sdp_others_busy(sdp))
++			err = -EBUSY;
++		else
++			sdp_set_level(sdp, signal_voltage);
++	}
++	mutex_unlock(&sdp_lock);
++	return err;
++}
++
++static bool sdp_card_present(struct sdp_host *sdp)
++{
++	struct mmc_host *h = sdp->host;
++
++	if (READ_ONCE(h->card) || sdp->parked)
++		return true;
++	if (!h->ops->get_cd)
++		return true;
++	return h->ops->get_cd(h) != 0;
++}
++
++/* A card may ask for 1.8 V only when it is the only one in the group */
++bool mmc_sdp_uhs_allowed(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++	bool allowed = true;
++	int i;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp && sdp->shared) {
++		for (i = 0; i < SDP_MAX_HOSTS; i++) {
++			struct sdp_host *o = &sdp_hosts[i];
++
++			if (o->host && o != sdp && o->shared &&
++			    sdp_card_present(o)) {
++				allowed = false;
++				break;
++			}
++		}
++	}
++	mutex_unlock(&sdp_lock);
++	return allowed;
++}
++
++static int sdp_expected_members(void)
++{
++	struct device_node *np;
++	int n = 0;
++
++	for_each_node_with_property(np, "aarkos,shared-vqmmc")
++		if (of_device_is_available(np))
++			n++;
++	return n;
++}
++
++static int sdp_members(void)
++{
++	int i, n = 0;
++
++	for (i = 0; i < SDP_MAX_HOSTS; i++)
++		if (sdp_hosts[i].host && sdp_hosts[i].shared)
++			n++;
++	return n;
++}
++
++/*
++ * Before a slot looks for a new card. 0: go on, with the group held until
++ * mmc_sdp_scan_end(); -EAGAIN: the other slots are not registered yet, try
++ * again shortly; -EBUSY: the card waits for the next resume or boot.
++ */
++int mmc_sdp_scan_begin(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++	bool shared;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	shared = sdp && sdp->shared;
++	if (shared && sdp_members() < sdp_expected_members() &&
++	    time_before(jiffies, sdp_first_member +
++			msecs_to_jiffies(SDP_WAIT_MEMBERS_MS))) {
++		mutex_unlock(&sdp_lock);
++		return -EAGAIN;
++	}
++	mutex_unlock(&sdp_lock);
++	if (!shared)
++		return 0;
++
++	mutex_lock(&sdp_scan_lock);
++	mutex_lock(&sdp_lock);
++	if (sdp_level == MMC_SIGNAL_VOLTAGE_180 && sdp_others_busy(sdp) &&
++	    host->ops->get_cd && host->ops->get_cd(host) != 0) {
++		if (!sdp->parked)
++			pr_info("%s: the card waits for the next resume or boot: another card runs at 1.8 V on the shared I/O\n",
++				mmc_hostname(host));
++		sdp->parked = true;
++		mutex_unlock(&sdp_lock);
++		mutex_unlock(&sdp_scan_lock);
++		return -EBUSY;
++	}
++	sdp->parked = false;
++	sdp->scanning = true;
++	mutex_unlock(&sdp_lock);
++	return 0;
++}
++
++/* Before a suspended card comes back: one card at a time in the group */
++void mmc_sdp_resume_begin(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++	bool shared;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	shared = sdp && sdp->shared;
++	mutex_unlock(&sdp_lock);
++	if (!shared)
++		return;
++
++	mutex_lock(&sdp_scan_lock);
++	mutex_lock(&sdp_lock);
++	sdp->scanning = true;
++	mutex_unlock(&sdp_lock);
++}
++
++void mmc_sdp_scan_end(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++	bool shared;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	shared = sdp && sdp->shared;
++	if (shared)
++		sdp->scanning = false;
++	mutex_unlock(&sdp_lock);
++	if (shared)
++		mutex_unlock(&sdp_scan_lock);
++}
++
++/* After the card's power went off for shutdown or reboot: back to 3.3 V */
++void mmc_sdp_shutdown(struct mmc_host *host)
++{
++	struct sdp_host *sdp;
++	int i;
++
++	if (host->ios.power_mode != MMC_POWER_OFF)
++		return;
++
++	mutex_lock(&sdp_lock);
++	sdp = sdp_find(host);
++	if (sdp && sdp->shared) {
++		/* The last card of the group to go off takes the rail back */
++		if (!sdp_others_busy(sdp)) {
++			sdp_level = MMC_SIGNAL_VOLTAGE_330;
++			for (i = 0; i < SDP_MAX_HOSTS; i++)
++				if (sdp_hosts[i].host && sdp_hosts[i].shared &&
++				    &sdp_hosts[i] != sdp)
++					sdp_release(&sdp_hosts[i]);
++			sdp_request_330(sdp);
++		}
++	} else if (sdp) {
++		sdp_request_330(sdp);
++	}
++	mutex_unlock(&sdp_lock);
++	host->ios.signal_voltage = MMC_SIGNAL_VOLTAGE_330;
++}
+--- a/sd_power.h
++++ b/sd_power.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * SD card power and I/O voltage on the R36S boards (aArkOS): see sd_power.c
++ *
++ * Copyright (C) 2026 Christian Braghette
++ */
++#ifndef _MMC_CORE_SD_POWER_H
++#define _MMC_CORE_SD_POWER_H
++
++#include <linux/types.h>
++
++struct mmc_host;
++
++void mmc_sdp_add(struct mmc_host *host);
++void mmc_sdp_remove(struct mmc_host *host);
++
++void mmc_sdp_power_up(struct mmc_host *host);
++void mmc_sdp_power_off(struct mmc_host *host);
++void mmc_sdp_shutdown(struct mmc_host *host);
++
++int mmc_sdp_set_signal_voltage(struct mmc_host *host, int signal_voltage);
++bool mmc_sdp_uhs_allowed(struct mmc_host *host);
++
++int mmc_sdp_scan_begin(struct mmc_host *host);
++void mmc_sdp_resume_begin(struct mmc_host *host);
++void mmc_sdp_scan_end(struct mmc_host *host);
++
++#endif

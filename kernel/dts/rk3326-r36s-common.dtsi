@@ -271,16 +271,58 @@
 	status = "okay";
 };
 
+/*
+ * The card slots' bus pins while a card's power is off ("idle", set by our
+ * mmc_core, as the Rockchip kernel's dw_mmc): GPIO inputs pulled down, so
+ * that the pull-ups to the always-on I/O rail do not keep the card alive
+ * through CMD and DAT, and the card really resets.
+ */
+&pinctrl {
+	sdmmc {
+		sdmmc_idle: sdmmc-idle {
+			rockchip,pins =
+				<1 RK_PD2 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD3 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD4 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD5 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD6 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD7 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	sdio {
+		sdio_idle: sdio-idle {
+			rockchip,pins =
+				<1 RK_PC4 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PC5 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PC6 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PC7 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD0 RK_FUNC_GPIO &pcfg_pull_down>,
+				<1 RK_PD1 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+};
+
 /* TF1: boot / system card (card detect on gpio0 PA3 on every board) */
 &sdmmc {
 	bus-width = <4>;
 	cap-sd-highspeed;
 	cd-gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default", "idle";
+	pinctrl-0 = <&sdmmc_clk &sdmmc_cmd &sdmmc_det &sdmmc_bus4>;
+	pinctrl-1 = <&sdmmc_idle &sdmmc_det>;
 	sd-uhs-sdr12;
 	sd-uhs-sdr25;
 	sd-uhs-sdr50;
 	sd-uhs-sdr104;
 	status = "okay";
+};
+
+/* TF2: the second slot, enabled by each board */
+&sdio {
+	pinctrl-names = "default", "idle";
+	pinctrl-0 = <&sdio_bus4 &sdio_cmd &sdio_clk>;
+	pinctrl-1 = <&sdio_idle>;
 };
 
 &tsadc {

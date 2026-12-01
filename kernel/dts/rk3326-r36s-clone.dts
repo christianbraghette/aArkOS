@@ -550,7 +550,11 @@
 				};
 			};
 
-			/* TF1 I/O voltage: must be able to switch 3.3 V <-> 1.8 V */
+			/*
+			 * TF1 I/O voltage: switches 3.3 V <-> 1.8 V (UHS-I), as
+			 * ROCKNIX and ArchR (rk3326-gameconsole-eeclone.dts) and
+			 * dArkOS's clone trees. TF1 has it alone.
+			 */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
@@ -564,10 +568,10 @@
 				};
 			};
 
-			/* TF1 card power */
+			/* TF1 card power (1.8-3.3 V as ROCKNIX and ArchR) */
 			vcc_sd: LDO_REG6 {
 				regulator-name = "vcc_sd";
-				regulator-min-microvolt = <3300000>;
+				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <3300000>;
 				regulator-boot-on;
 

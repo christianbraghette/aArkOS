@@ -110,6 +110,37 @@ Every family tree compiles without warnings of its own, every panel overlay
 applies to every family, and rk3326-r36s-clone.dtb is the device tree the
 image had before the split (compared node by node), plus the suspend fix.
 
+## SD cards
+
+A card starts at 3.3 V signaling and switches to 1.8 V (UHS-I) only when
+both sides agree (CMD11), so on every family the I/O rail switches between
+3.3 V and 1.8 V. The factory trees of the original (and ROCKNIX's and
+Arch R's r3xs.dtsi) fix it at 1.8 V; Arch R's Soy Sauce found that this
+freezes some cards, even at boot.
+
+| | TF1 I/O / card power | TF2 I/O / card power |
+|---|---|---|
+| original, Soysauce | vccio_sd 1.8-3.3 V / vcc_sd 3.3 V | the same regulators (shared) |
+| clone | vccio_sd 1.8-3.3 V / vcc_sd 1.8-3.3 V | vcc2v8_dvp 1.8-3.3 V / vcc3v3_dvp 3.3 V |
+
+Our mmc_core (`kernel/modules/mmc_core.patch`, `sd_power.c`):
+
+- **Shared I/O** (`aarkos,shared-vqmmc`, original and Soysauce): a card
+  switches to 1.8 V only when it is the only card in the two slots; with a
+  card in each, both run high speed at 3.3 V. A card put in while the other
+  runs at 1.8 V would have to start at 1.8 V: it waits, unpowered, for the
+  next resume or boot (kernel log: "the card waits for the next resume or
+  boot"). The slots come up one at a time.
+- **Power off**: a card's power stays off at least 200 ms
+  (`power-off-delay-ms`) and the bus pins go to the `idle` pinctrl state
+  (GPIO, pulled down), so the pull-ups do not keep the card alive: as the
+  Rockchip kernel's dw_mmc.
+- **Shutdown and reboot**: the I/O goes back to 3.3 V, where the boot ROM
+  and U-Boot start the card (the PMIC keeps its levels over a warm reboot):
+  as the Rockchip kernel's mmc_sd_shutdown.
+- **Resume**: a card that does not come back is power cycled and tried once
+  more (Arch R).
+
 ## To check on hardware
 
 The clone family runs on hardware (R36S V12 "Variant 1" board, panel 8). Families A
@@ -126,7 +157,9 @@ first things to check:
   enable (gpio3 PC4) and no "use-ext-amplifier", and V05 with neither,
   which would mean the class-D output (SPKO);
 - both: stick ranges and directions (Soysauce: narrower, per Arch R),
-  battery values (Arch R's).
+  battery values (Arch R's); the shared SD I/O (see "SD cards"): one card
+  in UHS-I, two cards at 3.3 V, a card put in TF2 while TF1 runs at 1.8 V
+  waiting for a resume.
 
 ## Choosing the board
 

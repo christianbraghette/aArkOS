@@ -459,30 +459,35 @@
 				};
 			};
 
-			/* TF1 + TF2 I/O voltage, fixed 1.8 V on this board */
+			/*
+			 * TF1 + TF2 I/O voltage, 3.3 V <-> 1.8 V as on the clone and
+			 * on ArchR's Soy Sauce, not fixed at 1.8 V as the factory
+			 * tree: a card starts at 3.3 V. The slots share it, and our
+			 * mmc_core keeps them on one level (aarkos,shared-vqmmc).
+			 */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <1800000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-always-on;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <1800000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 
-			/* TF1 + TF2 card power */
+			/* TF1 + TF2 card power, 3.3 V as ArchR's Soy Sauce */
 			vcc_sd: LDO_REG6 {
 				regulator-name = "vcc_sd";
-				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <3000000>;
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <3000000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 
@@ -551,11 +556,18 @@
 	status = "okay";
 };
 
+/*
+ * Both slots on vccio_sd: UHS-I (1.8 V) only for a card alone in the two
+ * slots, high speed at 3.3 V with a card in each (our mmc_core, see
+ * aarkos,shared-vqmmc).
+ */
+
 /* TF1: boot / root filesystem */
 &sdmmc {
 	card-detect-delay = <800>;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
+	aarkos,shared-vqmmc;
 };
 
 /* TF2: second card slot */
@@ -564,6 +576,7 @@
 	cap-sd-highspeed;
 	card-detect-delay = <800>;
 	cd-gpios = <&gpio3 RK_PB6 GPIO_ACTIVE_LOW>;
+	aarkos,shared-vqmmc;
 	sd-uhs-sdr12;
 	sd-uhs-sdr25;
 	sd-uhs-sdr50;

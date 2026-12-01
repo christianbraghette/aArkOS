@@ -5,6 +5,7 @@ kernel/drivers/pinctrl/pinctrl-rk805.ko*
 kernel/drivers/clk/clk-rk808.ko*
 kernel/drivers/soc/rockchip/*
 kernel/drivers/mmc/host/dw_mmc*
+extra/mmc_core.ko
 kernel/drivers/block/loop.ko*
 kernel/fs/overlayfs/*
 kernel/fs/fat/*

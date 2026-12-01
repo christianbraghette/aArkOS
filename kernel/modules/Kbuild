@@ -14,3 +14,4 @@ obj-m += px30-bus.o		# vdd_logic floor for the CPU rate (aArkOS, after the Rockc
 obj-m += rk817_charger.o	# CONFIG_CHARGER_RK817, with ArchR's gauge fixes (rk817_charger.patch)
 obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl8xxxu.patch)
 obj-m += rockchipdrm/		# CONFIG_DRM_ROCKCHIP, rate switch on the vertical blank without a modeset (rockchip-vop-vfp.patch)
+obj-m += mmc_core/		# CONFIG_MMC, SD power off/shutdown fixes and shared I/O regulator slots (mmc_core.patch)
