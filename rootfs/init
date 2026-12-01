@@ -282,8 +282,8 @@ if [ "$DDR" != no ]; then
 		[ $n -gt 0 ] && log "DDR: display enabled after $((n * 100)) ms"
 		log "DDR: switching to $DDR MHz ..."
 		logsync
-		# the DDR monitor first: px30-ddr scales with it, within the
-		# performance profile's range (r36s-settings, ui::settings)
+		# the DDR monitor first: px30-ddr scales with it, under the
+		# performance profile's governor (r36s-settings, ui::settings)
 		modprobe -q rockchip-dfi || log "modprobe rockchip-dfi failed"
 		modprobe -q px30-ddr mhz="$DDR" || log "modprobe px30-ddr failed"
 		if [ -e /sys/bus/platform/drivers/px30-ddr/dmc ]; then

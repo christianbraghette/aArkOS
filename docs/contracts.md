@@ -55,7 +55,7 @@ writes the file after each change; it reads it again when someone else
 changed it, each time a menu opens. `r36s-settings` is for the boot and
 for scripts; while the daemon runs, its `set` goes through C7. Keys:
 volume, brightness, profile, screen_off, dim, sleep_after, power_key,
-perf_overlay, menu_sounds, ram_powersave.
+perf_overlay, menu_sounds.
 
 **C6: the theme** (`rootfs/theme/aarkos.theme`, `name = 0xRRGGBB` lines).
 `src/ui/build.rs` makes the `ui::theme` constants from it; `build.sh`

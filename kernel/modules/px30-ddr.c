@@ -21,9 +21,9 @@
  * the simple_ondemand governor, as the Rockchip kernel's dmc driver
  * (upthreshold 40, downdifferential 20, its px30.dtsi), over the points of
  * the table from the lowest up to that one. The system's performance
- * profile narrows the range through the device's min_freq and max_freq
- * (ui::settings, r36s-settings): Powersave 328 or up to 528 MHz, Balanced
- * from 328 MHz to the top, Performance the top only. Within it:
+ * profile sets its governor as the GPU's (ui::settings, r36s-settings):
+ * powersave (328 MHz), simple_ondemand (Balanced) or performance (the
+ * top). With simple_ondemand (the last two points with any governor):
  *
  *   - the load is the share of DDR cycles with an access (the DFI counters),
  *     every 100 ms, as bandwidth (load x rate), so samples taken at
@@ -732,7 +732,7 @@ static int px30_ddr_get_vop(struct px30_ddr *ddr)
 
 /*
  * After the switch at boot: scale from the lowest point up to mhz with the
- * traffic; min_freq and max_freq (the performance profile) narrow it
+ * traffic (the performance profile may then pick another governor)
  */
 static int px30_ddr_scaling(struct px30_ddr *ddr)
 {

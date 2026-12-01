@@ -40,8 +40,7 @@ variant=
 
 # ddr: the highest memory speed. The performance profile (Settings >
 # System) moves the memory between 328 MHz and this: Performance always
-# at it, Balanced as busy as it is, Powersave at 328 or up to 528
-# (Settings > Tweaks).
+# at it, Balanced as busy as it is, Powersave always at 328.
 #
 #   528   528 MHz, set at power on, as in the factory system: about a third
 #         faster than the loader's speed

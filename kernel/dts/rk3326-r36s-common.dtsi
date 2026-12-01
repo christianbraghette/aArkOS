@@ -280,7 +280,7 @@
  * point of dmc_opp_table that config.txt ddr= names, applying ddr_timing,
  * with the screen type and the vertical blank wait in the request as the
  * Rockchip kernel does; it then scales between the lowest point and that
- * one with the traffic the DDR monitor (dfi) counts, within the range of
+ * one with the traffic the DDR monitor (dfi) counts, under the governor of
  * the performance profile (ui::settings). 528 MHz at 975 mV
  * minimum on vdd_logic as the Rockchip kernel (px30.dtsi dmc_opp_table;
  * ArchR holds 1.1 V), rate and timing as ArchR's
@@ -313,7 +313,7 @@
 		compatible = "operating-points-v2";
 
 		/* The lowest point when scaling (the Rockchip kernel's auto-min-freq;
-		 * Powersave, and Balanced's lowest) */
+		 * Powersave's, and Balanced's lowest) */
 		opp-328000000 {
 			opp-hz = /bits/ 64 <328000000>;
 			opp-microvolt = <950000>;

@@ -9,10 +9,9 @@
 //! on a background thread: brightness and profile through sysfs, volume
 //! through amixer. A slider never waits for that.
 //!
-//! The profile sets the CPU and GPU governors and the memory's range: the
-//! DDR (px30-ddr's devfreq device "dmc") scales from 328 MHz up to config.txt
-//! ddr=, and the profile narrows that through its min_freq and max_freq
-//! (see [`ram_range`]).
+//! The profile sets the governors of the CPU, the GPU and the memory (the
+//! DDR, px30-ddr's devfreq device "dmc", from 328 MHz up to config.txt ddr=):
+//! see [`governors`].
 //!
 //! AARKOS_SETTINGS points to another file (tests, previews on a PC).
 
@@ -29,8 +28,6 @@ pub const SCREEN_OFF_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 /// "Sleep after" choices, minutes (0 = never)
 pub const SLEEP_MINUTES: [u32; 5] = [0, 5, 10, 15, 30];
 pub const BRIGHTNESS_MIN: i32 = 5;
-/// The memory under Powersave, MHz: fixed at 328, or up to 528
-pub const RAM_POWERSAVE: [u32; 2] = [328, 528];
 /// px30-ddr's devfreq device
 const DMC: &str = "/sys/class/devfreq/dmc";
 
@@ -77,8 +74,6 @@ pub struct Settings {
     pub perf_overlay: PerfOverlay,
     /// the blips of the buttons in the menus (ui::pocket::sound)
     pub menu_sounds: bool,
-    /// the highest memory speed under Powersave, MHz (RAM_POWERSAVE)
-    pub ram_powersave: u32,
 }
 
 impl Default for Settings {
@@ -93,7 +88,6 @@ impl Default for Settings {
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
-            ram_powersave: 528,
         }
     }
 }
@@ -153,7 +147,6 @@ impl Settings {
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
                 "menu_sounds" => s.menu_sounds = num().map_or(s.menu_sounds, |n| n != 0),
-                "ram_powersave" => s.ram_powersave = choice(v, &RAM_POWERSAVE).unwrap_or(s.ram_powersave),
                 _ => {}
             }
         }
@@ -162,7 +155,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nram_powersave={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -171,8 +164,7 @@ impl Settings {
             self.sleep_after,
             self.power_key.name(),
             self.perf_overlay.name(),
-            self.menu_sounds as u8,
-            self.ram_powersave
+            self.menu_sounds as u8
         )
     }
 
@@ -190,11 +182,6 @@ impl Settings {
         self.save_to(&path())
     }
 
-    /// What the profile puts into effect
-    pub fn power(&self) -> Power {
-        Power { profile: self.profile, ram_powersave: self.ram_powersave }
-    }
-
     pub fn save_to(&self, p: &Path) -> io::Result<()> {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
@@ -203,11 +190,6 @@ impl Settings {
         std::fs::write(&tmp, self.to_text())?;
         std::fs::rename(&tmp, p)
     }
-}
-
-/// `v` if it is one of `choices`
-fn choice(v: &str, choices: &[u32]) -> Option<u32> {
-    v.parse().ok().filter(|n| choices.contains(n))
 }
 
 /// Next (`d` = 1) or previous (`d` = -1) entry of `choices` after `cur`;
@@ -268,8 +250,8 @@ impl Store {
         if new.brightness != old.brightness {
             self.applier.send(Apply::Brightness(new.brightness));
         }
-        if new.power() != old.power() {
-            self.applier.send(Apply::Profile(new.power()));
+        if new.profile != old.profile {
+            self.applier.send(Apply::Profile(new.profile));
         }
         if let Err(e) = new.save_to(&self.path) {
             crate::log::log("settings", &format!("cannot save {}: {e}", self.path.display()));
@@ -297,20 +279,13 @@ impl Store {
 
 // --- putting values into effect ------------------------------------------------
 
-/// The profile and the memory speeds it picks from
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Power {
-    pub profile: Profile,
-    pub ram_powersave: u32,
-}
-
 /// A change to put into effect
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Apply {
     Volume(i32),
     /// percent; used for dimming too (not saved)
     Brightness(i32),
-    Profile(Power),
+    Profile(Profile),
     /// backlight on (true) or off: screen off after N minutes
     Backlight(bool),
 }
@@ -409,13 +384,21 @@ fn backlight_power(on: bool) -> io::Result<()> {
     std::fs::write(backlight()?.join("bl_power"), if on { "0" } else { "4" })
 }
 
-/// CPU and GPU governors and the memory's range (as r36s-settings)
-fn profile(pw: Power) -> io::Result<()> {
-    let (cpu, gpu) = match pw.profile {
+/// The governors of a profile: the CPU's (cpufreq), and the one of the GPU
+/// and the memory (devfreq). Powersave holds the lowest speed, Performance
+/// the top (for the memory, config.txt ddr=), Balanced follows the load.
+pub fn governors(p: Profile) -> (&'static str, &'static str) {
+    match p {
         Profile::Powersave => ("powersave", "powersave"),
         Profile::Balanced => ("ondemand", "simple_ondemand"),
         Profile::Performance => ("performance", "performance"),
-    };
+    }
+}
+
+/// The governors of the profile (as r36s-settings). The devfreq governors
+/// are modules: r36s-settings loads the three at boot.
+fn profile(p: Profile) -> io::Result<()> {
+    let (cpu, dev) = governors(p);
     for e in std::fs::read_dir("/sys/devices/system/cpu/cpufreq")?.flatten() {
         let f = e.path().join("scaling_governor");
         if f.exists() {
@@ -439,49 +422,37 @@ fn profile(pw: Power) -> io::Result<()> {
     }
     for e in std::fs::read_dir("/sys/class/devfreq")?.flatten() {
         let d = e.path();
-        if !d.to_string_lossy().ends_with(".gpu") {
-            continue;
-        }
-        let avail = std::fs::read_to_string(d.join("available_governors")).unwrap_or_default();
-        if avail.split_whitespace().any(|g| g == gpu) {
-            std::fs::write(d.join("governor"), gpu)?;
+        if d.to_string_lossy().ends_with(".gpu") {
+            devfreq_governor(&d, dev)?;
         }
     }
-    ram(pw)
+    ram(dev)
 }
 
-/// The memory's range (min, max), Hz, for the profile, from the speeds the
-/// DDR offers (`points`: from 328 MHz up to config.txt ddr=):
-///   - Performance: the top only;
-///   - Balanced: the whole range, from the lowest to the top;
-///   - Powersave: from the lowest to ram_powersave (or the next below).
-pub fn ram_range(pw: Power, points: &[u64]) -> Option<(u64, u64)> {
-    let (lo, top) = (*points.iter().min()?, *points.iter().max()?);
-    let hz = |mhz: u32| mhz as u64 * 1_000_000;
-    Some(match pw.profile {
-        Profile::Performance => (top, top),
-        Profile::Balanced => (lo, top),
-        Profile::Powersave => (lo, points.iter().copied().filter(|&f| f <= hz(pw.ram_powersave)).max().unwrap_or(lo)),
-    })
+/// A devfreq device's governor, when the kernel has it
+fn devfreq_governor(d: &Path, gov: &str) -> io::Result<()> {
+    let avail = std::fs::read_to_string(d.join("available_governors")).unwrap_or_default();
+    if avail.split_whitespace().any(|g| g == gov) {
+        std::fs::write(d.join("governor"), gov)?;
+    }
+    Ok(())
 }
 
-/// The DDR within the profile's range (min_freq and max_freq of px30-ddr's
-/// devfreq device). No device (ddr=boot, no DDR monitor): a fixed rate.
-fn ram(pw: Power) -> io::Result<()> {
+/// The memory's governor (px30-ddr's devfreq device), over its whole range:
+/// a limit left by someone else (the tweaks test holds each speed in turn
+/// through min_freq and max_freq) would hide the top or the lowest speed.
+/// No device (ddr=boot, no DDR monitor): a fixed rate, nothing to do.
+fn ram(gov: &str) -> io::Result<()> {
     let d = Path::new(DMC);
     let Ok(text) = std::fs::read_to_string(d.join("available_frequencies")) else {
         return Ok(());
     };
     let points: Vec<u64> = text.split_whitespace().filter_map(|f| f.parse().ok()).collect();
-    let (Some((min, max)), Some(lo), Some(top)) = (ram_range(pw, &points), points.iter().min(), points.iter().max())
-    else {
-        return Ok(());
-    };
-    // the whole range first: the old limits may exclude the new ones
-    std::fs::write(d.join("min_freq"), lo.to_string())?;
-    std::fs::write(d.join("max_freq"), top.to_string())?;
-    std::fs::write(d.join("max_freq"), max.to_string())?;
-    std::fs::write(d.join("min_freq"), min.to_string())
+    if let (Some(lo), Some(top)) = (points.iter().min(), points.iter().max()) {
+        std::fs::write(d.join("min_freq"), lo.to_string())?;
+        std::fs::write(d.join("max_freq"), top.to_string())?;
+    }
+    devfreq_governor(d, gov)
 }
 
 #[cfg(test)]
@@ -500,7 +471,6 @@ mod tests {
             power_key: PowerKey::Menu,
             perf_overlay: PerfOverlay::Full,
             menu_sounds: false,
-            ram_powersave: 328,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -515,24 +485,13 @@ mod tests {
         assert!(d.with("brightness", "1").is_none());
         assert!(d.with("perf_overlay", "huge").is_none());
         assert!(d.with("colour", "red").is_none());
-        assert_eq!(d.with("ram_powersave", "328").unwrap().ram_powersave, 328);
-        assert!(d.with("ram_powersave", "666").is_none());
     }
 
     #[test]
-    fn ram_ranges() {
-        let m = |v: u64| v * 1_000_000;
-        let pw = |profile, ram_powersave| Power { profile, ram_powersave };
-        let to786 = [m(328), m(528), m(666), m(786)];
-        assert_eq!(ram_range(pw(Profile::Performance, 528), &to786), Some((m(786), m(786))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528), &to786), Some((m(328), m(786))));
-        assert_eq!(ram_range(pw(Profile::Powersave, 528), &to786), Some((m(328), m(528))));
-        assert_eq!(ram_range(pw(Profile::Powersave, 328), &to786), Some((m(328), m(328))));
-        // ddr=528: Powersave up to 528 is the whole range
-        let to528 = [m(328), m(528)];
-        assert_eq!(ram_range(pw(Profile::Powersave, 528), &to528), Some((m(328), m(528))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528), &to528), Some((m(328), m(528))));
-        assert_eq!(ram_range(pw(Profile::Balanced, 528), &[]), None);
+    fn profile_governors() {
+        assert_eq!(governors(Profile::Powersave), ("powersave", "powersave"));
+        assert_eq!(governors(Profile::Balanced), ("ondemand", "simple_ondemand"));
+        assert_eq!(governors(Profile::Performance), ("performance", "performance"));
     }
 
     #[test]

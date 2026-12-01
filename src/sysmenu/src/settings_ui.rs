@@ -10,8 +10,8 @@
 //!   system/system     Performance, Sleep after, Power key, Performance
 //!                     overlay, Date and time
 //!   system/datetime   the five fields of the clock and "Set the clock"
-//!   system/tweaks     RAM top speed, RAM in Powersave, CPU undervolt,
-//!                     Logic undervolt, Apply and test
+//!   system/tweaks     RAM top speed, CPU undervolt, Logic undervolt,
+//!                     Apply and test
 //!   system/emulation  RetroArch settings, Reset RetroArch settings
 //!   system/about      version, kernel, card, battery, memory, temperature
 //!
@@ -19,8 +19,7 @@
 //! applied and saved at once. But the tweaks (memory top speed, undervolt)
 //! live in config.txt and take effect after a restart and a test
 //! (tweaks.rs): "Apply and test" writes them and asks the daemon to restart
-//! (the request "reboot"); the memory range of Powersave is a setting, in
-//! effect at once.
+//! (the request "reboot").
 
 use ui::pocket::page::{Art, Control, Info, Item, Layout};
 use ui::pocket::art::Icon;
@@ -313,7 +312,6 @@ impl SystemSettings {
     fn tweaks_help(&self, id: &str) -> String {
         let mut h = match id {
             "ram_top" => "Top memory speed, always used by Performance. 924 and 1032 MHz are overclocks.".to_string(),
-            "ram_powersave" => "Powersave: the memory stays at 328 MHz, or goes up to 528 when busy. Set at once.".into(),
             "cpu_uv" => "Lower CPU voltage at every speed: less heat and power, same speed.".into(),
             "logic_uv" => "Lower voltage for the GPU, the memory and the bus (one rail).".into(),
             _ => format!("Now: {}.", self.tweaks_now.describe()),
@@ -353,9 +351,9 @@ impl SystemSettings {
             ("sound", "volume") => "The volume keys change it from anywhere.",
             ("sound", "menu_sounds") => "A short blip for each button in Home and the menus.",
             ("system", "profile") => match v.profile {
-                Profile::Powersave => "Powersave: lower speed, longest battery.",
-                Profile::Balanced => "Balanced: the speed follows the game.",
-                Profile::Performance => "Performance: full speed, shorter battery.",
+                Profile::Powersave => "Powersave: CPU, GPU and memory at their lowest speed, longest battery.",
+                Profile::Balanced => "Balanced: CPU, GPU and memory speed follow the game.",
+                Profile::Performance => "Performance: CPU, GPU and memory at full speed, shorter battery.",
             },
             ("system", "sleep_after") => "Sleeps when no button has been pressed for this long, also while the screen is off.",
             ("system", "power_key") => "What a short press of POWER does. Hold it for 1 s to open the power menu.",
@@ -429,11 +427,6 @@ impl SystemSettings {
                 };
                 vec![
                     it("ram_top", "RAM top speed", pick(&tweaks::DDR, t.ddr, &ddr_name)),
-                    it(
-                        "ram_powersave",
-                        "RAM in Powersave",
-                        pick(&settings::RAM_POWERSAVE, v.ram_powersave, &|m| if m == 328 { "328 MHz".into() } else { format!("Up to {m} MHz") }),
-                    ),
                     it("cpu_uv", "CPU undervolt", pick(&tweaks::CPU_UV, t.cpu_uv, &uv_name)),
                     it("logic_uv", "Logic undervolt", pick(&tweaks::LOGIC_UV, t.logic_uv, &uv_name)),
                     it("apply", if self.armed { "Press A again to restart and test" } else { "Apply and test" }, Control::Action),
@@ -485,8 +478,6 @@ impl SystemSettings {
             ("system", "sleep_after", _) => store.update(|s| s.sleep_after = settings::SLEEP_MINUTES[index]),
             ("system", "power_key", _) => store.update(|s| s.power_key = POWER_KEYS[index]),
             ("system", "perf_overlay", _) => store.update(|s| s.perf_overlay = PERF[index]),
-            // Powersave's memory range: a setting, in effect at once
-            ("tweaks", "ram_powersave", _) => store.update(|s| s.ram_powersave = settings::RAM_POWERSAVE[index]),
             // config.txt values: kept on the page until "Apply and test"
             ("tweaks", t, _) => {
                 drop(store);

@@ -120,7 +120,7 @@ perf_log() {
 		{ d = $3 - b[$1 " " $2]; if (d > 0) { t[$1] += d; s[$1 " " $2] = d } }
 		END { for (k in s) { split(k, a, " "); printf "%s %d %d\n", a[1], a[2] / (a[1] == "cpu" ? 1000 : 1000000), s[k] * 100 / t[a[1]] } }' $RUN/freqs.before - |
 		sort -k1,1 -k2,2n | awk '$3 > 0 { o[$1] = o[$1] " " $2 "=" $3 "%" } END { printf "cpu MHz%s; gpu MHz%s%s", o["cpu"], o["gpu"], o["ddr"] ? "; ddr MHz" o["ddr"] : "" }')
-	$LOG frontend "game perf: governor $(cat $CPUF/scaling_governor 2>/dev/null)/$(cat /sys/class/devfreq/*.gpu/governor 2>/dev/null), cpu max $(($(cat $CPUF/scaling_max_freq 2>/dev/null || echo 0) / 1000)) MHz, $use, temp ${t:+$((t / 1000)) C}$(b=/sys/bus/platform/drivers/px30-bus/px30-bus; [ -r $b/floor_uv ] && echo ", vdd_logic floor $(($(cat $b/floor_uv) / 1000)) mV ($(cat $b/changes) changes)")$(s=/sys/devices/platform/dmc/switches; [ -r $s ] && set -- $(cat $s) && echo ", ddr switches $1 ($2 held, screen off)")"
+	$LOG frontend "game perf: governor $(cat $CPUF/scaling_governor 2>/dev/null)/$(cat /sys/class/devfreq/*.gpu/governor 2>/dev/null)$(g=$(cat /sys/class/devfreq/dmc/governor 2>/dev/null) && echo "/$g"), cpu max $(($(cat $CPUF/scaling_max_freq 2>/dev/null || echo 0) / 1000)) MHz, $use, temp ${t:+$((t / 1000)) C}$(b=/sys/bus/platform/drivers/px30-bus/px30-bus; [ -r $b/floor_uv ] && echo ", vdd_logic floor $(($(cat $b/floor_uv) / 1000)) mV ($(cat $b/changes) changes)")$(s=/sys/devices/platform/dmc/switches; [ -r $s ] && set -- $(cat $s) && echo ", ddr switches $1 ($2 held, screen off)")"
 }
 
 cd "$HOME" || exit 1
