@@ -13,7 +13,8 @@
 #     RAM in Powersave LEFT (up to 528 -> 328 MHz: a setting, saved at once),
 #     Apply and test A, A -> config.txt ddr=924, cpu_uv=0, logic_uv=0, its
 #     other lines kept; the daemon runs reboot
-#   pass: a trial (tweaks-trial ddr=924 cpu_uv=50, tweaks-good ddr=786),
+#   pass: a trial (tweaks-trial ddr=boot cpu_uv=50, tweaks-good ddr=boot:
+#     no px30-ddr here, so a ddr= of a speed would fail the test),
 #     tweak-test with the stubs passing: the test screen opens (app
 #     paused), the status ends "pass", tweaks-good = the trial,
 #     tweaks-trial gone, tweaks-result "passed", config.txt untouched,
@@ -24,6 +25,8 @@
 #     "failed", the daemon runs reboot after showing it
 #   nogpu: the same with glmark2 not starting: status fail naming the GPU
 #     load, no stress-ng, config.txt back to the good values
+#   noddr: a trial of ddr=924 that did not take (no px30-ddr bound): status
+#     fail naming the memory speed, no stress-ng, config.txt back
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
 GO_TWEAKS="$DOWN"                   # Settings (tiles, 3 a row): from Display
@@ -97,14 +100,14 @@ restart() {
 	: > /tmp/syslog
 	start_sysmenu
 }
-# trial <stress-ng exit code> [glmark2 exit code]: a trial of ddr=924
-# cpu_uv=50 and its test
+# trial <stress-ng exit code> [glmark2 exit code] [ddr]: a trial of
+# cpu_uv=50 (and ddr, default boot: unchanged) and its test
 trial() {
 	echo "$1" > /tmp/stress-rc
 	[ -n "$2" ] && echo "$2" > /tmp/glmark2-rc
-	printf 'ddr=786\ncpu_uv=0\nlogic_uv=0\n' > /boot/tweaks-good
-	printf 'ddr=924\ncpu_uv=50\nlogic_uv=0\n' > /boot/tweaks-trial
-	printf 'panel=auto\r\nddr=924\r\ncpu_uv=50\r\nlogic_uv=0\r\n' > /boot/config.txt
+	printf 'ddr=boot\ncpu_uv=0\nlogic_uv=0\n' > /boot/tweaks-good
+	printf 'ddr=%s\ncpu_uv=50\nlogic_uv=0\n' ${3:-boot} > /boot/tweaks-trial
+	printf 'panel=auto\r\nddr=%s\r\ncpu_uv=50\r\nlogic_uv=0\r\n' ${3:-boot} > /boot/config.txt
 	cp /boot/config.txt /tmp/config.trial
 	setsid /usr/libexec/r36s/tweak-test > /tmp/tweak-test.log 2>&1 &
 	TT=$!
@@ -121,9 +124,9 @@ wait_for '! alive $TT' 30
 check "pass: status pass" '[ "$(cat /run/r36s/tweak-test)" = pass ]'
 sleep 1 # the screen redraws every 0.5 s
 grab pass
-check "pass: tweaks-good is the trial" 'grep -qx ddr=924 /boot/tweaks-good && grep -qx cpu_uv=50 /boot/tweaks-good'
+check "pass: tweaks-good is the trial" 'grep -qx ddr=boot /boot/tweaks-good && grep -qx cpu_uv=50 /boot/tweaks-good'
 check "pass: tweaks-trial gone" '[ ! -f /boot/tweaks-trial ]'
-check "pass: tweaks-result says passed" 'grep -q "^passed: ddr=924" /boot/tweaks-result'
+check "pass: tweaks-result says passed" 'grep -q "^passed: ddr=boot" /boot/tweaks-result'
 check "pass: config.txt untouched" 'cmp -s /boot/config.txt /tmp/config.trial'
 check "pass: stress-ng with --verify, then memtester" \
 	'head -n 1 /tmp/stress | grep -q -- --verify && tail -n 1 /tmp/stress | grep -q ^memtester'
@@ -141,10 +144,10 @@ check "fail: status fail" 'grep -q "^fail" /run/r36s/tweak-test'
 sleep 1 # the screen redraws every 0.5 s
 grab fail
 check "fail: no memtester after the failed stress" '! grep -q ^memtester /tmp/stress'
-check "fail: config.txt back to the good values" 'cfg ddr=786 && cfg cpu_uv=0 && cfg logic_uv=0'
+check "fail: config.txt back to the good values" 'cfg ddr=boot && cfg cpu_uv=0 && cfg logic_uv=0'
 check "fail: config.txt keeps its other lines" 'cfg panel=auto'
 check "fail: tweaks-trial gone" '[ ! -f /boot/tweaks-trial ]'
-check "fail: tweaks-result says failed" 'grep -q "^failed: ddr=924" /boot/tweaks-result'
+check "fail: tweaks-result says failed" 'grep -q "^failed: ddr=boot" /boot/tweaks-result'
 wait_for '[ -s /tmp/reboot ]' 12
 check "fail: the daemon restarts after showing it (reboot)" '[ -s /tmp/reboot ]'
 
@@ -154,8 +157,18 @@ trial 0 1
 wait_for '! alive $TT' 30
 check "nogpu: status fail, the GPU load named" 'grep -q "^fail GPU load did not start" /run/r36s/tweak-test'
 check "nogpu: no stress-ng" '[ ! -s /tmp/stress ]'
-check "nogpu: config.txt back to the good values" 'cfg ddr=786 && cfg cpu_uv=0 && cfg logic_uv=0'
-check "nogpu: tweaks-result names the GPU load" 'grep -q "^failed: ddr=924.*GPU load" /boot/tweaks-result'
+check "nogpu: config.txt back to the good values" 'cfg ddr=boot && cfg cpu_uv=0 && cfg logic_uv=0'
+check "nogpu: tweaks-result names the GPU load" 'grep -q "^failed: ddr=boot.*GPU load" /boot/tweaks-result'
+wait_for '[ -s /tmp/reboot ]' 12
+
+# --- a trial of a memory speed that did not take (no px30-ddr here)
+restart
+trial 0 "" 924
+wait_for '! alive $TT' 30
+check "noddr: status fail, the memory speed named" 'grep -q "^fail memory speed not set" /run/r36s/tweak-test'
+check "noddr: no stress-ng" '[ ! -s /tmp/stress ]'
+check "noddr: config.txt back to the good values" 'cfg ddr=boot && cfg cpu_uv=0 && cfg logic_uv=0'
+check "noddr: tweaks-result names the memory speed" 'grep -q "^failed: ddr=924.*memory speed" /boot/tweaks-result'
 wait_for '[ -s /tmp/reboot ]' 12
 
 dump /tmp/tweak-test.log /boot/tweaks-result /tmp/stress /boot/logs/boot.log /tmp/sysmenu.log

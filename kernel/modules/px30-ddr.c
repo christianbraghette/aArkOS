@@ -846,7 +846,8 @@ static const struct of_device_id px30_ddr_of_match[] = {
 	{ }
 };
 /* No MODULE_DEVICE_TABLE: udev must not load it; the initramfs loads it
- * once the display is on (only with r36s.ddr=528 on the command line) */
+ * once the display is on (only with r36s.ddr=MHZ on the command line:
+ * config.txt ddr=, through the firmware) */
 
 static struct platform_driver px30_ddr_driver = {
 	.probe	= px30_ddr_probe,
@@ -865,5 +866,5 @@ static int __init px30_ddr_init(void)
 }
 module_init(px30_ddr_init);
 
-MODULE_DESCRIPTION("PX30/RK3326 DDR rate set once at boot through BL31");
+MODULE_DESCRIPTION("PX30/RK3326 DDR rate through BL31: set at boot, then scaled with the traffic");
 MODULE_LICENSE("GPL");

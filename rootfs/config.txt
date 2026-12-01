@@ -59,7 +59,7 @@ ddr=786
 # same speed. Too low gives errors or freezes.
 #
 # A change to ddr, cpu_uv or logic_uv (here or in Settings > Tweaks) is a
-# trial: right after the next start the system tests it for about four
+# trial: right after the next start the system tests it for about five
 # minutes and keeps it only if the test passes; otherwise, or after a
 # freeze, the last good values come back here by themselves
 # (tweaks-good, tweaks-result on this partition).

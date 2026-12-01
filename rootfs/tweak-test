@@ -14,6 +14,19 @@
 #      ending before stress-ng (it runs forever); so do the GPU's faults or
 #      timeouts in the kernel log
 #   2. memtester on 96 MB
+#   3. the memory's speed changes (px30-ddr's devfreq device "dmc"): each
+#      speed from 328 MHz up to ddr= in turn, then back and forth between
+#      the lowest and the top, under a checked memory stressor. Balanced
+#      moves the memory through all of them, each at its own logic_uv-
+#      lowered voltage, and each change is a retraining by BL31: the
+#      Performance profile of steps 1-2 holds the top only. The CPU is
+#      kept below px30-ddr's cpu_khz meanwhile, as when the governor picks
+#      a lower speed (above it the memory goes to the top), so that the
+#      bus floor on vdd_logic does not cover the memory's own voltage
+#
+# First of all, ddr= must have taken: px30-ddr bound at boot, its top
+# speed that of ddr=. A failed switch leaves the memory at the loader's
+# 333 MHz, and the test would otherwise pass without trying ddr= at all.
 #
 # Under the Performance profile whatever the saved one (r36s-settings
 # apply): the CPU and the memory at their top speeds, those being tried.
@@ -41,6 +54,32 @@ config_set() {
 		END { if (!done) print k "=" v "\r" }' $CONFIG > $CONFIG.new && mv -f $CONFIG.new $CONFIG
 }
 
+DMC=/sys/class/devfreq/dmc
+DDR_DRV=/sys/bus/platform/drivers/px30-ddr/dmc
+DDR_SWITCHES=/sys/devices/platform/dmc/switches
+# mhz <Hz>: rounded to MHz (BL31 may report a rate a little off the point)
+mhz() { echo $((($1 + 500000) / 1000000)); }
+# ddr_at <Hz>: the memory runs at that point (within 5 MHz)
+ddr_at() {
+	c=$(mhz $(cat $DMC/cur_freq 2>/dev/null || echo 0))
+	[ $c -ge $(($(mhz $1) - 5)) ] && [ $c -le $(($(mhz $1) + 5)) ]
+}
+# ddr_pin <Hz>: the memory held at that point (min_freq and max_freq, the
+# whole range first: the old limits may exclude the new ones), up to 1 s
+# for the switch (BL31 waits for the vertical blank)
+ddr_pin() {
+	echo $DDR_LO > $DMC/min_freq && echo $DDR_TOP > $DMC/max_freq &&
+		echo $1 > $DMC/max_freq && echo $1 > $DMC/min_freq || return 1
+	n=0
+	until ddr_at $1; do
+		[ $n -ge 10 ] && return 1
+		sleep 0.1; n=$((n + 1))
+	done
+}
+ddr_fail() {
+	why="memory speed did not change to $(mhz $1) MHz (at $(mhz $(cat $DMC/cur_freq 2>/dev/null || echo 0)), switches and held: $(cat $DDR_SWITCHES 2>/dev/null))"
+}
+
 [ -f $TRIAL ] || exit 0
 mkdir -p /run/r36s
 trial=$(values $TRIAL)
@@ -52,6 +91,27 @@ r36s-settings apply performance || $LOG tweaks "cannot set the Performance profi
 
 why=""
 gpu=""
+# ddr= took (rootfs/init loads px30-ddr with it): the driver bound, and
+# with scaling its top point is ddr= and the memory runs there (Performance)
+ddr=$(sed -n 's/^ddr=//p' $TRIAL | tr -d '\r')
+DDR_LO="" DDR_TOP=""
+case "$ddr" in
+528|666|786|924|1032)
+	if [ ! -e $DDR_DRV ]; then
+		why="memory speed not set: the switch to $ddr MHz failed at boot (still at the loader's 333)"
+	elif [ -r $DMC/available_frequencies ]; then
+		DDR_LO=$(tr ' ' '\n' < $DMC/available_frequencies | grep . | sort -n | head -n 1)
+		DDR_TOP=$(tr ' ' '\n' < $DMC/available_frequencies | grep . | sort -n | tail -n 1)
+		if [ "$(mhz $DDR_TOP)" != "$ddr" ]; then
+			why="memory top speed $(mhz $DDR_TOP) MHz, not ddr=$ddr"
+		elif ! ddr_at $DDR_TOP; then
+			ddr_fail $DDR_TOP
+		fi
+	else
+		$LOG tweaks "memory at $ddr MHz without scaling (no dmc devfreq device): speed changes not tested"
+	fi ;;
+esac
+[ -n "$why" ] && $LOG tweaks "$why"
 rm -f $OUT.*
 faults() { dmesg | grep -ciE 'panfrost.*(fault|timeout|reset)'; }
 f0=$(faults)
@@ -63,8 +123,10 @@ gpu_ended() {
 	if [ $g -gt 128 ]; then why="GPU load crashed (exit $g)"; else why="GPU load $1 (glmark2 exit $g)"; fi
 	$LOG tweaks "glmark2 $1 (exit $g): $(tail -n 2 $OUT.gpu | tr '\n' ' ')"
 }
-status "step Starting the GPU load"
-if command -v glmark2-es2-drm >/dev/null; then
+[ -z "$why" ] && status "step Starting the GPU load"
+if [ -n "$why" ]; then
+	:
+elif command -v glmark2-es2-drm >/dev/null; then
 	aarkos-lease-run glmark2-es2-drm --off-screen --run-forever -b terrain > $OUT.gpu 2>&1 &
 	gpu=$!
 	sleep 3
@@ -94,6 +156,54 @@ if [ -z "$why" ]; then
 	memtester-static 96M 1 > $OUT.mem 2>&1
 	rc=$?
 	[ $rc = 0 ] || why="memory errors (memtester exit $rc)"
+fi
+
+# 3. the memory's speed changes (only with scaling: DDR_TOP set above)
+if [ -z "$why" ] && [ -n "$DDR_TOP" ]; then
+	status "step Memory speed changes"
+	points=$(tr ' ' '\n' < $DMC/available_frequencies | grep . | sort -n)
+	np=$(echo "$points" | wc -l)
+	HOLD=8 FLIPS=20
+	# the CPU's highest speed below cpu_khz (saved, put back after)
+	ck=$(cat /sys/module/px30_ddr/parameters/cpu_khz 2>/dev/null || echo 0)
+	cpu_saved="" cap=0
+	if [ "$ck" -gt 0 ]; then
+		cap=$(tr ' ' '\n' < /sys/devices/system/cpu/cpufreq/policy0/scaling_available_frequencies |
+			awk -v k=$ck '$1 > 0 && $1 < k && $1 > m { m = $1 } END { print m + 0 }')
+		if [ "$cap" -gt 0 ]; then
+			for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq; do
+				cpu_saved="$cpu_saved $f=$(cat $f)"
+				echo $cap > $f
+			done
+		fi
+	fi
+	sw0=$(cut -d' ' -f1 $DDR_SWITCHES 2>/dev/null || echo 0)
+	# the stressor outlasts the steps below (each switch takes under 0.3 s)
+	stress-ng --vm 1 --vm-bytes 64M --verify --timeout $((np * HOLD + FLIPS * 2 + 10))s \
+		--metrics-brief > $OUT.ddr 2>&1 &
+	vm=$!
+	for p in $points; do
+		ddr_pin $p || { ddr_fail $p; break; }
+		$LOG tweaks "memory at $(mhz $p) MHz for $HOLD s"
+		sleep $HOLD
+	done
+	i=0
+	while [ -z "$why" ] && [ $i -lt $FLIPS ]; do
+		ddr_pin $DDR_LO || { ddr_fail $DDR_LO; break; }
+		ddr_pin $DDR_TOP || { ddr_fail $DDR_TOP; break; }
+		i=$((i + 1))
+	done
+	if [ -n "$why" ]; then
+		kill $vm 2>/dev/null
+		wait $vm 2>/dev/null
+	else
+		wait $vm
+		rc=$?
+		[ $rc = 0 ] || why="memory errors while changing speed (stress-ng exit $rc)"
+	fi
+	sw1=$(cut -d' ' -f1 $DDR_SWITCHES 2>/dev/null || echo 0)
+	$LOG tweaks "memory speed changes: $((sw1 - sw0)) switches, CPU at most $((cap / 1000)) MHz${why:+, $why}"
+	for s in $cpu_saved; do echo ${s#*=} > ${s%%=*}; done
 fi
 
 r36s-settings apply || $LOG tweaks "cannot put the saved profile back"
