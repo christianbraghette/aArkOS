@@ -141,6 +141,10 @@ Our mmc_core (`kernel/modules/mmc_core.patch`, `sd_power.c`):
 - **Resume**: a card that does not come back is power cycled and tried once
   more (Arch R).
 
+The system card is always the one in TF1 (`/dev/mmcblk0`, alias `mmc0`):
+the firmware and the initramfs look for BOOT there, not for the first BOOT
+found, since a card in TF2 may be another aArkOS card and come up first.
+
 ## To check on hardware
 
 The clone family runs on hardware (R36S V12 "Variant 1" board, panel 8). Families A

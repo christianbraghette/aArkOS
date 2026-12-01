@@ -144,10 +144,24 @@ off() {
 	"$1" -f
 }
 
+# The system card's BOOT partition. On the device it is on TF1 (mmc0, the
+# sdmmc slot: /dev/mmcblk0, the device tree's alias), where the boot ROM and
+# U-Boot started from: a card in TF2 may have a BOOT too (another aArkOS
+# card) and, with no tuning to do, come up first, so the first BOOT found is
+# not ours. Without an mmc0 host (QEMU), the BOOT of any disk.
+boot_dev() {
+	local pfx= d
+	[ -e /sys/class/mmc_host/mmc0 ] && pfx=/dev/mmcblk0p
+	for d in $(blkid 2>/dev/null | sed -n 's/^\([^:]*\):.* LABEL="BOOT".*/\1/p'); do
+		case "$d" in "$pfx"*) echo "$d"; return 0 ;; esac
+	done
+	return 1
+}
+
 mount_boot() {
 	mountpoint -q $B && return 0
 	i=0
-	while ! dev=$(findfs LABEL=BOOT 2>/dev/null); do
+	while ! dev=$(boot_dev); do
 		[ $i -ge 100 ] && return 1
 		sleep 0.05
 		i=$((i + 1))
@@ -1037,7 +1051,7 @@ LOADER_SECTOR=64
 loader_update() {
 	local new=$B/LOADER dev disk size n
 	[ -f "$new" ] || return 0
-	dev=$(findfs LABEL=BOOT 2>/dev/null) || return 0
+	dev=$(boot_dev) || return 0
 	disk=/dev/$(basename "$(readlink -f "/sys/class/block/${dev##*/}/..")")
 	size=$(stat -c %s "$new")
 	n=$(( (size + 511) / 512 ))

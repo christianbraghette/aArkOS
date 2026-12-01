@@ -255,7 +255,23 @@ load dw_mmc-rockchip mmc_block
 load nls_cp437 nls_iso8859-1 nls_utf8 vfat loop squashfs ext4 overlay
 log "storage drivers loaded"
 
-bootdev=$(wait_label "" $BOOT_LABEL) || fail "partition LABEL=$BOOT_LABEL not found"
+# The system card's BOOT is on TF1 (mmc0, the sdmmc slot: /dev/mmcblk0, the
+# device tree's alias), where the boot ROM, U-Boot and the firmware started
+# from: a card in TF2 may have a BOOT too (another aArkOS card) and come up
+# first. Without an mmc0 host (QEMU), the BOOT of any disk.
+boot_part() {
+	if [ -e /sys/class/mmc_host/mmc0 ]; then
+		find_part /dev/mmcblk0p $BOOT_LABEL
+	else
+		find_part "" $BOOT_LABEL
+	fi
+}
+i=0
+until bootdev=$(boot_part); do
+	[ $i -ge 200 ] && fail "partition LABEL=$BOOT_LABEL not found"
+	sleep 0.1
+	i=$((i + 1))
+done
 card=$(disk_prefix "$bootdev")	# ROOT and EASYROMS: same card only
 find_part "$card" $DATA_LABEL >/dev/null || first_boot "$bootdev"
 mount -t vfat -o rw,noatime,shortname=mixed,errors=remount-ro "$bootdev" $B ||

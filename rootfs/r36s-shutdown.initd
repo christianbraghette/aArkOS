@@ -117,7 +117,10 @@ start() {
 	# EASYROMS' VolumeDirty bit (exFAT boot sector, VolumeFlags at byte 106,
 	# bit 1) as Linux leaves it: set, the next boot warns "not properly
 	# unmounted"
-	m=$(findfs LABEL=EASYROMS 2>/dev/null) &&
+	# (the system card's, on TF1: a card in TF2 may have one too)
+	m=$(blkid 2>/dev/null | sed -n 's/^\(\/dev\/mmcblk0p[0-9]*\):.* LABEL="EASYROMS".*/\1/p' | head -n 1)
+	[ -n "$m" ] || m=$(findfs LABEL=EASYROMS 2>/dev/null)
+	[ -n "$m" ] &&
 		r="$r EASYROMS $(grep -q "^$m " /proc/mounts && echo mounted || echo unmounted), volume flags $(od -An -tx2 -j106 -N2 "$m" | tr -d ' '),"
 	/usr/libexec/r36s/log shutdown "${r# }"
 	# The LEDs as the system leaves them (name=brightness [trigger]) and the
