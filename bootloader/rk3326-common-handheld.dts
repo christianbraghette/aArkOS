@@ -185,31 +185,28 @@
 				};
 			};
 
-			/* SD I/O fixed at 1.8 V, card power 1.8-3.0 V: as the
-			 * kernel's trees (kernel/dts/rk3326-r36s-*.dts), the
-			 * factory clone tree, dArkOS and ROCKNIX */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <1800000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-always-on;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <1800000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 
 			vcc_sd: LDO_REG6 {
 				regulator-name = "vcc_sd";
-				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <3000000>;
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <3000000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 

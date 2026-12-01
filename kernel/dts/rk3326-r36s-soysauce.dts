@@ -486,33 +486,29 @@
 				};
 			};
 
-			/*
-			 * TF1 + TF2 I/O voltage, fixed 1.8 V as the other boards
-			 * (factory clone tree, dArkOS, ROCKNIX): it never switches,
-			 * so the slots sharing it cannot fight over it (Arch R #59)
-			 */
+			/* TF1 + TF2 I/O voltage (Arch R: both slots share it) */
 			vccio_sd: LDO_REG5 {
 				regulator-name = "vccio_sd";
 				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <1800000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-always-on;
 				regulator-boot-on;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <1800000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 
-			/* TF1 + TF2 card power (1.8-3.0 V as the other boards) */
+			/* TF1 + TF2 card power */
 			vcc_sd: LDO_REG6 {
 				regulator-name = "vcc_sd";
-				regulator-min-microvolt = <1800000>;
-				regulator-max-microvolt = <3000000>;
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
 
 				regulator-state-mem {
 					regulator-on-in-suspend;
-					regulator-suspend-microvolt = <3000000>;
+					regulator-suspend-microvolt = <3300000>;
 				};
 			};
 
@@ -599,9 +595,10 @@
 };
 
 /*
- * Both slots: UHS-I, the I/O fixed at 1.8 V (vccio_sd), as the other
- * boards. Card clocks from the 50% duty dividers, as the factory trees
- * (Arch R: TF2 re-initialised in a loop otherwise).
+ * Both slots: no UHS-I, high speed at 3.3 V I/O (factory trees: no
+ * sd-uhs-*; Arch R #59: with UHS the slots fight over vccio_sd and some
+ * cards lock up). Card clocks from the 50% duty dividers, as the factory
+ * trees (Arch R: TF2 re-initialised in a loop otherwise).
  */
 &sdmmc {
 	card-detect-delay = <800>;
@@ -609,6 +606,10 @@
 	assigned-clock-parents = <&cru SCLK_SDMMC_DIV50>;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
+	/delete-property/ sd-uhs-sdr12;
+	/delete-property/ sd-uhs-sdr25;
+	/delete-property/ sd-uhs-sdr50;
+	/delete-property/ sd-uhs-sdr104;
 };
 
 /* TF2 (card detect gpio0 PB2: free here, the PMIC interrupt moved) */
@@ -619,10 +620,6 @@
 	cd-gpios = <&gpio0 RK_PB2 GPIO_ACTIVE_LOW>;
 	assigned-clocks = <&cru SCLK_SDIO>;
 	assigned-clock-parents = <&cru SCLK_SDIO_DIV50>;
-	sd-uhs-sdr12;
-	sd-uhs-sdr25;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
 	vmmc-supply = <&vcc_sd>;
 	vqmmc-supply = <&vccio_sd>;
 	status = "okay";
