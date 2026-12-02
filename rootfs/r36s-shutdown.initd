@@ -138,8 +138,10 @@ start() {
 		[ -r "$l/online" ] && s="$s, charger online $(cat $l/online)"
 	done
 	/usr/libexec/r36s/log shutdown "LEDs:${s:- none}"
-	# what the gauge and the charger said during the session (rk817_bsp)
-	dmesg | sed -n 's/.*\(rk817-bat: \|rk817-bsp-[a-z]*[^:]*: \)//p' | tail -n 4 | while read -r l; do
+	# what the gauge and the charger said during the session (rk817_bsp),
+	# without the probe's "<property> missing!" lines (optional device tree
+	# properties)
+	dmesg | sed -n 's/.*\(rk817-bat: \|rk817-bsp-[a-z]*[^:]*: \)//p' | grep -v ' missing!$' | tail -n 4 | while read -r l; do
 		/usr/libexec/r36s/log shutdown "gauge: $l"
 	done
 	mountpoint -q /boot && { sync; mount -o remount,ro /boot; }
