@@ -1102,6 +1102,21 @@ loader_update() {
 }
 
 # --------------------------------------------------------------------------
+# The gauge's own registers (RK817, through regmap's debugfs): GG_STS 0x57
+# (bit 1: relax mode), the battery voltage and current ADC values the
+# driver reports (0x78-0x79, 0x7a-0x7b), CHRG_STS 0xeb (bits 4-6: 0 off,
+# 1 dead, 2 trickle, 3 CC/CV, 4 finish, 5-7 errors). Voltage and current
+# stayed frozen on the charge screen: does the gauge stop updating them in
+# relax mode (current under sleep_enter_current)?
+pmic_regs() {
+	local f
+	f=$(ls /sys/kernel/debug/regmap/*-0020/registers 2>/dev/null | head -n 1)
+	[ -n "$f" ] || { echo "PMIC registers unreadable"; return; }
+	set -- $(awk -F': ' '{ r[$1] = $2 }
+		END { print r["56"], r["57"], r["78"] r["79"], r["7a"] r["7b"], r["eb"] }' "$f")
+	echo "relax $(( (0x${2:-0} >> 1) & 1 )), charge state $(( (0x${5:-0} >> 4) & 7 )), ADC vol 0x$3 cur 0x$4 (GG_CON $1, GG_STS $2, CHRG_STS $5)"
+}
+
 charge_screen() {
 	# Power key: short press = screen off/on (on again restarts the
 	#            animation), long press (~1.5 s) = boot.
@@ -1140,10 +1155,20 @@ charge_screen() {
 			log "charge screen: $state (battery status ${status:-unreadable}, $cap%, present $(cat $bat/present 2>/dev/null || echo ?))"
 			logged=$state
 		fi
-		# the gauge every 5 minutes: does the % follow the charge?
+		# the gauge every 5 minutes: does the % follow the charge? With
+		# its registers, and whenever relax mode or the charge state
+		# changes (checked every 10 s)
 		now=$(cut -d. -f1 /proc/uptime)
+		if [ $((now - ${regs_at:-0})) -ge 10 ]; then
+			regs=$(pmic_regs)
+			regs_at=$now
+			if [ "${regs%%, ADC*}" != "$regs_logged" ]; then
+				log "charge screen: gauge $regs"
+				regs_logged=${regs%%, ADC*}
+			fi
+		fi
 		if [ $((now - ${gauge_at:-0})) -ge 300 ]; then
-			log "charge screen: $cap% $status, $(($(cat $bat/voltage_now 2>/dev/null || echo 0) / 1000)) mV, $(($(cat $bat/current_now 2>/dev/null || echo 0) / 1000)) mA"
+			log "charge screen: $cap% $status, $(($(cat $bat/voltage_now 2>/dev/null || echo 0) / 1000)) mV, $(($(cat $bat/current_now 2>/dev/null || echo 0) / 1000)) mA; gauge $regs"
 			gauge_at=$now
 		fi
 

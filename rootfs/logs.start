@@ -32,6 +32,14 @@ for p in /sys/class/power_supply/*battery*; do
 	# $((...)) would)
 	v=$(cat $p/voltage_now 2>/dev/null) c=$(cat $p/current_now 2>/dev/null)
 	$LOG system "battery: $(cat $p/capacity)% $(cat $p/status), $((${v:-0} / 1000)) mV, $((${c:-0} / 1000)) mA; gauge $(dmesg | sed -n 's/.*rk817-bsp-battery[^:]*: \(boot: .*\)/\1/p' | tail -n 1)"
+	# the gauge's registers, as the firmware's charge screen logs them
+	# (firmware/init, pmic_regs): GG_STS 0x57 bit 1 relax mode, the
+	# voltage and current ADC values, CHRG_STS 0xeb bits 4-6 charge state
+	mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug
+	r=$(ls /sys/kernel/debug/regmap/*-0020/registers 2>/dev/null | head -n 1)
+	[ -n "$r" ] && set -- $(awk -F': ' '{ g[$1] = $2 }
+		END { print g["56"], g["57"], g["78"] g["79"], g["7a"] g["7b"], g["eb"] }' "$r") &&
+		$LOG system "battery: gauge relax $(( (0x${2:-0} >> 1) & 1 )), charge state $(( (0x${5:-0} >> 4) & 7 )), ADC vol 0x$3 cur 0x$4 (GG_CON $1, GG_STS $2, CHRG_STS $5)"
 done
 # The boot before, kept in RAM by ramoops (/sys/fs/pstore), into
 # logs/pstore (replaced at every boot): the kernel's dump of a panic or oops
