@@ -287,6 +287,11 @@ load_next() {
 		case "$cuv" in [0-9]|[0-9][0-9]|1[0-4][0-9]|150) ;; *) cuv=0 ;; esac
 		case "$luv" in [0-9]|[0-9][0-9]|100) ;; *) luv=0 ;; esac
 		[ "$cuv" -gt 0 ] || [ "$luv" -gt 0 ] && tweak_dtb /next.dtb $cuv $luv
+		# config.txt gpu_max=600 (400): the GPU's top speed; anything else
+		# or no line, 600 (480, gpll's half divider, is off in the tree)
+		v=$(config_get gpu_max)
+		case "$v" in 400) ;; *) v=600 ;; esac
+		gpu_dtb /next.dtb $v
 		set -- "$@" --dtb=/next.dtb
 	fi
 	t0=$(cut -d' ' -f1 /proc/uptime)
@@ -532,8 +537,8 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 }
 
 # --------------------------------------------------------------------------
-# Performance tweaks (config.txt ddr=, cpu_max=, cpu_uv=, logic_uv=; set by
-# Settings > Tweaks). Values other than those in use are a trial, and so
+# Performance tweaks (config.txt ddr=, cpu_max=, gpu_max=, cpu_uv=, logic_uv=;
+# set by Settings > Tweaks). Values other than those in use are a trial, and so
 # are the ones in use when Settings asks for a test. A trial is one of:
 #   boot  (Settings > Apply): kept once the system has started (the
 #         frontend confirms it); a freeze before that puts the values in
@@ -552,7 +557,7 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 #   tweaks-mode    the trial's kind: boot or test
 #   tweaks-ask     from Settings, for the next power on: boot or test
 #   tweaks-result  one line for Settings: how the last trial ended
-TWEAK_KEYS="ddr cpu_max cpu_uv logic_uv"
+TWEAK_KEYS="ddr cpu_max gpu_max cpu_uv logic_uv"
 TWEAK_GOOD=$B/tweaks-good TWEAK_BOOT=$B/tweaks-boot TWEAK_TRIAL=$B/tweaks-trial
 TWEAK_MODE=$B/tweaks-mode TWEAK_ASK=$B/tweaks-ask TWEAK_RESULT=$B/tweaks-result
 TWEAK_ON=no
@@ -617,6 +622,17 @@ cpu_dtb() {
 		[ "${n#opp-}" -le $(($2 * 1000000)) ] 2>/dev/null && fdtput -t s $1 $path/$n status okay
 	done
 	log "tweaks: CPU up to $2 MHz"
+}
+
+# gpu_dtb <dtb> <MHz>: the GPU points above that speed disabled (the OPP
+# core skips a disabled node)
+gpu_dtb() {
+	local path n
+	path=$(fdtget -t s $1 /__symbols__ gpu_opp_table 2>/dev/null) || { log "tweaks: no gpu_opp_table in the device tree"; return; }
+	for n in $(fdtget -l $1 $path); do
+		[ "${n#opp-}" -gt $(($2 * 1000000)) ] 2>/dev/null && fdtput -t s $1 $path/$n status disabled
+	done
+	log "tweaks: GPU up to $2 MHz"
 }
 
 # tweak_dtb <dtb> <cpu mV> <logic mV>: every point of the CPU table

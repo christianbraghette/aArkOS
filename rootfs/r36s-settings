@@ -126,7 +126,24 @@ apply_profile() {
 			echo "$gpu" > "$d/governor"
 	done
 	apply_ram "$gpu"
+	apply_thermal
 	return 0
+}
+
+# The throttling's governors, whatever the profile (the trips and maps:
+# kernel/dts/rk3326-r36s-common.dtsi). The SoC zone, which cools the CPU
+# and the GPU, under power_allocator as in the Rockchip kernel: one power
+# budget (px30.dtsi sustainable-power, the cores' and the GPU's
+# dynamic-power-coefficient) held by a PID loop from the threshold trip,
+# so they settle on their speeds instead of stepping up and down as
+# step_wise does around the target. The GPU zone stays step_wise, its
+# trip a safety net.
+apply_thermal() {
+	for z in /sys/class/thermal/thermal_zone*; do
+		[ "$(cat $z/type 2>/dev/null)" = soc-thermal ] || continue
+		grep -qw power_allocator $z/available_policies 2>/dev/null &&
+			echo power_allocator > $z/policy
+	done
 }
 
 # The memory (px30-ddr's devfreq device "dmc") under the profile's devfreq

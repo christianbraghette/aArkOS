@@ -60,19 +60,29 @@ ddr=786
 #   1608  overclock: 1608 MHz (at 1.4 V, the most Rockchip allows)
 cpu_max=1512
 
+# gpu_max: the highest GPU speed, in MHz.
+#
+#   600  the default (also when this line is missing or empty), above the
+#        520 of Rockchip's own kernel
+#   400  cooler and lighter on the battery
+# (480, the mainline kernel's top, is off: switching to and from it under
+# load hung the system)
+gpu_max=600
+
 # cpu_uv, logic_uv: undervolt in mV. The CPU's voltage (cpu_uv, 0-150)
 # and that of the GPU, the memory and the bus (logic_uv, 0-100, one
 # rail) lowered by that much at every speed: less heat and power, the
 # same speed. Too low gives errors or freezes.
 #
-# A change to ddr, cpu_max, cpu_uv or logic_uv is a trial. Made here, or
-# with Settings > Tweaks > Apply and test: right after the next start the
-# system tests it for about five minutes and keeps it only if the test
-# passes; otherwise, or after a freeze, the last tested values come back
-# here by themselves. Settings > Tweaks > Apply skips the test: the values
-# are kept once the system has started (a freeze before that puts the
-# previous ones back), and Test runs it later on the values in use
-# (tweaks-good, tweaks-boot, tweaks-result on this partition).
+# A change to ddr, cpu_max, gpu_max, cpu_uv or logic_uv is a trial. Made
+# here, or with Settings > Tweaks > Apply
+# and test: right after the next start the system tests it for about five
+# minutes and keeps it only if the test passes; otherwise, or after a
+# freeze, the last tested values come back here by themselves. Settings >
+# Tweaks > Apply skips the test: the values are kept once the system has
+# started (a freeze before that puts the previous ones back), and Test runs
+# it later on the values in use (tweaks-good, tweaks-boot, tweaks-result on
+# this partition).
 cpu_uv=0
 logic_uv=0
 

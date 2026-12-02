@@ -172,6 +172,15 @@
 };
 
 &gpu {
+	/*
+	 * The GPU's power model, for power_allocator (the SoC zone below):
+	 * the dynamic coefficient of the Rockchip kernel's Mali power model
+	 * (px30.dtsi gpu power_model, "arm,mali-simple-power-model",
+	 * dynamic-coefficient 733; uW/MHz/V^2 as the cores' 90). Made for the
+	 * vendor Mali driver, not measured with panfrost: the GPU zone's own
+	 * trip stays as a safety net.
+	 */
+	dynamic-power-coefficient = <733>;
 	mali-supply = <&vdd_logic>;
 	status = "okay";
 };
@@ -202,8 +211,18 @@
 		opp-microvolt = <1050000 1050000 1150000>;
 	};
 
+	/*
+	 * Off: 480 MHz is gpll/2.5, the clock's half divider, the only GPU
+	 * point that is not an integer division of gpll. Under full load,
+	 * with the throttling stepping the GPU 600 <-> 480, the SoC hung
+	 * (frozen screen, no log) within 30-110 s, at 74-87 C; with this
+	 * point off the GPU stepped 717 times between 600, 400, 300 and 200
+	 * MHz at up to 84 C and held (docs/performance.md, "Hangs under full
+	 * load"). dArkOS's "520" is this same 480 at a fixed rate.
+	 */
 	opp-480000000 {
 		opp-microvolt = <1125000 1125000 1150000>;
+		status = "disabled";
 	};
 
 	/*
@@ -323,6 +342,30 @@
 	pinctrl-names = "default", "idle";
 	pinctrl-0 = <&sdio_bus4 &sdio_cmd &sdio_clk>;
 	pinctrl-1 = <&sdio_idle>;
+};
+
+/*
+ * Throttling, as the Rockchip kernel (ArkOS, dArkOS) with mainline's GPU
+ * zone kept. The trips are px30.dtsi's, the same in every RK3326 kernel:
+ * 70 °C threshold, 85 °C target, 115 °C critical, tshut 120.
+ *   - SoC zone: the CPU (px30.dtsi map0) and, as in the Rockchip kernel,
+ *     the GPU (map1 here) share one power budget (sustainable-power 750
+ *     mW) under power_allocator (rootfs/r36s-settings apply_thermal): it
+ *     starts at the threshold and holds the target, giving each what it
+ *     asks for in proportion. The 15 °C window keeps its PID gentle.
+ *   - GPU zone: px30.dtsi's own trip at 85 °C on the GPU's sensor, under
+ *     step_wise, as a safety net should the GPU's power model be off (the
+ *     Rockchip kernel has it as a sensor only). The thermal core applies
+ *     the stronger of the two zones' limits.
+ */
+&soc_thermal {
+	cooling-maps {
+		map1 {
+			trip = <&target>;
+			cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			contribution = <4096>;
+		};
+	};
 };
 
 &tsadc {
