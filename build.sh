@@ -809,9 +809,9 @@ stage_image() {
 	                                         and the system state 30 s after
 	                                         the boot
 	                           retroarch.log RetroArch
-	                           pstore/       kernel log of the boot before,
-	                                         kept in RAM: after a hang or a
-	                                         crash, its last lines
+	                           pstore/       the kernel's dump of a panic
+	                                         or oops of the boot before,
+	                                         kept in RAM across a reset
 	splash.ppm               (optional) custom 640x480 splash, PPM format
 	wipe.list                what the recovery menu's Wipe data offers
 	wipe-system              create an empty file with this name to wipe all
@@ -824,7 +824,8 @@ stage_image() {
 	recovery                 create an empty file with this name to open the
 	                         recovery menu at the next boot (used once)
 	tweaks-good              the performance tweaks (config.txt ddr=,
-	                         cpu_uv=, logic_uv=) that passed their test
+	                         cpu_max=, gpu_max=, cpu_uv=, logic_uv=) that
+	                         passed their test
 	tweaks-trial             new tweaks being tried: if it is still here at
 	                         power on, the test never ended and the good
 	                         values go back into config.txt
@@ -842,8 +843,9 @@ stage_image() {
 	menu) and quit game; the game pauses while the menu is open.
 	Settings: display (brightness, screen off after, dim, font), sound,
 	system (performance, sleep after, power key, performance overlay, date
-	and time), tweaks (memory speed with overclock, CPU and logic undervolt:
-	tested after a restart, kept only if the test passes), emulation
+	and time), tweaks (memory, CPU and GPU top speeds with overclocks, CPU
+	and logic undervolt: tested after a restart, kept only if the test
+	passes), emulation
 	(RetroArch's settings, reset them), about.
 	POWER: a short press sleeps (or opens the power menu: Settings > System >
 	Power key); held 1 s, the power menu (sleep, reboot, power off).

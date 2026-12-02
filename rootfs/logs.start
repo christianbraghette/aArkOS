@@ -34,11 +34,11 @@ for p in /sys/class/power_supply/*battery*; do
 	$LOG system "battery: $(cat $p/capacity)% $(cat $p/status), $((${v:-0} / 1000)) mV, $((${c:-0} / 1000)) mA; gauge $(dmesg | sed -n 's/.*rk817[^:]*: \(boot: .*\)/\1/p' | tail -n 1)"
 done
 # The boot before, kept in RAM by ramoops (/sys/fs/pstore), into
-# logs/pstore (replaced at every boot): its kernel log up to the end
-# (console-ramoops-0, after every boot: the last lines before a hang or a
-# watchdog reset) and the kernel's dump of a panic or oops (dmesg-ramoops-N).
-# The dumps are removed once copied, so the next boot shows only new ones;
-# the console record stays (erasing it would clear this boot's as well).
+# logs/pstore (replaced at every boot): the kernel's dump of a panic or oops
+# (dmesg-ramoops-N), after a reset (a power off loses the RAM). Alpine's
+# kernel has no CONFIG_PSTORE_CONSOLE: no console record, so a hang without
+# a panic leaves nothing. The dumps are removed once copied, so the next
+# boot shows only new ones.
 P=/sys/fs/pstore
 rm -rf $L/pstore
 if [ -n "$(ls $P 2>/dev/null)" ]; then

@@ -6,7 +6,9 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 
 > **Status: alpha.** Builds are not compatible with each other: always flash
 > the full image or copy the whole update. Developed and tested on one clone
-> board tested (clone v12 (v1), panel 8: ST7703 640x480).
+> board (clone v12 (v1), panel 8: ST7703 640x480). Hangs under full load
+> came from the GPU's 480 MHz point (now off); one more hang, at boot, is
+> being checked. See [docs/performance.md](docs/performance.md).
 
 ## Features
 
@@ -23,17 +25,36 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   (system info, settings reset, restart, power off, recovery) and Advanced
   (RetroArch's own menu). Games run in RetroArch with its menu hidden; a
   game is saved when it is quit and resumes from there.
-- **System menu** (press **FN**, also during a game): continue, save and
-  load state, quit game, volume, brightness, performance profile,
-  screenshot, sleep, restart, power off, reboot to recovery. It is drawn
-  over whatever is on screen, without a compositor, and the game pauses
-  while it is open.
+- **System menu** (press **FN**, also during a game): brightness, volume,
+  Settings and Power; in a game also continue, save and load state (slots
+  with a picture), RetroArch's options and quit game. It is drawn on a
+  hardware plane over whatever is on screen (DRM lease, no compositor), and
+  the game pauses while it is open.
+- **Settings**: display (brightness, screen off after, dim), sound (volume,
+  menu sounds), system (performance profile, sleep after, power key,
+  performance overlay, date and time), tweaks, emulation (RetroArch's
+  settings, reset them), about (version, kernel, card, battery, memory,
+  temperature).
+- **Performance**: CPU up to 1512 MHz (the RK3326's rated maximum), GPU up
+  to 600 MHz, memory up to 786 MHz, each with the voltage it needs on a
+  shared logic rail; three profiles (Powersave, Balanced, Performance) and a
+  performance overlay over the games (CPU, GPU, memory, temperature, power).
+- **Tweaks** (Settings > Tweaks, or `config.txt`): memory, CPU and GPU top
+  speeds (overclocks included), CPU and logic undervolt. New values are a trial: after a
+  restart a five-minute test (CPU, GPU and memory under load, memory test,
+  memory speed changes) keeps them only if it passes, and a freeze puts
+  the last good values back by itself.
+- **Board families**: one mainline device tree per family of R36S boards
+  (clone, original, Soysauce), variant overlays, both card slots; see
+  [docs/boards.md](docs/boards.md).
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
   to Home), + R1/L1 save/load state, + R2 fast forward.
 - **zram** compressed swap (512 MB, lzo-rle) for the 1 GB of RAM.
 - **Logs** readable from a PC: `BOOT:/logs/boot.log` is a single timeline
-  of the boot, from U-Boot to Home and the games.
+  of the boot, from U-Boot to Home and the games; a kernel panic or oops
+  of the boot before is kept across a reset (`logs/pstore/`).
+- **Watchdog**: the SoC's watchdog resets a console that hangs.
 
 ## Repository layout
 
@@ -49,7 +70,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 | `tools/` | build helpers: splash, panel overlay import |
 | `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
-| `docs/` | plans and notes |
+| `docs/` | design notes and investigations (see Documentation below) |
 | `out/` | build output (not in git) |
 
 ## Building
@@ -79,6 +100,18 @@ toolchain with the `aarch64-unknown-linux-musl` target; crates are pinned by
 
 Do not edit `build.sh` while a build is running: bash reads it while it runs.
 
+Optional parts, off by default: `VULKAN=1` (PanVK, Vulkan on the Mali-G31)
+and `MUPEN=1` (the Mupen64Plus-Next N64 core; N64 runs on parallel_n64
+otherwise).
+
+Tests:
+
+```sh
+cd src && cargo test                     # unit tests of the Rust programs (host)
+sudo bash tests/qemu/run.sh all          # UI scenarios in QEMU (bochs display)
+sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
+```
+
 ## Installing
 
 1. Write `out/alpine-r36s.img` to a microSD card (e.g. with balenaEtcher or
@@ -93,6 +126,57 @@ Do not edit `build.sh` while a build is running: bash reads it while it runs.
 
 The `README.txt` on the BOOT partition explains its files, the boot and
 recovery menus and the reset options (`wipe-system`, `wipe-games`).
+
+## Performance and tweaks
+
+The speeds, voltages and governors, how each tweak reaches the device tree,
+the tweaks test and the thermal throttling are described in
+[docs/performance.md](docs/performance.md). In short:
+
+| `config.txt` key | Values | Default |
+|---|---|---|
+| `ddr` | 528, 666, 786, 924, 1032 MHz, `boot` (333) | 786 |
+| `cpu_max` | 1512, 1560, 1608 MHz | 1512 |
+| `gpu_max` | 400, 600 MHz | 600 |
+| `cpu_uv` | 0-150 mV | 0 |
+| `logic_uv` | 0-100 mV | 0 |
+
+Settings > Tweaks writes them; a change made by hand in `config.txt` is a
+trial too and is tested at the next start. `BOOT:/tweaks-result` says how
+the last trial ended.
+
+## Logs and troubleshooting
+
+Everything is on the BOOT partition, readable from a PC:
+
+- `logs/boot.log`: one timeline, seconds since power on, from U-Boot to the
+  games (the boot before: `logs/previous/`). The tweaks test writes each
+  step and a heartbeat every 5 s (temperatures, voltages, speeds) here, so
+  the last line after a hang says where it stopped.
+- `logs/system.log`: kernel messages of the firmware and of Alpine, and the
+  system state 30 s after the boot (modules, regulators, memory speed
+  statistics, GPIOs, storage).
+- `logs/pstore/`: the kernel's dump of a panic or oops of the boot before,
+  kept in RAM across a reset (a power off loses it). Alpine's kernel has no
+  console record in pstore, so a hang without a panic leaves nothing here:
+  the heartbeat in `boot.log`, or the serial console (`ttyS5`, 1500000
+  baud), are what show it.
+- `logs/retroarch.log`: RetroArch.
+
+Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
+choice, wipe data, shell), or create an empty file named `recovery` on
+BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
+
+## Documentation
+
+| Document | |
+|---|---|
+| [docs/performance.md](docs/performance.md) | speeds, voltages, profiles, tweaks and their test, throttling; the hangs under load |
+| [docs/boards.md](docs/boards.md) | the R36S board families, device trees, variants and panels |
+| [docs/contracts.md](docs/contracts.md) | the interfaces between Home, the frontend, the system menu, RetroArch and the display |
+| [docs/drm-lease.md](docs/drm-lease.md) | drawing over a running game with a DRM lease and a hardware plane |
+| [docs/retroarch-notes.md](docs/retroarch-notes.md) | RetroArch internals aArkOS relies on (stdin commands, save states, hidden menu) |
+| [docs/plan-pocket-ui.md](docs/plan-pocket-ui.md) | the Pocket UI plan |
 
 ## License
 
