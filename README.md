@@ -74,6 +74,11 @@ favourites) are not built yet.
   restart a five-minute test (CPU, GPU and memory under load, memory test,
   memory speed changes) keeps them only if it passes, and a freeze puts
   the last good values back by itself.
+- **Battery**: the Rockchip kernel's RK817 fuel gauge and charger drivers
+  on the mainline kernel (a smoothed %, full-charge and rest calibration,
+  charging at up to 2 A), in Alpine and on the charge screen alike; the
+  console powers off by itself when the battery runs out. See
+  [docs/battery.md](docs/battery.md).
 - **Board families**: one mainline device tree per family of R36S boards
   (clone, original, Soysauce), variant overlays, both card slots; see
   [docs/boards.md](docs/boards.md).
@@ -93,7 +98,7 @@ favourites) are not built yet.
 | `build.sh` | builds the SD card image (run as root on Debian/Ubuntu or WSL2) |
 | `bootloader/` | U-Boot patches, device tree and defconfig for the RK3326 handhelds |
 | `kernel/dts/` | board families `rk3326-r36s-<family>.dts` (+ `-common.dtsi`), board variant overlays (`variants/`), display panel overlays (`overlays/`); see docs/boards.md |
-| `kernel/modules/` | out-of-tree kernel modules (`panel-generic-dsi.c`, `r36s-joypad.c`, `Kbuild`) |
+| `kernel/modules/` | out-of-tree kernel modules (`Kbuild` lists them): the panel driver, the gamepad, the memory and bus speed drivers, the battery (`rk817-bsp/`), and patches to in-tree drivers that `build.sh` fetches for the running kernel (`*.patch`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
 | `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `home/` (Home, the launcher), `sysmenu/` (system menu). C: `input/` (keys/PMIC helper, also in the firmware) |
@@ -203,6 +208,7 @@ BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
 |---|---|
 | [docs/known-issues.md](docs/known-issues.md) | problems not fixed yet, or not yet understood |
 | [docs/performance.md](docs/performance.md) | speeds, voltages, profiles, tweaks and their test, throttling; the hangs under load |
+| [docs/battery.md](docs/battery.md) | the fuel gauge and the charger: the Rockchip drivers, board values, compared with the other systems |
 | [docs/boards.md](docs/boards.md) | the R36S board families, device trees, variants and panels |
 | [docs/contracts.md](docs/contracts.md) | the interfaces between Home, the frontend, the system menu, RetroArch and the display |
 | [docs/drm-lease.md](docs/drm-lease.md) | drawing over a running game with a DRM lease and a hardware plane |
@@ -221,12 +227,14 @@ stated in their `SPDX-License-Identifier` header or below:
 | Files | License | Origin |
 |---|---|---|
 | `kernel/modules/panel-generic-dsi.c` | GPL-2.0 | ArchR generic MIPI-DSI panel driver, based on the Rocktech jh057n00900 driver (Purism) |
+| `kernel/modules/rk817-bsp/rk817_battery.c`, `rk817_charger.c` | GPL-2.0+, GPL-2.0-only | the Rockchip kernel's RK817 drivers (develop-6.12), changed for mainline as their headers list |
+| `kernel/modules/*.c`, `*.patch`, `rk817-bsp/rk817_bsp_core.c` | GPL-2.0 | kernel modules and patches to Linux drivers; `rtl8xxxu.patch` holds ArchR's fixes |
 | `kernel/dts/rk3326-r36s-*.dts*`, `kernel/dts/variants/` | GPL-2.0+ OR MIT | written for aArkOS from the factory device trees and Arch R's mainline trees, structure following mainline RK3326 trees |
 | `kernel/dts/overlays/*.dtso` | GPL-2.0+ OR MIT | generated with ArchR's panel converter from vendor device trees |
 | `bootloader/` | GPL-2.0+ (U-Boot) | U-Boot device trees and patches; `0001-*.patch` by Danil Zagoskin, recipe as in ArchR |
 
-The kernel module is built as a separate module for the Linux kernel (GPL-2.0)
-and is not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
+The kernel modules are built as separate modules for the Linux kernel
+(GPL-2.0) and are not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
 license) for Home and the system menu; the Rust programs use crates under MIT/Apache-2.0
 licenses (see `src/Cargo.lock`). The OS
 images also contain Alpine Linux packages, each under its own license.

@@ -25,6 +25,45 @@ Sysfs: `/sys/class/power_supply/rk817-battery` (`capacity`, `status`,
 `voltage_now`, `current_now`, ...), `/sys/class/power_supply/rk817-charger`
 (`online`). The red LED follows `rk817-battery-charging`.
 
+## How the % moves
+
+- **At power on** the gauge starts from the % and the charge counter it
+  saved in the PMIC, never from a voltage measured under the charger. It
+  starts over from the voltage only when the battery was disconnected
+  (`first 1` in the log), and takes the counter when the counter and the
+  saved capacity differ by more than 10% (`halt 1`). There is no time
+  rule: the mainline driver's "off for 30 minutes, start from the
+  voltage" (the old 70%-at-power-on bug) is gone.
+- **Charging**: "Charging" while the charger is in and the % below 100,
+  even after the charger IC stopped; the % shown follows the counter's
+  (`rsoc`) at a limited pace.
+- **End of charge** (the RK817's CHARGE_FINISH, under `chrg_finish_cur`):
+  the counter is set to the full capacity, and the % shown climbs to 100
+  by 1% every minute or two. With a gauge in step that is the last few %;
+  a long climb means the % was off before.
+- **Resume from sleep**: after a long enough rest (the PMIC samples the
+  relaxed voltage every 8 minutes, `RLX_SPT`), that voltage corrects the
+  counter
+  (`sleep relax voltage calib` in the log).
+- **Empty**: under `power_off_thresd` the % goes to 0 and the console
+  powers off (dArkOS's rule, below).
+
+## Logs
+
+On the card's BOOT partition (`logs/`):
+
+| Where | Line | Says |
+|---|---|---|
+| `system.log`, `boot.log` | `rk817-bsp-battery ...: boot: dsoc ... rsoc ..., counter ... mAh, fcc ... mAh, first .., halt .. (..), off .. min, power-on .. mV, now .. mV .. mA` | where the gauge started: the % shown and the counter's (x1000), the counter, the full capacity, first power on, the halt rule, minutes off |
+| `boot.log` | `battery: ..% <status>, .. mV, .. mA; gauge boot: ...` | the gauge as Alpine starts |
+| `boot.log` | `battery: gauge relax .., charge state .., ADC vol 0x.... cur 0x.... (GG_CON .., GG_STS .., CHRG_STS ..)` | the PMIC's own registers: relax mode (GG_STS bit 1), the charge state (CHRG_STS bits 4-6: 0 off, 2 trickle, 3 CC/CV, 4 finished, 5-7 errors), the raw voltage and current readings |
+| `boot.log`, firmware | `charge screen: ..% <status>, .. mV, .. mA; gauge ...` | every 5 minutes on the charge screen, with the registers; `charge screen: gauge ...` when relax mode or the charge state changes |
+| `boot.log`, shutdown | `LEDs: ..., battery ...`, `gauge: ...` | the battery at power off and the driver's last lines |
+
+The voltage and current readings can stand still for a long time while the
+% moves (see [known-issues.md](known-issues.md)): the register lines are
+there to find out why.
+
 ## Changes to the Rockchip drivers
 
 Each file's header lists them; in short:

@@ -19,6 +19,27 @@ on the card cannot: the lines written after `switch_root` are not synced
 until later, and `logs/pstore/` only ever holds a panic or oops dump
 (Alpine's kernel has no `CONFIG_PSTORE_CONSOLE`).
 
+## Battery voltage and current readings freeze
+
+On the charge screen, the battery voltage and current the gauge reports
+stayed the same for half an hour (the % kept moving: it follows the charge
+counter), and Alpine read the same values right after the boot, a
+positive current with the charger unplugged. They came back after a minute
+or two of use. The guess: the RK817 stops updating them in relax mode,
+with the current under `sleep_enter_current` (300 mA), as at the end of a
+charge. Not proven: the mainline driver before showed the same at about
+500 mA. The charge screen and `system.log` now log the gauge's registers
+(relax mode, charge state, the raw readings) to tell; see
+[battery.md](battery.md).
+
+## The battery % after another system or an older build
+
+The gauge keeps its % and its charge counter in the PMIC, not on the
+card: after a system that kept them differently (aArkOS before the
+Rockchip drivers, other distributions), the % shown at first can be far
+off. One full charge, left on the charger until it shows 100%, sets it
+right.
+
 ## The GPU's power model is borrowed
 
 The throttling gives the CPU and the GPU one power budget

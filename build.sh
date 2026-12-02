@@ -895,6 +895,10 @@ stage_image() {
 	               recovery menu -> Board.
 	Charge screen: shown when the device is turned on by plugging the charger;
 	short press POWER = screen on/off, hold POWER = boot.
+	Battery:       the % is kept by the PMIC, across power offs. After
+	               another system it can be off at first: one full charge
+	               (left plugged in until 100%) sets it right. When the
+	               battery runs out, the device powers off by itself.
 	EOF
 	sed -i 's/$/\r/' "$W/README.txt"
 	mcopy -i "$FAT" "$W/README.txt" ::/README.txt

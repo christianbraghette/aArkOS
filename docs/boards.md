@@ -161,7 +161,8 @@ first things to check:
   enable (gpio3 PC4) and no "use-ext-amplifier", and V05 with neither,
   which would mean the class-D output (SPKO);
 - both: stick ranges and directions (Soysauce: narrower, per Arch R),
-  battery values (Arch R's); the shared SD I/O (see "SD cards"): one card
+  battery values (from dArkOS's trees, see [battery.md](battery.md)); the
+  shared SD I/O (see "SD cards"): one card
   in UHS-I, two cards at 3.3 V, a card put in TF2 while TF1 runs at 1.8 V
   waiting for a resume.
 

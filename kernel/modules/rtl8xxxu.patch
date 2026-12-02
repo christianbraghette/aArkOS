@@ -10,6 +10,8 @@ kernel's tag and applies this with -p1 in its build copy):
 
 Rebased on 7.3.6: rx_urb_wq is a delayed work there.
 
+SPDX-License-Identifier: GPL-2.0-only
+
 --- a/core.c
 +++ b/core.c
 @@ -6222,10 +6222,18 @@
