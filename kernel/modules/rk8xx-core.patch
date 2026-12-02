@@ -1,0 +1,39 @@
+aArkOS: the RK817 core as the Rockchip kernel (develop-6.12) has it for the
+RTC:
+- the RTC is not stopped when the PMIC is set up. Mainline stops it there
+  and only the RTC driver starts it again: the firmware kernel has no RTC
+  driver, so the clock stood still from every power on until Alpine loaded
+  rtc-rk808, through the whole charge screen, and while the device was off
+  after a power off from the firmware;
+- the RTC alarm and period interrupts are turned off at shutdown, as the
+  Rockchip kernel's rk817_shutdown_prepare.
+
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/rk8xx-core.c
++++ b/rk8xx-core.c
+@@ -203,7 +203,6 @@
+ };
+ 
+ static const struct rk808_reg_data rk817_pre_init_reg[] = {
+-	{RK817_RTC_CTRL_REG, RTC_STOP, RTC_STOP},
+ 	/* Codec specific registers */
+ 	{ RK817_CODEC_DTOP_VUCTL, MASK_ALL, 0x03 },
+ 	{ RK817_CODEC_DTOP_VUCTIME, MASK_ALL, 0x00 },
+@@ -747,6 +746,15 @@
+ 		break;
+ 	case RK809_ID:
+ 	case RK817_ID:
++		/*
++		 * The RTC alarm and period interrupts off, as the Rockchip
++		 * kernel's rk817_shutdown_prepare: an alarm left set must not
++		 * turn the device back on.
++		 */
++		regmap_update_bits(rk808->regmap, RK817_INT_STS_MSK_REG0,
++				   0x3 << 5, 0x3 << 5);
++		regmap_update_bits(rk808->regmap, RK817_RTC_INT_REG,
++				   0x3 << 2, 0);
+ 		ret = regmap_update_bits(rk808->regmap,
+ 					 RK817_SYS_CFG(3),
+ 					 RK817_SLPPIN_FUNC_MSK,
