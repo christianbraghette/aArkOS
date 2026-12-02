@@ -13,33 +13,6 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 > board (clone v12 (v1), panel 8: ST7703 640x480). See
 > [docs/known-issues.md](docs/known-issues.md).
 
-## Screenshots
-
-Mockups of the Pocket UI (`tools/make-ui-mockups.py`): every screen is
-drawn in 320x240 pixel art with the system's own font, icons and colours,
-and shown at 2x on the 640x480 panel. They are the design the UI kit
-follows; a few things in them (Network, colour and font settings,
-favourites) are not built yet.
-
-<table>
-  <tr>
-    <td><img src="docs/mockups/pocket/01-home.png" width="320" alt="Home: the selected system and its last played game, the systems in a row below"><br><sub><b>Home</b>: the systems with games, the last one played</sub></td>
-    <td><img src="docs/mockups/pocket/02-games.png" width="320" alt="A system's game list with the selected game's details"><br><sub><b>Games</b>: a system's list</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/mockups/pocket/05-game-menu.png" width="320" alt="Game menu: save slot with its picture, resume, save, load, options, restart, quit game"><br><sub><b>Game menu</b> (FN in a game): save states with a picture</sub></td>
-    <td><img src="docs/mockups/pocket/07-volume.png" width="320" alt="Volume pop-up and a save message over a running game"><br><sub><b>Pop-ups</b> over the running game</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/mockups/pocket/03-settings.png" width="320" alt="Settings tiles"><br><sub><b>Settings</b></sub></td>
-    <td><img src="docs/mockups/pocket/04-settings-display.png" width="320" alt="Display settings: brightness, screen off after, dim"><br><sub><b>Settings &gt; Display</b></sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/mockups/pocket/06-power.png" width="320" alt="Power menu: sleep, restart, power off"><br><sub><b>Power</b> (hold the power key)</sub></td>
-    <td><img src="docs/mockups/pocket/08-kit.png" width="320" alt="The Pocket UI kit: fonts, icons, buttons, rows"><br><sub><b>The kit</b>: font, icons and components</sub></td>
-  </tr>
-</table>
-
 ## Features
 
 - **Mainline kernel** (Alpine `linux-stable`) plus a handful of out-of-tree
@@ -90,6 +63,33 @@ favourites) are not built yet.
   of the boot, from U-Boot to Home and the games; a kernel panic or oops
   of the boot before is kept across a reset (`logs/pstore/`).
 - **Watchdog**: the SoC's watchdog resets a console that hangs.
+
+## Screenshots
+
+Mockups of the Pocket UI (`tools/make-ui-mockups.py`): every screen is
+drawn in 320x240 pixel art with the system's own font, icons and colours,
+and shown at 2x on the 640x480 panel. They are the design the UI kit
+follows; a few things in them (Network, colour and font settings,
+favourites) are not built yet.
+
+<table>
+  <tr>
+    <td><img src="docs/mockups/pocket/01-home.png" width="320" alt="Home: the selected system and its last played game, the systems in a row below"><br><sub><b>Home</b>: the systems with games, the last one played</sub></td>
+    <td><img src="docs/mockups/pocket/02-games.png" width="320" alt="A system's game list with the selected game's details"><br><sub><b>Games</b>: a system's list</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/05-game-menu.png" width="320" alt="Game menu: save slot with its picture, resume, save, load, options, restart, quit game"><br><sub><b>Game menu</b> (FN in a game): save states with a picture</sub></td>
+    <td><img src="docs/mockups/pocket/07-volume.png" width="320" alt="Volume pop-up and a save message over a running game"><br><sub><b>Pop-ups</b> over the running game</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/03-settings.png" width="320" alt="Settings tiles"><br><sub><b>Settings</b></sub></td>
+    <td><img src="docs/mockups/pocket/04-settings-display.png" width="320" alt="Display settings: brightness, screen off after, dim"><br><sub><b>Settings &gt; Display</b></sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/06-power.png" width="320" alt="Power menu: sleep, restart, power off"><br><sub><b>Power</b> (hold the power key)</sub></td>
+    <td><img src="docs/mockups/pocket/08-kit.png" width="320" alt="The Pocket UI kit: fonts, icons, buttons, rows"><br><sub><b>The kit</b>: font, icons and components</sub></td>
+  </tr>
+</table>
 
 ## Repository layout
 
