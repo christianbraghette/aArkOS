@@ -687,6 +687,10 @@ stage_modules() {
 	# Alpine's below: px30-ddr scales the DDR with its counters
 	curl -fsSL "$B/drivers/devfreq/event/rockchip-dfi.c?h=$TAG" -o "$M/rockchip-dfi.c"
 	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-dfi.patch"
+	# The RK817 core that keeps the RTC running (see the patch), replacing
+	# Alpine's below
+	curl -fsSL "$B/drivers/mfd/rk8xx-core.c?h=$TAG" -o "$M/rk8xx-core.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk8xx-core.patch"
 	# The Rockchip display driver with a rate switch that only changes the
 	# vertical blank (the panel's 50 Hz mode) without a modeset, so the panel
 	# does not blink (see the patch); replaces Alpine's below
@@ -729,6 +733,7 @@ stage_modules() {
 		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
 			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
 			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko* \
+			/lib/modules/$KVER/kernel/drivers/mfd/rk8xx-core.ko* \
 			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
 			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko*
 		depmod -a $KVER
@@ -975,6 +980,13 @@ stage_firmware() {
 	sed -i 's|^obj-$(CONFIG_CHARGER_RK817)[[:space:]]*+= rk817_charger.o$|obj-$(CONFIG_CHARGER_RK817)	+= rk817-bsp/|' \
 		"$KS/drivers/power/supply/Makefile"
 	grep -q "rk817-bsp/" "$KS/drivers/power/supply/Makefile"
+	# The same RK817 core as Alpine's (see stage_modules): without it the
+	# firmware, which has no RTC driver, would stop the clock at every power
+	# on. The tree is kept between builds: patched once.
+	patch -d "$KS/drivers/mfd" -p1 -R --dry-run -s -f \
+		< "$HERE/kernel/modules/rk8xx-core.patch" >/dev/null 2>&1 ||
+		patch -d "$KS/drivers/mfd" -p1 --no-backup-if-mismatch -s \
+			< "$HERE/kernel/modules/rk8xx-core.patch"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
