@@ -1,0 +1,74 @@
+aArkOS: the RK817's RTC read and written as it is, as the Rockchip kernel
+(develop-4.4 and develop-6.12) does: only the RK808 and RK818 count a 31st
+of November. Mainline converts for every Rockchip PMIC, so on the RK817 the
+registers held a date one day per year since 2016 behind (11 days in
+December 2026), other systems read it wrong, and the clock jumped one day
+ahead once a year. Measured on the device (2026-12-02, through the driver:
+30 November 23:59:50 in the registers, 15 s later 1 December 00:00:05).
+
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/rtc-rk808.c
++++ b/rtc-rk808.c
+@@ -54,6 +54,8 @@
+ 	struct rtc_device *rtc;
+ 	struct rk_rtc_compat_reg *creg;
+ 	int irq;
++	/* the PMIC counts a 31st of November (RK808, RK818) */
++	bool nov31;
+ };
+ 
+ /*
+@@ -136,7 +138,8 @@
+ 	tm->tm_mon = (bcd2bin(rtc_data[4] & MONTHS_REG_MSK)) - 1;
+ 	tm->tm_year = (bcd2bin(rtc_data[5] & YEARS_REG_MSK)) + 100;
+ 	tm->tm_wday = bcd2bin(rtc_data[6] & WEEKS_REG_MSK);
+-	rockchip_to_gregorian(tm);
++	if (rk808_rtc->nov31)
++		rockchip_to_gregorian(tm);
+ 	dev_dbg(dev, "RTC date/time %ptRd(%d) %ptRt\n", tm, tm->tm_wday, tm);
+ 
+ 	return ret;
+@@ -150,7 +153,8 @@
+ 	int ret;
+ 
+ 	dev_dbg(dev, "set RTC date/time %ptRd(%d) %ptRt\n", tm, tm->tm_wday, tm);
+-	gregorian_to_rockchip(tm);
++	if (rk808_rtc->nov31)
++		gregorian_to_rockchip(tm);
+ 	rtc_data[0] = bin2bcd(tm->tm_sec);
+ 	rtc_data[1] = bin2bcd(tm->tm_min);
+ 	rtc_data[2] = bin2bcd(tm->tm_hour);
+@@ -206,7 +210,8 @@
+ 	alrm->time.tm_mday = bcd2bin(alrm_data[3] & DAYS_REG_MSK);
+ 	alrm->time.tm_mon = (bcd2bin(alrm_data[4] & MONTHS_REG_MSK)) - 1;
+ 	alrm->time.tm_year = (bcd2bin(alrm_data[5] & YEARS_REG_MSK)) + 100;
+-	rockchip_to_gregorian(&alrm->time);
++	if (rk808_rtc->nov31)
++		rockchip_to_gregorian(&alrm->time);
+ 
+ 	ret = regmap_read(rk808_rtc->regmap, rk808_rtc->creg->int_reg, &int_reg);
+ 	if (ret) {
+@@ -257,7 +262,8 @@
+ 	dev_dbg(dev, "alrm set RTC date/time %ptRd(%d) %ptRt\n",
+ 		&alrm->time, alrm->time.tm_wday, &alrm->time);
+ 
+-	gregorian_to_rockchip(&alrm->time);
++	if (rk808_rtc->nov31)
++		gregorian_to_rockchip(&alrm->time);
+ 	alrm_data[0] = bin2bcd(alrm->time.tm_sec);
+ 	alrm_data[1] = bin2bcd(alrm->time.tm_min);
+ 	alrm_data[2] = bin2bcd(alrm->time.tm_hour);
+@@ -390,6 +396,11 @@
+ 	case RK817_ID:
+ 		rk808_rtc->creg = &rk817_creg;
+ 		break;
++	case RK808_ID:
++	case RK818_ID:
++		rk808_rtc->creg = &rk808_creg;
++		rk808_rtc->nov31 = true;
++		break;
+ 	default:
+ 		rk808_rtc->creg = &rk808_creg;
+ 		break;

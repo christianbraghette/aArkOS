@@ -12,6 +12,7 @@ obj-m += px30-ddr.o		# DDR rate through BL31, fixed or scaled (aArkOS, after Arc
 obj-m += rockchip-dfi.o		# CONFIG_DEVFREQ_EVENT_ROCKCHIP_DFI, with the PX30 added (rockchip-dfi.patch)
 obj-m += px30-bus.o		# vdd_logic floor for the CPU rate (aArkOS, after the Rockchip kernel's rockchip_bus)
 obj-m += rk8xx-core.o		# CONFIG_MFD_RK8XX, the RTC kept running and its interrupts off at shutdown (rk8xx-core.patch)
+obj-m += rtc-rk808.o		# CONFIG_RTC_DRV_RK808, the RK817 read without the 31 November conversion (rtc-rk808.patch)
 obj-m += rk817-bsp/		# CONFIG_CHARGER_RK817: the Rockchip kernel's fuel gauge and charger (rk817_bsp)
 obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl8xxxu.patch)
 obj-m += rockchipdrm/		# CONFIG_DRM_ROCKCHIP, rate switch on the vertical blank without a modeset (rockchip-vop-vfp.patch)

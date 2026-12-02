@@ -486,9 +486,6 @@ stage_rootfs() {
 	no_umounts="/data:/boot:/media/root-ro"
 	EOF
 	install -m 0755 "$HERE/rootfs/logs.start" "$R/etc/local.d/90-logs.start"
-	# TEMPORARY: the 31 November RTC test, once at boot (rootfs/rtc-test.start)
-	install -D -m 0755 "$HERE/tools/rtc-november-test.sh" "$R/usr/libexec/r36s/rtc-november-test"
-	install -m 0755 "$HERE/rootfs/rtc-test.start" "$R/etc/local.d/95-rtc-test.start"
 	printf 'auto lo\niface lo inet loopback\n' > "$R/etc/network/interfaces"
 	cp "$HERE/rootfs/modules" "$R/etc/modules"
 	mkdir -p "$R/etc/rc.conf.d"
@@ -694,6 +691,14 @@ stage_modules() {
 	# Alpine's below
 	curl -fsSL "$B/drivers/mfd/rk8xx-core.c?h=$TAG" -o "$M/rk8xx-core.c"
 	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk8xx-core.patch"
+	# The RK817's RTC without the 31 November conversion (see the patch),
+	# replacing Alpine's below
+	curl -fsSL "$B/drivers/rtc/rtc-rk808.c?h=$TAG" -o "$M/rtc-rk808.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtc-rk808.patch"
+	# The RK817's RTC without the 31 November conversion (see the patch),
+	# replacing Alpine's below
+	curl -fsSL "$B/drivers/rtc/rtc-rk808.c?h=$TAG" -o "$M/rtc-rk808.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtc-rk808.patch"
 	# The Rockchip display driver with a rate switch that only changes the
 	# vertical blank (the panel's 50 Hz mode) without a modeset, so the panel
 	# does not blink (see the patch); replaces Alpine's below
@@ -737,6 +742,7 @@ stage_modules() {
 			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
 			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko* \
 			/lib/modules/$KVER/kernel/drivers/mfd/rk8xx-core.ko* \
+			/lib/modules/$KVER/kernel/drivers/rtc/rtc-rk808.ko* \
 			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
 			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko*
 		depmod -a $KVER
