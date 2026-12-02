@@ -209,29 +209,61 @@ pub fn background() -> Canvas {
     c
 }
 
-/// The vaporwave floor: a perspective grid from the horizon down, PINK
-/// lines fading into PURPLE toward the horizon
+/// The vaporwave floor (the same as the splash's and RetroArch's
+/// wallpaper, tools/make-splash.py floor()): a perspective wireframe from
+/// the horizon down, horizontal lines closer together toward it, 33 lines
+/// fanning out from under it; PINK lines fading smoothly into PURPLE
+/// toward the horizon (fade()), over INDIGO into NIGHT
 pub fn floor(c: &mut Canvas, horizon: i32) {
     let fh = H - horizon;
     shape(c, 0, horizon, W, fh, 0, Fill::gradient(horizon, fh, &[INDIGO, NIGHT, NIGHT]));
-    c.fill(0, horizon, W, 1, PINK);
-    let line = |dy: i32| if dy < 18 { PURPLE } else if dy < 50 { PINK_LIP } else { PINK };
-    // horizontal lines, closer together near the horizon
-    let (mut d, mut y) = (2.0f64, horizon as f64 + 2.0);
-    while y < H as f64 {
-        let yy = y as i32;
-        c.fill(0, yy, W, 1, line(yy - horizon));
-        d *= 1.45;
-        y += d;
+    let col = |y: i32| fade(horizon, y);
+    for i in 1..30 {
+        let y = horizon + (f64::from(i * i) * 0.55) as i32;
+        if y >= H {
+            break;
+        }
+        c.fill(0, y, W, 1, col(y));
     }
-    // lines toward the vanishing point
-    let vx = W / 2;
-    for k in -14..=14 {
-        let bx = vx + k * 48;
-        for yy in horizon + 1..H {
-            let t = (yy - horizon) as f64 / fh as f64;
-            let x = (vx as f64 + (bx - vx) as f64 * t) as i32;
-            c.put(x, yy, line(yy - horizon), 255);
+    c.fill(0, horizon, W, 1, col(horizon));
+    let cx = W / 2;
+    for i in -16..=16 {
+        line(c, cx + i * 6, horizon, cx + i * 60, H, &col);
+    }
+}
+
+/// The colour of the floor's lines at row y: PURPLE at the horizon into
+/// PINK_LIP, then PINK at the bottom (as tools/make-splash.py fade(), the
+/// same rounding, so that the splash and Home match pixel for pixel)
+fn fade(horizon: i32, y: i32) -> u32 {
+    let t = f64::from(y - horizon) / f64::from(H - horizon);
+    let (a, b, f) = if t < 0.45 { (PURPLE, PINK_LIP, t / 0.45) } else { (PINK_LIP, PINK, (t - 0.45) / 0.55) };
+    let f = f.clamp(0.0, 1.0);
+    let ch = |c: u32, s: u32| f64::from(c >> s & 255);
+    [16u32, 8, 0]
+        .iter()
+        .map(|&s| ((ch(a, s) + (ch(b, s) - ch(a, s)) * f + 0.5) as u32) << s)
+        .sum()
+}
+
+/// A line from x0,y0 to x1,y1 (Bresenham), each pixel coloured by its row
+fn line(c: &mut Canvas, mut x0: i32, mut y0: i32, x1: i32, y1: i32, col: &dyn Fn(i32) -> u32) {
+    let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+    let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
+    let mut err = dx + dy;
+    loop {
+        c.put(x0, y0, col(y0), 255);
+        if x0 == x1 && y0 == y1 {
+            return;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
         }
     }
 }

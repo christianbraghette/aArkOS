@@ -3,7 +3,9 @@
 """Generate the default 640x480 boot splash of aArkOS (splash.png).
 
 Pixel art drawn at 320x240 and scaled 2x: vaporwave sunset over the Monte
-Rosa massif, mirrored in a lake, "aArkOS" in chrome letters.
+Rosa massif over the vaporwave wireframe floor of Home's background,
+"aArkOS" in chrome letters. The second file, RetroArch's menu wallpaper, is the same
+scene darkened (Home draws it as its background).
 
 Usage: tools/make-splash.py [rootfs/splash.png [rootfs/rgui/aarkos-wallpaper.png]]
 
@@ -12,7 +14,7 @@ it to the PPM format busybox fbsplash needs.
 """
 import math
 import sys
-from PIL import Image, ImageDraw
+from PIL import Image
 
 W, H = 320, 240
 out = sys.argv[1] if len(sys.argv) > 1 else "splash.png"
@@ -126,29 +128,102 @@ for x in sorted(ridge):
     if 0 <= y0 < H:
         px[x, y0] = snow_l if y0 < snow_to else rock_l
 
-# Lake: the scene mirrored, darker, with horizontal ripples
-for y in range(hz, H):
-    sy = hz - (y - hz) - 1
-    for x in range(W):
-        if 0 <= sy:
-            k = 0.55 if (y // 2) % 3 else 0.35
-            r_, g_, b_ = px[min(W - 1, x + (2 if (y // 3) % 2 else 0)), sy]
-            px[x, y] = (int(r_ * k), int(g_ * k), int(b_ * k + 20))
-ImageDraw.Draw(img).line((0, hz, W, hz), fill=(255, 150, 220))
+# The floor: the vaporwave grid of Home's background (src/ui/src/pocket/
+# paint.rs floor(), the same colours and measures) over the lake, and the
+# same snowflakes (snow()), so that the splash, Home and RetroArch's menu
+# share one scene. Colours of rootfs/theme/aarkos.theme.
+INDIGO, PURPLE = (0x28, 0x1e, 0x64), (0x78, 0x32, 0x96)
+PINK, PINK_LIP = (0xff, 0x96, 0xdc), (0xc8, 0x50, 0x9a)
+SNOW, LAVENDER = (0xfa, 0xe6, 0xfa), (0xaa, 0x96, 0xdc)
 
-# RetroArch's menu (RGUI) wallpaper: the same scene without the title,
-# pulled toward the theme's night blue (NIGHT in rootfs/theme/aarkos.theme)
-# so that the menu text reads well on it and the menu colours match it.
-# RGUI draws at 320x240 and does not scale wallpapers.
+
+def line_pts(x0, y0, x1, y1):
+    """the pixels of a line (Bresenham), as Home's floor() draws them"""
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    err = dx + dy
+    while True:
+        yield x0, y0
+        if x0 == x1 and y0 == y1:
+            return
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+
+def fade(horizon, y):
+    """the colour of the floor's lines at row y: PURPLE at the horizon into
+    PINK_LIP, then PINK at the bottom (paint.rs fade(), the same rounding)"""
+    t = (y - horizon) / (H - horizon)
+    a, b, f = (PURPLE, PINK_LIP, t / 0.45) if t < 0.45 else (PINK_LIP, PINK, (t - 0.45) / 0.55)
+    f = min(max(f, 0.0), 1.0)
+    return tuple(int(p + (q - p) * f + 0.5) for p, q in zip(a, b))
+
+
+def floor(px, horizon):
+    """the vaporwave floor (Home's: src/ui/src/pocket/paint.rs floor()): a
+    perspective wireframe from the horizon down, horizontal lines closer
+    together toward it, 33 lines fanning out from under it; PINK lines
+    fading smoothly into PURPLE toward the horizon (fade()), over INDIGO
+    into NIGHT"""
+    fh = H - horizon
+    stops = [INDIGO, NIGHT, NIGHT]
+    for y in range(horizon, H):
+        t = min(max((y - horizon) / max(fh - 1, 1), 0.0), 1.0) * 2
+        i = min(int(t), 1)
+        f = t - i
+        for x in range(W):
+            px[x, y] = stops[i + 1] if f * 16 > BAYER[y & 3][x & 3] + 0.5 else stops[i]
+
+    def col(y):
+        return fade(horizon, y)
+    for i in range(1, 30):
+        y = horizon + int(i * i * 0.55)
+        if y >= H:
+            break
+        for x in range(W):
+            px[x, y] = col(y)
+    for x in range(W):
+        px[x, horizon] = col(horizon)
+    cx = W // 2
+    for i in range(-16, 17):
+        for x, y in line_pts(cx + i * 6, horizon, cx + i * 60, H):
+            if 0 <= x < W and 0 <= y < H:
+                px[x, y] = col(y)
+
+
+def snow(px):
+    seed = 7
+    for _ in range(70):
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        x, y = seed % W, (seed >> 9) % H
+        px[x, y] = SNOW if seed & 0x100 else LAVENDER
+        if seed & 0x600 == 0 and x + 1 < W:
+            px[x + 1, y] = SNOW
+
+
+# RetroArch's menu (RGUI) wallpaper: Home's background without its veil
+# (Home adds it): the scene pulled toward the theme's night blue so that
+# the menu text reads well on it, then the floor and the snow. RGUI draws
+# at 320x240 and does not scale wallpapers.
 if len(sys.argv) > 2:
     wall = img.copy()
     q = wall.load()
     k = 0.38    # share of the scene kept, the same everywhere
-    for y in range(H):
+    for y in range(hz):
         for x in range(W):
             q[x, y] = tuple(int(v * k + n * (1 - k)) for v, n in zip(q[x, y], NIGHT))
+    floor(q, hz)
+    snow(q)
     wall.save(sys.argv[2])
     print(f"wrote {sys.argv[2]}")
+
+# The splash: the scene in full colour over the same floor
+floor(px, hz)
 
 # "aArkOS": chrome letters, dark edge, cyan drop shadow
 pts, tw, th = text_pixels("aArkOS", 5)

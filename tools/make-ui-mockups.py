@@ -429,29 +429,48 @@ def row(c, x, y, w, label, value=None, sel=False, kind="text", detail=None):
         c.fill(x1 - 3, y + 6, 3, 3, dim)
 
 
+def fade(horizon, y):
+    """the colour of the floor's lines at row y: PURPLE at the horizon into
+    PINK_LIP, then PINK at the bottom (paint.rs fade(), the same rounding)"""
+    t = (y - horizon) / (H - horizon)
+    a, b, f = (PURPLE, PINK_LIP, t / 0.45) if t < 0.45 else (PINK_LIP, PINK, (t - 0.45) / 0.55)
+    f = min(max(f, 0.0), 1.0)
+    ch = lambda v, s: v >> s & 255
+    return sum(int(ch(a, s) + (ch(b, s) - ch(a, s)) * f + 0.5) << s for s in (16, 8, 0))
+
+
 def grid_floor(c, horizon):
-    """the vaporwave floor: a perspective grid from the horizon down, PINK
-    lines fading into PURPLE toward the horizon, over the night"""
+    """the vaporwave floor (src/ui/src/pocket/paint.rs floor(), the same as
+    the splash's): a perspective wireframe from the horizon down, PINK lines
+    fading smoothly into PURPLE toward the horizon, over the night"""
     shape(c, 0, horizon, W, H - horizon, 0, gradient(horizon, H - horizon, [INDIGO, NIGHT, NIGHT]))
-    c.fill(0, horizon, W, 1, PINK)
-    # horizontal lines, closer together near the horizon
-    d = 2.0
-    y = horizon + 2.0
-    while y < H:
-        yy = int(y)
-        col = PURPLE if yy - horizon < 18 else PINK_LIP if yy - horizon < 50 else PINK
-        c.fill(0, yy, W, 1, col)
-        d *= 1.45
-        y += d
-    # lines toward the vanishing point
-    vx = W // 2
-    for k in range(-14, 15):
-        bx = vx + k * 48
-        for yy in range(horizon + 1, H):
-            t = (yy - horizon) / (H - horizon)
-            x = int(vx + (bx - vx) * t)
-            col = PURPLE if yy - horizon < 18 else PINK_LIP if yy - horizon < 50 else PINK
-            c.put(x, yy, col)
+
+    def col(y):
+        return fade(horizon, y)
+    for i in range(1, 30):
+        y = horizon + int(i * i * 0.55)
+        if y >= H:
+            break
+        c.fill(0, y, W, 1, col(y))
+    c.fill(0, horizon, W, 1, col(horizon))
+    cx = W // 2
+    for i in range(-16, 17):
+        # Bresenham, as paint.rs line()
+        x0, y0, x1, y1 = cx + i * 6, horizon, cx + i * 60, H
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+        err = dx + dy
+        while True:
+            c.put(x0, y0, col(y0))
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
 
 
 def background(c, veil=60, floor=150):
