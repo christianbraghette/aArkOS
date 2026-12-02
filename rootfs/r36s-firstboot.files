@@ -5,4 +5,3 @@
 /etc/mke2fs.conf
 /usr/sbin/mkfs.exfat
 /usr/sbin/fsck.exfat
-/usr/bin/memtester-static

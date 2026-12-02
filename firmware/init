@@ -263,9 +263,6 @@ load_next() {
 	# the system confirms the trial once started, or runs its test
 	# (rootfs/frontend, tweak-test): r36s.tweak_trial=boot|test
 	[ $TWEAK_ON != no ] && append="$append r36s.tweak_trial=$TWEAK_ON"
-	# config.txt bus_high_uv=<uV> (temporary, for the step test of
-	# kernel/modules/px30-bus.c): vdd_logic's floor at 1416/1512 MHz
-	v=$(config_get bus_high_uv); case "$v" in [0-9]*) append="$append px30_bus.high_uv=$v" ;; esac
 	set -- kexec --no-checks -l "$B$kernel" --append="$append r36s.firmware"
 	[ -n "$initrd" ] && set -- "$@" --initrd="$B$initrd"
 	# Device tree for the next kernel: the one U-Boot gave us. The .dtb file

@@ -85,9 +85,3 @@ gpu_max=600
 # this partition).
 cpu_uv=0
 logic_uv=0
-
-# bus_high_uv: TEMPORARY, for testing the logic rail. The lowest voltage
-# (in microvolts) the logic rail may drop to while the CPU runs at
-# 1416/1512 MHz. Empty: 1100000 (known to hold). The Rockchip kernel uses
-# 1000000. A freeze in a game means too low: put the last good value back.
-bus_high_uv=

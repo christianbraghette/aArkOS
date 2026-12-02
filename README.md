@@ -1,14 +1,44 @@
 # aArkOS
 
+<p align="center">
+  <img src="docs/images/splash.png" width="480" alt="aArkOS boot splash: the name in pixel letters over a mountain at sunset, reflected in a lake">
+</p>
+
 An operating system for the **R36S** retro handheld (Rockchip RK3326) built on
 **Alpine Linux** with the mainline kernel from Alpine's `linux-stable`
 package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 
 > **Status: alpha.** Builds are not compatible with each other: always flash
 > the full image or copy the whole update. Developed and tested on one clone
-> board (clone v12 (v1), panel 8: ST7703 640x480). Hangs under full load
-> came from the GPU's 480 MHz point (now off); one more hang, at boot, is
-> being checked. See [docs/performance.md](docs/performance.md).
+> board (clone v12 (v1), panel 8: ST7703 640x480). See
+> [docs/known-issues.md](docs/known-issues.md).
+
+## Screenshots
+
+Mockups of the Pocket UI (`tools/make-ui-mockups.py`): every screen is
+drawn in 320x240 pixel art with the system's own font, icons and colours,
+and shown at 2x on the 640x480 panel. They are the design the UI kit
+follows; a few things in them (Network, colour and font settings,
+favourites) are not built yet.
+
+<table>
+  <tr>
+    <td><img src="docs/mockups/pocket/01-home.png" width="320" alt="Home: the selected system and its last played game, the systems in a row below"><br><sub><b>Home</b>: the systems with games, the last one played</sub></td>
+    <td><img src="docs/mockups/pocket/02-games.png" width="320" alt="A system's game list with the selected game's details"><br><sub><b>Games</b>: a system's list</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/05-game-menu.png" width="320" alt="Game menu: save slot with its picture, resume, save, load, options, restart, quit game"><br><sub><b>Game menu</b> (FN in a game): save states with a picture</sub></td>
+    <td><img src="docs/mockups/pocket/07-volume.png" width="320" alt="Volume pop-up and a save message over a running game"><br><sub><b>Pop-ups</b> over the running game</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/03-settings.png" width="320" alt="Settings tiles"><br><sub><b>Settings</b></sub></td>
+    <td><img src="docs/mockups/pocket/04-settings-display.png" width="320" alt="Display settings: brightness, screen off after, dim"><br><sub><b>Settings &gt; Display</b></sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/mockups/pocket/06-power.png" width="320" alt="Power menu: sleep, restart, power off"><br><sub><b>Power</b> (hold the power key)</sub></td>
+    <td><img src="docs/mockups/pocket/08-kit.png" width="320" alt="The Pocket UI kit: fonts, icons, buttons, rows"><br><sub><b>The kit</b>: font, icons and components</sub></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -171,6 +201,7 @@ BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
 
 | Document | |
 |---|---|
+| [docs/known-issues.md](docs/known-issues.md) | problems not fixed yet, or not yet understood |
 | [docs/performance.md](docs/performance.md) | speeds, voltages, profiles, tweaks and their test, throttling; the hangs under load |
 | [docs/boards.md](docs/boards.md) | the R36S board families, device trees, variants and panels |
 | [docs/contracts.md](docs/contracts.md) | the interfaces between Home, the frontend, the system menu, RetroArch and the display |

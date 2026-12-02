@@ -244,8 +244,8 @@
  * each point is "up to this CPU PLL rate, at least this voltage". The
  * Rockchip kernel's table (px30.dtsi bus_apll_opp_table): 950 mV up to
  * 1008 MHz, 1.0 V up to 1512 MHz. Above 1008 MHz this starts at 1.1 V, the
- * value 1416/1512 MHz are known to hold with; px30_bus.high_uv (config.txt
- * bus_high_uv) tries lower ones on the device.
+ * value 1416/1512 MHz are known to hold with (px30-bus's high_uv module
+ * parameter tries lower ones).
  */
 / {
 	px30_bus: px30-bus {

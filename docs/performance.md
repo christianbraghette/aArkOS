@@ -34,8 +34,8 @@ at 950 mV and the CPU at 1416/1512 MHz the SoC froze. `kernel/modules/px30-bus.c
 does what Rockchip's `rockchip,px30-bus` (busfreq-policy `clkfreq`) does: a
 clock notifier on APLL raises the floor before the PLL goes up and lowers
 it after it goes down (`bus_opp_table`: 950 mV up to 1008 MHz, 1100 mV up
-to 1512). `config.txt bus_high_uv=` (temporary) tries a lower floor for
-the top point.
+to 1512). The module parameter `px30_bus.high_uv=` (kernel command line)
+tries a lower floor for the top point.
 
 ### GPU (`gpu_opp_table`, Mali-G31, panfrost)
 
@@ -100,9 +100,6 @@ before it starts Alpine and changes the device tree it passes on
 | `gpu_max` | 600, 400 | GPU top speed |
 | `cpu_uv` | 0-150 mV | every CPU point that much lower |
 | `logic_uv` | 0-100 mV | every GPU, DDR and bus point that much lower |
-
-A temporary key, for tests, outside the tweaks: `bus_high_uv=` (the bus
-floor at 1416/1512 MHz).
 
 ### Trials
 
@@ -246,12 +243,11 @@ neither the GPU's speed changes as such nor a low vdd_logic when hot are
 the cause. dArkOS runs its "520 MHz" (really 480: no PLL makes 520) at a
 fixed rate, which holds. 480 is now off in `rk3326-r36s-common.dtsi`.
 
-Still open: right after that passing run, a second boot, with the device
-still hot and before the test started (after `switch_root`, Balanced
-profile, the memory scaling with the traffic), hung once. Not yet
-reproduced.
+Right after one of those passing runs a restart, with the device still
+hot and before the test started, hung once and never again: see
+[known-issues.md](known-issues.md).
 
-Other leads, kept for that one:
+Leads that were not needed in the end, kept for reference:
 
 - the DRAM above 85 °C at the normal refresh rate (see Memory above): less
   likely since the hang at 74 °C;

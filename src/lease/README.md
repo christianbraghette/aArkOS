@@ -69,7 +69,7 @@ ls $A/build/{libaarkos-lease.so,lease-demo,lease-client}
 `qemu-test.sh` does both steps by itself. Other toolchains:
 - `aarch64-linux-gnu-gcc` (glibc). Fine for a static test tool, wrong for
   the shim.
-- `musl-gcc` and `zig cc` are not installed in this WSL. `zig cc -target
+- `musl-gcc` and `zig cc` are not installed on the build host used so far. `zig cc -target
   aarch64-linux-musl -shared` would probably work too, but it is untested.
 - build.sh's own rootfs chroot (`/root/r36s-build/rootfs`) has no
   compiler. Do not install one there: that folder is read only for us.
@@ -77,7 +77,7 @@ ls $A/build/{libaarkos-lease.so,lease-demo,lease-client}
 ## Test in QEMU (no device)
 
 ```sh
-MSYS_NO_PATHCONV=1 wsl.exe -u root -e bash -c 'cd /mnt/c/Users/chris/Desktop/aArkOS-worktrees/E-lease && bash src/lease/qemu-test.sh'
+sudo bash src/lease/qemu-test.sh       # from the repository, as root (WSL2 or Linux)
 ```
 
 Needs a previous build.sh (kernel, modules, `rootfs.squashfs`). The script

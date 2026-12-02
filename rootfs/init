@@ -216,10 +216,8 @@ log "start, cmdline: $(cat /proc/cmdline)"
 load i2c-rk3x rk8xx-i2c rk808-regulator clk-rk808 pinctrl-rk805 io-domain
 # vdd_logic's floor for the CPU rate (kernel/modules/px30-bus.c), before
 # cpufreq can take the CPU above 1296 MHz and the GPU drops its own minimum
-# to 950 mV. px30_bus.high_uv= on the command line (config.txt
-# bus_high_uv, through the firmware) tries a lower floor at 1416/1512 MHz.
-hv=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^px30_bus\.high_uv=//p' | tail -n 1)
-modprobe -q px30-bus ${hv:+high_uv=$hv} || log "modprobe px30-bus failed"
+# to 950 mV
+modprobe -q px30-bus || log "modprobe px30-bus failed"
 log "bus: $(dmesg | sed -n 's/.*px30-bus[^:]*: //p' | tail -n 1)"
 
 # 2. Display + splash, in the background while the storage comes up: the
@@ -311,42 +309,6 @@ if [ "$DDR" != no ]; then
 		log "DDR: display not enabled after 3 s, left at the loader's rate"
 	fi
 	logsync
-fi
-
-# 3b. DDR test (testing 666/786 MHz): an empty file named "memtest" on BOOT
-# runs memtester on 128 MB here, right after the switch, with nothing else
-# running: its progress on screen instead of the splash, the result in
-# logs/memtest.log (the DDR rate, each test, the exit code), then the boot
-# goes on to Home. About 4 minutes at 666 MHz. The file stays: every boot
-# tests until it is deleted.
-if [ -e $B/memtest ] && [ -x /usr/bin/memtester-static ]; then
-	[ -n "$splash_job" ] && wait $splash_job
-	rate=$(dmesg | sed -n 's/.*px30-ddr[^:]*: //p' | tail -n 1)
-	log "memtest: 128 MB (DDR: ${rate:-not switched}) ..."
-	logsync
-	printf '\033[2J\033[H\033[?25l\n  aArkOS memory test (BOOT/memtest)\n  DDR: %s\n\n' "${rate:-as the loader set it}" > /dev/tty1
-	out=/tmp/memtest.out; mkdir -p /tmp
-	# memtester draws its progress with backspaces: on the screen as is
-	{ memtester-static 128M 1 2>&1; echo "memtester exit $?"; } | tee $out > /dev/tty1
-	rc=$(sed -n 's/^memtester exit //p' $out | tail -n 1)
-	{
-		echo "=== memtest $(cut -d. -f1 /proc/uptime) s after Alpine's kernel, DDR: ${rate:-as the loader set it}"
-		tr '\r\b' '\n\n' < $out | grep -E ': ok|FAILURE|failed|Loop|got|want|memtester version|ok$|Done'
-		echo "=== memtest $([ "$rc" = 0 ] && echo passed || echo "FAILED (exit ${rc:-none})")"
-	} > $B/$LOGS/memtest.log
-	sync
-	if [ "$rc" = 0 ]; then
-		log "memtest: passed"
-		printf '\n\n  Memory test passed, starting the system...\n' > /dev/tty1
-	else
-		log "memtest: FAILED (logs/memtest.log)"
-		printf '\n\n  MEMORY TEST FAILED: see logs/memtest.log.\n  Set ddr=528 in config.txt. Starting the system in 10 s...\n' > /dev/tty1
-		sleep 7
-	fi
-	sleep 3
-	logsync
-	printf '\033[2J\033[H' > /dev/tty1
-	fbsplash -s /usr/share/r36s/splash.ppm -d /dev/fb0 2>/dev/null
 fi
 
 # Watchdog: a boot stuck from here on (a mount that never returns, the card
