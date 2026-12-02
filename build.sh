@@ -486,6 +486,9 @@ stage_rootfs() {
 	no_umounts="/data:/boot:/media/root-ro"
 	EOF
 	install -m 0755 "$HERE/rootfs/logs.start" "$R/etc/local.d/90-logs.start"
+	# TEMPORARY: the 31 November RTC test, once at boot (rootfs/rtc-test.start)
+	install -D -m 0755 "$HERE/tools/rtc-november-test.sh" "$R/usr/libexec/r36s/rtc-november-test"
+	install -m 0755 "$HERE/rootfs/rtc-test.start" "$R/etc/local.d/95-rtc-test.start"
 	printf 'auto lo\niface lo inet loopback\n' > "$R/etc/network/interfaces"
 	cp "$HERE/rootfs/modules" "$R/etc/modules"
 	mkdir -p "$R/etc/rc.conf.d"

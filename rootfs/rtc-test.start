@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS, TEMPORARY test aid (remove with tools/rtc-november-test.sh's
+# result): runs the 31 November RTC test once, in the background, 30 s after
+# the boot. Result in BOOT:/logs/boot.log ("rtc-test" lines); BOOT:/rtc-test-done
+# marks it done (delete it to run the test again).
+mountpoint -q /boot || exit 0
+[ -e /boot/rtc-test-done ] && exit 0
+(
+	sleep 30
+	/usr/libexec/r36s/log rtc-test "start"
+	/usr/libexec/r36s/rtc-november-test >/dev/null 2>&1
+	touch /boot/rtc-test-done
+) </dev/null >/dev/null 2>&1 &
