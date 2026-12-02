@@ -24,14 +24,14 @@ dmesg | tr -d '\r' | awk -v k="$k" '
 		else if (msg !~ /^r36s-init:/) printf "%9.3f  kernel     %s\n", k + t, substr(msg, 1, 100)
 	}' >> $L/boot.log
 $LOG system "ready: services started, $(date '+%Y-%m-%d %H:%M:%S')"
-# The gauge at boot (rk817_charger.patch): what it reports and how it got
-# there ("boot: counter ..., saved soc ...", the driver's own line)
+# The gauge at boot (rk817_bsp): what it reports and how it got there
+# ("boot: dsoc ..., counter ...", the driver's own line)
 for p in /sys/class/power_supply/*battery*; do
 	[ -r "$p/capacity" ] || continue
-	# the rk817 gauge has voltage_avg/current_avg, no *_now; a value that
-	# cannot be read must not stop this script (an empty $((...)) would)
-	v=$(cat $p/voltage_avg 2>/dev/null) c=$(cat $p/current_avg 2>/dev/null)
-	$LOG system "battery: $(cat $p/capacity)% $(cat $p/status), $((${v:-0} / 1000)) mV, $((${c:-0} / 1000)) mA; gauge $(dmesg | sed -n 's/.*rk817[^:]*: \(boot: .*\)/\1/p' | tail -n 1)"
+	# a value that cannot be read must not stop this script (an empty
+	# $((...)) would)
+	v=$(cat $p/voltage_now 2>/dev/null) c=$(cat $p/current_now 2>/dev/null)
+	$LOG system "battery: $(cat $p/capacity)% $(cat $p/status), $((${v:-0} / 1000)) mV, $((${c:-0} / 1000)) mA; gauge $(dmesg | sed -n 's/.*rk817-bsp-battery[^:]*: \(boot: .*\)/\1/p' | tail -n 1)"
 done
 # The boot before, kept in RAM by ramoops (/sys/fs/pstore), into
 # logs/pstore (replaced at every boot): the kernel's dump of a panic or oops

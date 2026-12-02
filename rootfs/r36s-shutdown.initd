@@ -132,14 +132,14 @@ start() {
 		s="$s ${l##*/}=$(cat $l/brightness) [$(sed -n 's/.*\[\(.*\)\].*/\1/p' $l/trigger 2>/dev/null)]"
 	done
 	for l in /sys/class/power_supply/*battery*; do
-		[ -r "$l/status" ] && s="$s, battery $(cat $l/status) $(cat $l/capacity 2>/dev/null)% $(($(cat $l/voltage_avg 2>/dev/null || echo 0) / 1000)) mV $(($(cat $l/current_avg 2>/dev/null || echo 0) / 1000)) mA"
+		[ -r "$l/status" ] && s="$s, battery $(cat $l/status) $(cat $l/capacity 2>/dev/null)% $(($(cat $l/voltage_now 2>/dev/null || echo 0) / 1000)) mV $(($(cat $l/current_now 2>/dev/null || echo 0) / 1000)) mA"
 	done
 	for l in /sys/class/power_supply/*charger*; do
 		[ -r "$l/online" ] && s="$s, charger online $(cat $l/online)"
 	done
 	/usr/libexec/r36s/log shutdown "LEDs:${s:- none}"
-	# what the gauge decided during the session (rk817_charger.patch)
-	dmesg | sed -n 's/.*rk817-charger[^:]*: //p' | tail -n 4 | while read -r l; do
+	# what the gauge and the charger said during the session (rk817_bsp)
+	dmesg | sed -n 's/.*\(rk817-bat: \|rk817-bsp-[a-z]*[^:]*: \)//p' | tail -n 4 | while read -r l; do
 		/usr/libexec/r36s/log shutdown "gauge: $l"
 	done
 	mountpoint -q /boot && { sync; mount -o remount,ro /boot; }

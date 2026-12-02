@@ -671,11 +671,9 @@ stage_modules() {
 	curl -fsSL "$B/drivers/input/keyboard/gpio_keys.c?h=$TAG" -o "$M/gpio_keys.c"
 	curl -fsSL "$B/drivers/iio/multiplexer/iio-mux.c?h=$TAG" -o "$M/iio-mux.c"
 	curl -fsSL "$B/drivers/mux/gpio.c?h=$TAG" -o "$M/gpio.c"
-	# The battery gauge with ArchR's fixes (see the patch); it replaces
-	# Alpine's rk817_charger module below. A new kernel the patch no longer
-	# applies to stops the build here.
-	curl -fsSL "$B/drivers/power/supply/rk817_charger.c?h=$TAG" -o "$M/rk817_charger.c"
-	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk817_charger.patch"
+	# The Rockchip kernel's fuel gauge and charger (rk817_bsp, see
+	# kernel/modules/rk817-bsp), replacing Alpine's rk817_charger below
+	cp -r "$HERE/kernel/modules/rk817-bsp" "$M/"
 	# The rtl8xxxu USB Wi-Fi driver with ArchR's crash fixes (see the
 	# patch), replacing Alpine's below; several files, in its own directory
 	mkdir -p "$M/rtl8xxxu"
@@ -969,15 +967,14 @@ stage_firmware() {
 	cp "$HERE/kernel/modules/r36s-joypad.c" "$KS/drivers/input/misc/"
 	grep -q "r36s-joypad.o" "$KS/drivers/input/misc/Makefile" ||
 		echo "obj-y += r36s-joypad.o" >> "$KS/drivers/input/misc/Makefile"
-	# The battery gauge with the same fixes as Alpine's module (see
-	# stage_modules). The firmware's driver runs first on every power on:
-	# unpatched, it set the counter from the power-on voltage (read under
-	# charge current: 70%+) after 30 min off, and Alpine's driver then took
-	# that counter as it was. Patched from the tarball's copy every time.
-	local G="$KS/drivers/power/supply/rk817_charger.c"
-	[ -f "$G.orig" ] || cp "$G" "$G.orig"
-	cp "$G.orig" "$G"
-	patch -d "${G%/*}" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk817_charger.patch"
+	# The same fuel gauge and charger as Alpine's (rk817_bsp, see
+	# stage_modules) instead of the mainline driver: the firmware's runs
+	# first on every power on, and both must keep the gauge the same way
+	rm -rf "$KS/drivers/power/supply/rk817-bsp"
+	cp -r "$HERE/kernel/modules/rk817-bsp" "$KS/drivers/power/supply/"
+	sed -i 's|^obj-$(CONFIG_CHARGER_RK817)[[:space:]]*+= rk817_charger.o$|obj-$(CONFIG_CHARGER_RK817)	+= rk817-bsp/|' \
+		"$KS/drivers/power/supply/Makefile"
+	grep -q "rk817-bsp/" "$KS/drivers/power/supply/Makefile"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built

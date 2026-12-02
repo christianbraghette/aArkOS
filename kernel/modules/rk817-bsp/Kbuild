@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+# The Rockchip kernel's RK817 fuel gauge and charger drivers on mainline
+# (see rk817_bsp_core.c). One module, rk817_bsp: built in when
+# CONFIG_CHARGER_RK817=y (the firmware kernel), a module otherwise.
+obj-$(CONFIG_CHARGER_RK817) += rk817_bsp.o
+rk817_bsp-y := rk817_bsp_core.o rk817_battery.o rk817_charger.o

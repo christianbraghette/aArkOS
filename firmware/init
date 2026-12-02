@@ -1143,7 +1143,7 @@ charge_screen() {
 		# the gauge every 5 minutes: does the % follow the charge?
 		now=$(cut -d. -f1 /proc/uptime)
 		if [ $((now - ${gauge_at:-0})) -ge 300 ]; then
-			log "charge screen: $cap% $status, $(($(cat $bat/voltage_avg 2>/dev/null || echo 0) / 1000)) mV, $(($(cat $bat/current_avg 2>/dev/null || echo 0) / 1000)) mA"
+			log "charge screen: $cap% $status, $(($(cat $bat/voltage_now 2>/dev/null || echo 0) / 1000)) mV, $(($(cat $bat/current_now 2>/dev/null || echo 0) / 1000)) mA"
 			gauge_at=$now
 		fi
 

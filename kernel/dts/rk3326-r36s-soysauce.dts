@@ -48,27 +48,6 @@
 		regulator-max-microvolt = <3800000>;
 	};
 
-	/* Arch R values (shared with the original board) */
-	battery: battery {
-		compatible = "simple-battery";
-		charge-full-design-microamp-hours = <3200000>;
-		charge-term-current-microamp = <320000>;
-		constant-charge-current-max-microamp = <2000000>;
-		constant-charge-voltage-max-microvolt = <4200000>;
-		factory-internal-resistance-micro-ohms = <180000>;
-		voltage-max-design-microvolt = <4100000>;
-		voltage-min-design-microvolt = <3500000>;
-
-		ocv-capacity-celsius = <20>;
-		ocv-capacity-table-0 =
-			<4046950 100>, <4001920 95>, <3967900 90>, <3919950 85>,
-			<3888450 80>, <3861850 75>, <3831540 70>, <3799130 65>,
-			<3768190 60>, <3745650 55>, <3726610 50>, <3711630 45>,
-			<3696720 40>, <3685660 35>, <3674950 30>, <3663050 25>,
-			<3649470 20>, <3635260 15>, <3616920 10>, <3592440 5>,
-			<3574170 0>;
-	};
-
 	/* Factory PWM period (25 kHz) */
 	backlight: backlight {
 		compatible = "pwm-backlight";
@@ -564,11 +543,43 @@
 			};
 		};
 
+		/*
+		 * The Rockchip kernel's fuel gauge and charger (rk817_bsp,
+		 * kernel/modules/rk817-bsp), with the values of
+		 * dArkOS (its sauce-v06.dts).
+		 * ocv_table: open circuit mV at 0, 5, ... 100%.
+		 */
+		rk817_battery: battery {
+			compatible = "rk817,battery";
+			ocv_table = <3400 3444 3493 3529 3559 3582 3599
+				3615 3634 3660 3701 3759 3809 3852
+				3886 3911 3961 4012 4028 4075 4182>;
+			design_capacity = <3188>;
+			design_qmax = <3506>;
+			bat_res = <113>;
+			sleep_enter_current = <300>;
+			sleep_exit_current = <300>;
+			sleep_filter_current = <100>;
+			power_off_thresd = <3300>;
+			monitor_sec = <5>;
+			sample_res = <10>;
+			virtual_power = <0>;
+		};
+
+		/*
+		 * No dc-det GPIO: the RK817 sees the charge-only port's VBUS
+		 * itself, and an adapter there gets max_input_current.
+		 */
 		rk817_charger: charger {
-			monitored-battery = <&battery>;
-			rockchip,resistor-sense-micro-ohms = <10000>;
-			rockchip,sleep-enter-current-microamp = <300000>;
-			rockchip,sleep-filter-current-microamp = <100000>;
+			compatible = "rk817,charger";
+			min_input_voltage = <4500>;
+			max_input_current = <1500>;
+			max_chrg_current = <2000>;
+			max_chrg_voltage = <4200>;
+			chrg_term_mode = <0>;
+			chrg_finish_cur = <300>;
+			virtual_power = <0>;
+			sample_res = <10>;
 		};
 
 		rk817_codec: codec {

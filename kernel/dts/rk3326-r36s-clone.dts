@@ -84,32 +84,6 @@
 		vin-supply = <&usb_midu>;
 	};
 
-	/*
-	 * Factory values: 3124 mAh, 4.2 V, 300 mA term. Charge current as
-	 * dArkOS and Arch R (2 A; the driver limits the input to 1.5 A, as
-	 * dArkOS does): the clone factory trees charge at 800 mA (500 mA on a
-	 * few), several hours for a full pack.
-	 */
-	battery: battery {
-		compatible = "simple-battery";
-		charge-full-design-microamp-hours = <3124000>;
-		charge-term-current-microamp = <300000>;
-		constant-charge-current-max-microamp = <2000000>;
-		constant-charge-voltage-max-microvolt = <4200000>;
-		factory-internal-resistance-micro-ohms = <119000>;
-		voltage-max-design-microvolt = <4200000>;
-		voltage-min-design-microvolt = <3400000>;
-
-		ocv-capacity-celsius = <20>;
-		ocv-capacity-table-0 =
-			<4177000 100>, <4123000 95>, <4067000 90>, <4038000 85>,
-			<4022000 80>, <4017000 75>, <3977000 70>, <3929000 65>,
-			<3904000 60>, <3890000 55>, <3865000 50>, <3823000 45>,
-			<3782000 40>, <3733000 35>, <3679000 30>, <3637000 25>,
-			<3598000 20>, <3552000 15>, <3502000 10>, <3445000 5>,
-			<3400000 0>;
-	};
-
 	/* ------------------------------------------------------------------ */
 	/* Display                                                            */
 	/* ------------------------------------------------------------------ */
@@ -636,11 +610,45 @@
 			};
 		};
 
+		/*
+		 * The Rockchip kernel's fuel gauge and charger (rk817_bsp,
+		 * kernel/modules/rk817-bsp), with the values of
+		 * the factory tree of this board (the same as dArkOS's
+		 * user-original.dts); currents as dArkOS: the factory charges at
+		 * 500 mA (800 mA on most clone trees).
+		 * ocv_table: open circuit mV at 0, 5, ... 100%.
+		 */
+		rk817_battery: battery {
+			compatible = "rk817,battery";
+			ocv_table = <3400 3445 3502 3552 3598 3637 3679
+				3733 3782 3823 3865 3890 3904 3929
+				3977 4017 4022 4038 4067 4123 4177>;
+			design_capacity = <3124>;
+			design_qmax = <3436>;
+			bat_res = <119>;
+			sleep_enter_current = <300>;
+			sleep_exit_current = <300>;
+			sleep_filter_current = <100>;
+			power_off_thresd = <3400>;
+			monitor_sec = <5>;
+			sample_res = <10>;
+			virtual_power = <0>;
+		};
+
+		/*
+		 * No dc-det GPIO: the RK817 sees the charge-only port's VBUS
+		 * itself, and an adapter there gets max_input_current.
+		 */
 		rk817_charger: charger {
-			monitored-battery = <&battery>;
-			rockchip,resistor-sense-micro-ohms = <10000>;
-			rockchip,sleep-enter-current-microamp = <300000>;
-			rockchip,sleep-filter-current-microamp = <100000>;
+			compatible = "rk817,charger";
+			min_input_voltage = <4500>;
+			max_input_current = <1500>;
+			max_chrg_current = <2000>;
+			max_chrg_voltage = <4200>;
+			chrg_term_mode = <0>;
+			chrg_finish_cur = <300>;
+			virtual_power = <0>;
+			sample_res = <10>;
 		};
 
 		rk817_codec: codec {
