@@ -40,15 +40,6 @@ Rockchip drivers, other distributions), the % shown at first can be far
 off. One full charge, left on the charger until it shows 100%, sets it
 right.
 
-## The GPU's power model is borrowed
-
-The throttling gives the CPU and the GPU one power budget
-(`power_allocator`, see [performance.md](performance.md)). The GPU's
-`dynamic-power-coefficient` (733) is the Rockchip kernel's, made for the
-vendor Mali driver, not measured with panfrost. If it is off, the budget is
-split unevenly between CPU and GPU; the GPU zone's own trip at 85 °C stops
-the GPU anyway.
-
 ## Overclocks are not proven
 
 `cpu_max=1560/1608` and `ddr=924/1032` (Settings > Tweaks) are above what

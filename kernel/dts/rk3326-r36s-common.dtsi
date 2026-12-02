@@ -172,15 +172,6 @@
 };
 
 &gpu {
-	/*
-	 * The GPU's power model, for power_allocator (the SoC zone below):
-	 * the dynamic coefficient of the Rockchip kernel's Mali power model
-	 * (px30.dtsi gpu power_model, "arm,mali-simple-power-model",
-	 * dynamic-coefficient 733; uW/MHz/V^2 as the cores' 90). Made for the
-	 * vendor Mali driver, not measured with panfrost: the GPU zone's own
-	 * trip stays as a safety net.
-	 */
-	dynamic-power-coefficient = <733>;
 	mali-supply = <&vdd_logic>;
 	status = "okay";
 };
@@ -345,29 +336,16 @@
 };
 
 /*
- * Throttling, as the Rockchip kernel (ArkOS, dArkOS) with mainline's GPU
- * zone kept. The trips are px30.dtsi's, the same in every RK3326 kernel:
- * 70 °C threshold, 85 °C target, 115 °C critical, tshut 120.
- *   - SoC zone: the CPU (px30.dtsi map0) and, as in the Rockchip kernel,
- *     the GPU (map1 here) share one power budget (sustainable-power 750
- *     mW) under power_allocator (rootfs/r36s-settings apply_thermal): it
- *     starts at the threshold and holds the target, giving each what it
- *     asks for in proportion. The 15 °C window keeps its PID gentle.
- *   - GPU zone: px30.dtsi's own trip at 85 °C on the GPU's sensor, under
- *     step_wise, as a safety net should the GPU's power model be off (the
- *     Rockchip kernel has it as a sensor only). The thermal core applies
- *     the stronger of the two zones' limits.
+ * Throttling: px30.dtsi's two zones as they are, the CPU and the GPU
+ * apart (as mainline and Arch R). Trips 70 °C threshold, 85 °C target,
+ * 115 °C critical, tshut 120, the same in every RK3326 kernel.
+ *   - SoC zone (the CPU's sensor): the CPU only, under power_allocator
+ *     (rootfs/r36s-settings apply_thermal): a power budget from the
+ *     threshold on (sustainable-power 750 mW, the cores' coefficient 90),
+ *     held at the target by a PID loop, so the CPU settles on a speed.
+ *   - GPU zone (the GPU's sensor): the GPU only, under step_wise from the
+ *     target. No power model needed: panfrost has none measured.
  */
-&soc_thermal {
-	cooling-maps {
-		map1 {
-			trip = <&target>;
-			cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
-			contribution = <4096>;
-		};
-	};
-};
-
 &tsadc {
 	rockchip,hw-tshut-mode = <0>;
 	rockchip,hw-tshut-polarity = <0>;

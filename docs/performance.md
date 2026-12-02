@@ -158,31 +158,33 @@ left none.
 
 ## Throttling
 
-As the Rockchip kernel (ArkOS, dArkOS), with mainline's GPU zone kept as a
-safety net (`kernel/dts/rk3326-r36s-common.dtsi`, `rootfs/r36s-settings`
+The CPU and the GPU apart, each on its own sensor, as mainline's px30.dtsi
+has them; the CPU's zone under `power_allocator`, as Arch R
+(`kernel/dts/rk3326-r36s-common.dtsi`, `rootfs/r36s-settings`
 `apply_thermal`). Not a setting: every RK3326 kernel uses these trips.
 
 | Zone (sensor) | Trips | Cools | Governor |
 |---|---|---|---|
-| `soc-thermal` (TSADC 0) | 70 °C threshold, 85 °C target, 115 °C critical | CPU and GPU, one power budget | `power_allocator` |
-| `gpu-thermal` (TSADC 1) | 70, 85, 115 °C | GPU, from 85 °C (safety net) | `step_wise` |
+| `soc-thermal` (TSADC 0) | 70 °C threshold, 85 °C target, 115 °C critical | CPU | `power_allocator` |
+| `gpu-thermal` (TSADC 1) | 70, 85, 115 °C | GPU, from 85 °C | `step_wise` |
 
-`power_allocator` gives the zone's cooling devices a power budget from the
-threshold on and holds the target with a PID loop: the CPU and the GPU
-settle on their speeds instead of stepping up and down around the target
-as `step_wise` does (in the tweaks test, under `step_wise`, the CPU changed
-speed about 40 times a second). Its power model:
+`power_allocator` gives the CPU a power budget from the threshold on and
+holds the target with a PID loop: the CPU settles on a speed instead of
+stepping up and down around the target as `step_wise` does (in the tweaks
+test, under `step_wise`, the CPU changed speed about 40 times a second).
+Its power model is px30.dtsi's: the zone's `sustainable-power = <750>`
+(mW) and the cores' `dynamic-power-coefficient = <90>`. The 15 °C window
+between threshold and target sets the PID's gains (`k_po =
+sustainable-power / window`): a 5 °C window, tried first, made it three
+times as aggressive and the CPU kept jumping.
 
-- the zone's `sustainable-power = <750>` (mW, px30.dtsi);
-- the cores' `dynamic-power-coefficient = <90>` (px30.dtsi);
-- the GPU's `dynamic-power-coefficient = <733>`, the dynamic coefficient
-  of the Rockchip kernel's Mali power model. It was made for the vendor
-  Mali driver and is not measured with panfrost, hence the GPU zone's own
-  trip as a safety net (the thermal core applies the stronger limit).
-
-The 15 °C window between threshold and target sets the PID's gains
-(`k_po = sustainable-power / window`): a 5 °C window, tried first, made
-it three times as aggressive and the CPU kept jumping.
+The GPU steps down one speed at a time from 85 °C on its own sensor. Until
+December 2026 it shared the CPU's budget, as in the Rockchip kernel, with
+the Rockchip Mali power model's coefficient (733): a value made for the
+vendor Mali driver and never measured with panfrost, so the split of the
+budget between CPU and GPU was a guess. Apart, the GPU needs no power
+model; the cost is that heat from the GPU slows the CPU first, through
+the shared die, until the GPU's own sensor reaches 85 °C.
 
 What the others do (from their sources, December 2026):
 
