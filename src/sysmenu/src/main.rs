@@ -682,9 +682,17 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
                 Some(2) => tweaks::Status::Fail("memory errors".into()),
                 _ => tweaks::Status::Step("Memory and CPU load".into()),
             };
-            let trial = tweaks::Tweaks { ddr: 924, cpu_max: 1608, cpu_uv: 50, logic_uv: 0 }.describe();
+            let trial = tweaks::Tweaks { ddr: 924, cpu_max: 1608, gpu_max: 600, cpu_uv: 50, logic_uv: 0 }.describe();
             let mut l = ui::pocket::canvas();
-            tweaks::draw(&mut l, &paint::veiled_frame(&screen, session::VEIL_GAME as i32), &trial, &st, 75);
+            let chip = tweaks::Chip {
+                soc_c: Some(81),
+                gpu_c: Some(79),
+                logic_mv: Some(1150),
+                cpu_mhz: Some(1416),
+                gpu_mhz: Some(600),
+                ram_mhz: Some(924),
+            };
+            tweaks::draw(&mut l, &paint::veiled_frame(&screen, session::VEIL_GAME as i32), &trial, &st, 75, &chip, tweaks::THROTTLE_C);
             paint::present(&l, &mut c);
             return c.write_ppm(path);
         }

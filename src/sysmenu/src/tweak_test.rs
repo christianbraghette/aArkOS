@@ -21,6 +21,7 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay) -> After {
         .unwrap_or_default();
     let t0 = Instant::now();
     let mut ended: Option<Instant> = None;
+    let mut chip = tweaks::ChipReader::default();
     // as session::run: a transparent layer on the plane (lease mode) or the
     // paused frame under it (borrow mode)
     let plane = ov.orig().is_none();
@@ -42,7 +43,7 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay) -> After {
                 _ => After::Nothing,
             };
         }
-        tweaks::draw(&mut logical, &bg, &trial, &st, t0.elapsed().as_secs());
+        tweaks::draw(&mut logical, &bg, &trial, &st, t0.elapsed().as_secs(), &chip.read(), tweaks::THROTTLE_C);
         paint::present(&logical, &mut out);
         ov.show(&mut sys.disp, &out);
         // no key does anything here but the volume

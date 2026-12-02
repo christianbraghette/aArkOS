@@ -1,17 +1,18 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # aArkOS: the test of new performance tweaks (config.txt ddr=, cpu_max=,
-# cpu_uv=, logic_uv=; Settings > Tweaks). The firmware booted them as a
-# trial (firmware/init: BOOT:tweaks-trial, r36s.tweak_trial=boot|test on
-# the command line); the frontend runs this before Home with the trial's
-# kind, outside tty1 (the system menu pauses tty1 while it shows the test:
-# src/sysmenu/src/tweak_test.rs).
+# gpu_max=, cpu_uv=, logic_uv=; Settings > Tweaks). The firmware
+# booted them as a trial (firmware/init: BOOT:tweaks-trial,
+# r36s.tweak_trial=boot|test on the command line); the frontend runs this
+# before Home with the trial's kind, outside tty1 (the system menu pauses tty1
+# while it shows the test: src/sysmenu/src/tweak_test.rs).
 #
 #   tweak-test boot   (Settings > Apply) the system started: the values are
 #                     the ones in use (BOOT:tweaks-boot), untested
 #   tweak-test test   (Apply and test, Test) the test below
 #
-# First of all, cpu_max= must have taken too: the CPU's top speed that.
+# First of all, cpu_max= and gpu_max= must have taken too: the CPU's and
+# the GPU's top speeds those.
 #
 #   1. CPU, GPU and memory under load at once, the results checked:
 #      stress-ng (all CPU methods on 4 cores and a 128 MB memory stressor,
@@ -46,7 +47,7 @@
 # /run/r36s/tweak-test: "step <text>", then "pass" or "fail <why>"; the
 # result line for Settings in BOOT:tweaks-result.
 B=/boot CONFIG=/boot/config.txt TRIAL=/boot/tweaks-trial GOOD=/boot/tweaks-good
-BOOT=/boot/tweaks-boot MODE=/boot/tweaks-mode KEYS="ddr cpu_max cpu_uv logic_uv"
+BOOT=/boot/tweaks-boot MODE=/boot/tweaks-mode KEYS="ddr cpu_max gpu_max cpu_uv logic_uv"
 RESULT=/boot/tweaks-result STATUS=/run/r36s/tweak-test LOG=/usr/libexec/r36s/log
 SECS=${TWEAK_TEST_SECS:-120}
 OUT=/run/r36s/tweak-test.out
@@ -62,10 +63,16 @@ status() {
 heartbeat_start() {
 	(
 		vl=$(grep -lx vdd_logic /sys/class/regulator/*/name 2>/dev/null | head -n 1)
+		zs=$(grep -lx soc-thermal /sys/class/thermal/thermal_zone*/type 2>/dev/null | head -n 1)
+		zg=$(grep -lx gpu-thermal /sys/class/thermal/thermal_zone*/type 2>/dev/null | head -n 1)
+		gd=$(ls -d /sys/class/devfreq/*.gpu 2>/dev/null | head -n 1)
+		cs=/sys/devices/system/cpu/cpufreq/policy0
 		t=0
-		while sleep 10; do
-			t=$((t + 10))
-			$LOG tweaks "$1: ${t} s, vdd_logic $(($(cat ${vl%/name}/microvolts 2>/dev/null || echo 0) / 1000)) mV, SoC $(($(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000)) C, memory $(mhz $(cat $DMC/cur_freq 2>/dev/null || echo 0)) MHz, CPU $(($(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz"
+		# every 5 s; "changes": the GPU's and the CPU's speed changes so far
+		# (devfreq trans_stat, cpufreq stats), the throttling's own steps
+		while sleep 5; do
+			t=$((t + 5))
+			$LOG tweaks "$1: ${t} s, vdd_logic $(($(cat ${vl%/name}/microvolts 2>/dev/null || echo 0) / 1000)) mV, SoC $(($(cat ${zs%/type}/temp 2>/dev/null || echo 0) / 1000)) C, GPU $(($(cat ${zg%/type}/temp 2>/dev/null || echo 0) / 1000)) C, memory $(mhz $(cat $DMC/cur_freq 2>/dev/null || echo 0)) MHz, CPU $(($(cat $cs/scaling_cur_freq 2>/dev/null || echo 0) / 1000)) MHz, GPU $(mhz $(cat $gd/cur_freq 2>/dev/null || echo 0)) MHz, changes GPU $(sed -n 's/^Total transition *: *//p' $gd/trans_stat 2>/dev/null) CPU $(cat $cs/stats/total_trans 2>/dev/null)"
 			sync
 		done
 	) &
@@ -129,6 +136,15 @@ fi
 $LOG tweaks "test of $trial: started"
 status "step Starting"
 r36s-settings apply performance || $LOG tweaks "cannot set the Performance profile for the test"
+# the throttling in force: each zone's governor and its passive trips
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -r $z/type ] || continue
+	tr=""
+	for t in $z/trip_point_*_type; do
+		[ "$(cat $t 2>/dev/null)" = passive ] && tr="$tr $(($(cat ${t%_type}_temp) / 1000))"
+	done
+	$LOG tweaks "thermal: $(cat $z/type) $(cat $z/policy), passive at$tr C"
+done
 # the screen (the system menu reads the status file)
 [ -p /run/r36s/sysmenu.cmd ] && echo tweak-test > /run/r36s/sysmenu.cmd
 
@@ -160,6 +176,14 @@ case "$cpu" in 1560|1608) ;; *) cpu=1512 ;; esac
 top=/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq
 if [ -z "$why" ] && [ -r $top ] && [ $(($(cat $top) / 1000)) != $cpu ]; then
 	why="CPU top speed $(($(cat $top) / 1000)) MHz, not cpu_max=$cpu"
+fi
+# gpu_max= took (firmware/init disables the GPU points above it)
+gmax=$(sed -n 's/^gpu_max=//p' $TRIAL | tr -d '\r')
+case "$gmax" in 400) ;; *) gmax=600 ;; esac
+gdev=$(ls -d /sys/class/devfreq/*.gpu 2>/dev/null | head -n 1)
+if [ -z "$why" ] && [ -r "$gdev/available_frequencies" ]; then
+	gtop=$(tr ' ' '\n' < $gdev/available_frequencies | grep . | sort -n | tail -n 1)
+	[ "$(mhz $gtop)" = $gmax ] || why="GPU top speed $(mhz $gtop) MHz, not gpu_max=$gmax"
 fi
 [ -n "$why" ] && $LOG tweaks "$why"
 rm -f $OUT.*

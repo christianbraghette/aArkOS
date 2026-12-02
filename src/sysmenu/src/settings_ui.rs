@@ -10,8 +10,9 @@
 //!   system/system     Performance, Sleep after, Power key, Performance
 //!                     overlay, Date and time
 //!   system/datetime   the five fields of the clock and "Set the clock"
-//!   system/tweaks     RAM top speed, CPU top speed, CPU undervolt,
-//!                     Logic undervolt, Apply, Apply and test, Test
+//!   system/tweaks     RAM top speed, CPU top speed, GPU top speed, CPU
+//!                     undervolt, Logic undervolt, Apply, Apply and test,
+//!                     Test
 //!   system/emulation  RetroArch settings, Reset RetroArch settings
 //!   system/about      version, kernel, card, battery, memory, temperature
 //!
@@ -270,6 +271,11 @@ fn ddr_name(mhz: u32) -> String {
     }
 }
 
+/// "600 MHz"
+fn gpu_name(mhz: u32) -> String {
+    format!("{mhz} MHz")
+}
+
 fn uv_name(mv: u32) -> String {
     if mv == 0 {
         "Off".into()
@@ -326,14 +332,12 @@ impl SystemSettings {
         let mut h = match id {
             "ram_top" => "Top memory speed, always used by Performance. 924 and 1032 MHz are overclocks.".to_string(),
             "cpu_max" => "Top CPU speed. 1560 and 1608 MHz are overclocks, at up to 1.4 V.".into(),
+            "gpu_max" => "Top GPU speed. 600 MHz is above Rockchip's 520; 400 runs cooler.".into(),
             "cpu_uv" => "Lower CPU voltage at every speed: less heat and power, same speed.".into(),
             "logic_uv" => "Lower voltage for the GPU, the memory and the bus (one rail).".into(),
             "apply" if changed => format!("Restarts with {new}, no test: kept if the system starts."),
-            "apply_test" if changed => format!("Restarts and tests {new} (about 5 min): kept only if the test passes."),
-            "test" => format!(
-                "Restarts and tests the values in use, {} (about 5 min); a failure puts the last tested ones back.",
-                self.tweaks_now.describe()
-            ),
+            "apply_test" if changed => format!("Restarts and tests {new} for 5 min: kept if it passes."),
+            "test" => format!("Restarts and tests the values in use for 5 min: {}.", self.tweaks_now.describe()),
             _ => format!("Now: {}.", self.tweaks_now.describe()),
         };
         if changed && !matches!(id, "apply" | "apply_test" | "test") {
@@ -381,7 +385,7 @@ impl SystemSettings {
             ("settings", "display") => "Brightness, Screen off after, Dim before screen off.",
             ("settings", "sound") => "Volume and the sounds of the menus.",
             ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, Date and time.",
-            ("settings", "tweaks") => "Memory speed and undervolt: tried after a restart, kept only if a test passes.",
+            ("settings", "tweaks") => "Speeds and undervolt: tried after a restart, kept only if a test passes.",
             ("settings", "emulation") => "RetroArch's own settings: video, audio, input.",
             ("settings", "about") => "Version, kernel, games card, battery, memory, temperature.",
             ("display", "brightness") => "How bright the screen is. FN + volume keys change it from anywhere, even in a game.",
@@ -468,6 +472,7 @@ impl SystemSettings {
                 vec![
                     it("ram_top", "RAM top speed", pick(&tweaks::DDR, t.ddr, &ddr_name)),
                     it("cpu_max", "CPU top speed", pick(&tweaks::CPU, t.cpu_max, &cpu_name)),
+                    it("gpu_max", "GPU top speed", pick(&tweaks::GPU, t.gpu_max, &gpu_name)),
                     it("cpu_uv", "CPU undervolt", pick(&tweaks::CPU_UV, t.cpu_uv, &uv_name)),
                     it("logic_uv", "Logic undervolt", pick(&tweaks::LOGIC_UV, t.logic_uv, &uv_name)),
                     it("apply", if armed("apply") { "Press A again to restart" } else { "Apply" }, Control::Action),
@@ -535,6 +540,7 @@ impl SystemSettings {
                 match t {
                     "ram_top" => self.tweaks.ddr = tweaks::DDR[index],
                     "cpu_max" => self.tweaks.cpu_max = tweaks::CPU[index],
+                    "gpu_max" => self.tweaks.gpu_max = tweaks::GPU[index],
                     "cpu_uv" => self.tweaks.cpu_uv = tweaks::CPU_UV[index],
                     "logic_uv" => self.tweaks.logic_uv = tweaks::LOGIC_UV[index],
                     _ => return Reply::None,

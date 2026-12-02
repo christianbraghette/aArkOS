@@ -10,11 +10,12 @@
 #
 # Checks:
 #   settings: Settings > Tweaks, RAM top speed RIGHT (786 -> 924 MHz OC),
-#     Apply and test A, A -> config.txt ddr=924, cpu_max=1512, cpu_uv=0,
-#     logic_uv=0, its other lines kept, tweaks-ask "test"; the daemon runs
-#     reboot
-#   apply: CPU top speed RIGHT (1512 -> 1560 MHz OC), Apply A, A ->
-#     config.txt cpu_max=1560, tweaks-ask "boot", reboot
+#     Apply and test A, A -> config.txt ddr=924, cpu_max=1512, gpu_max=600,
+#     cpu_uv=0, logic_uv=0, its other lines kept, tweaks-ask "test"; the
+#     daemon runs reboot
+#   apply: CPU top speed RIGHT (1512 -> 1560 MHz OC), GPU top speed LEFT
+#     (600 -> 400), Apply A, A -> config.txt cpu_max=1560, gpu_max=400,
+#     tweaks-ask "boot", reboot
 #   testonly: Test A, A -> config.txt untouched, tweaks-ask "test", reboot
 #   boot: a trial of the kind boot (Apply): tweak-test boot keeps it at
 #     once (tweaks-boot = the trial, tweaks-trial and tweaks-mode gone,
@@ -36,12 +37,11 @@
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
 GO_TWEAKS="$DOWN"                   # Settings (tiles, 3 a row): from Display
-# Tweaks, from RAM top speed: CPU top speed, CPU undervolt, Logic
-# undervolt, Apply, Apply and test, Test
+# Tweaks, from RAM top speed: CPU top speed, GPU top speed, CPU undervolt,
+# Logic undervolt, Apply, Apply and test, Test
 GO_CPU="$DOWN"
-GO_APPLY="$DOWN $DOWN $DOWN $DOWN"
-GO_APPLY_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN"
-GO_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN"
+GO_APPLY_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN"
+GO_TEST="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN"
 
 setup
 # stubs, first in PATH (/usr/sbin, /usr/bin); never write through a link
@@ -94,7 +94,8 @@ if sysmenu_cmd settings; then
 		keys $A
 		wait_for '[ -s /tmp/reboot ]' 8
 		check "settings: config.txt ddr=924" 'cfg ddr=924'
-		check "settings: config.txt cpu_max=1512, cpu_uv=0, logic_uv=0" 'cfg cpu_max=1512 && cfg cpu_uv=0 && cfg logic_uv=0'
+		check "settings: config.txt cpu_max=1512, gpu_max=600, cpu_uv=0, logic_uv=0" \
+			'cfg cpu_max=1512 && cfg gpu_max=600 && cfg cpu_uv=0 && cfg logic_uv=0'
 		check "settings: config.txt keeps its other lines" 'cfg panel=auto'
 		check "settings: tweaks-ask test" 'grep -qx test /boot/tweaks-ask'
 		check "settings: the daemon restarts (reboot)" '[ -s /tmp/reboot ]'
@@ -111,17 +112,19 @@ restart() {
 	start_sysmenu
 }
 
-# --- Settings > Tweaks: CPU 1560 MHz, Apply (no test)
+# --- Settings > Tweaks: CPU 1560 MHz, GPU 400 MHz, Apply (no test)
 restart
 if sysmenu_cmd settings; then
 	sleep 1.5
 	if expect_menu "apply: Settings opens" $APP; then
 		keys $GO_TWEAKS $A; sleep 1.5
 		keys $GO_CPU $RIGHT; sleep 0.5          # CPU top speed 1512 -> 1560
-		keys $GO_APPLY $A; sleep 1              # Apply: asks again
+		keys $DOWN $LEFT; sleep 0.5             # GPU top speed 600 -> 400
+		keys $DOWN $DOWN $DOWN $A; sleep 1      # Apply: asks again
 		keys $A
 		wait_for '[ -s /tmp/reboot ]' 8
 		check "apply: config.txt cpu_max=1560" 'cfg cpu_max=1560'
+		check "apply: config.txt gpu_max=400" 'cfg gpu_max=400'
 		check "apply: tweaks-ask boot" 'grep -qx boot /boot/tweaks-ask'
 		check "apply: the daemon restarts (reboot)" '[ -s /tmp/reboot ]'
 	fi
