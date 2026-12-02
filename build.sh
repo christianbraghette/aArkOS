@@ -969,6 +969,15 @@ stage_firmware() {
 	cp "$HERE/kernel/modules/r36s-joypad.c" "$KS/drivers/input/misc/"
 	grep -q "r36s-joypad.o" "$KS/drivers/input/misc/Makefile" ||
 		echo "obj-y += r36s-joypad.o" >> "$KS/drivers/input/misc/Makefile"
+	# The battery gauge with the same fixes as Alpine's module (see
+	# stage_modules). The firmware's driver runs first on every power on:
+	# unpatched, it set the counter from the power-on voltage (read under
+	# charge current: 70%+) after 30 min off, and Alpine's driver then took
+	# that counter as it was. Patched from the tarball's copy every time.
+	local G="$KS/drivers/power/supply/rk817_charger.c"
+	[ -f "$G.orig" ] || cp "$G" "$G.orig"
+	cp "$G.orig" "$G"
+	patch -d "${G%/*}" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk817_charger.patch"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built

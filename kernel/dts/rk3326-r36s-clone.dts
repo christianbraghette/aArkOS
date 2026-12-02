@@ -84,12 +84,17 @@
 		vin-supply = <&usb_midu>;
 	};
 
-	/* Factory values: 3124 mAh, 4.2 V, 500 mA charge, 300 mA term. */
+	/*
+	 * Factory values: 3124 mAh, 4.2 V, 300 mA term. Charge current as
+	 * dArkOS and Arch R (2 A; the driver limits the input to 1.5 A, as
+	 * dArkOS does): the clone factory trees charge at 800 mA (500 mA on a
+	 * few), several hours for a full pack.
+	 */
 	battery: battery {
 		compatible = "simple-battery";
 		charge-full-design-microamp-hours = <3124000>;
 		charge-term-current-microamp = <300000>;
-		constant-charge-current-max-microamp = <500000>;
+		constant-charge-current-max-microamp = <2000000>;
 		constant-charge-voltage-max-microvolt = <4200000>;
 		factory-internal-resistance-micro-ohms = <119000>;
 		voltage-max-design-microvolt = <4200000>;

@@ -17,6 +17,11 @@ kernel's tag and applies this with -p1 in kernel/modules' build copy):
   046  a counter left low by a charge taken while off raised once per boot
        from the loaded voltage
 
+aArkOS's own: status and capacity notified from the monitor when they move
+(the charging LED trigger kept a stale status: the plug interrupts notify
+before the gauge current changes); the boot (plugged in or not) and the
+low counter decision logged.
+
 ArchR's 010 is already in 7.3. Rebased on 7.3.6: system_percpu_wq, and the
 three rk808.h registers the patches add are defined here.
 
@@ -51,7 +56,7 @@ three rk808.h registers the patches add are defined here.
  /* Charging statuses reported by hardware register */
  enum rk817_charge_status {
  	CHRG_OFF,
-@@ -95,6 +110,29 @@
+@@ -95,6 +110,33 @@
  	int bat_voltage_min_design_uv;
  	int bat_voltage_max_design_uv;
  
@@ -67,6 +72,10 @@ three rk808.h registers the patches add are defined here.
 +	/* Polls in a row an external charger has held the pack full. */
 +	int ext_full_polls;
 +
++	/* Last status and capacity notified (charging LED, uevents). */
++	int notified_status;
++	int notified_capacity;
++
 +	/* Boot check for a counter left low while the PMIC was off. */
 +	int low_ctr_polls;
 +	int low_ctr_ocv_uv;
@@ -81,7 +90,7 @@ three rk808.h registers the patches add are defined here.
  	/* Values updated periodically by driver for display. */
  	int charge_now_uah;
  	int volt_avg_uv;
-@@ -332,6 +370,57 @@
+@@ -332,6 +374,57 @@
  	return 0;
  }
  
@@ -139,7 +148,7 @@ three rk808.h registers the patches add are defined here.
  static void rk817_read_props(struct rk817_charger *charger)
  {
  	int tmp, reg;
-@@ -367,11 +456,8 @@
+@@ -367,11 +460,8 @@
  	charger->soc = charger->charge_now_uah * 100 / charger->fcc_mah;
  
  	/* Update reported voltage. */
@@ -153,7 +162,7 @@ three rk808.h registers the patches add are defined here.
  
  	/*
  	 * Update reported current. Note value from registers is a signed 16
-@@ -430,10 +516,15 @@
+@@ -430,10 +520,15 @@
  		charger->charger_input_volt_avg_uv = 0;
  	}
  
@@ -169,7 +178,7 @@ three rk808.h registers the patches add are defined here.
  static int rk817_bat_get_prop(struct power_supply *ps,
  		enum power_supply_property prop,
  		union power_supply_propval *val)
-@@ -451,7 +542,17 @@
+@@ -451,7 +546,17 @@
  		}
  		switch (charger->charge_status) {
  		case CHRG_OFF:
@@ -188,7 +197,7 @@ three rk808.h registers the patches add are defined here.
  			break;
  		/*
  		 * Dead charge is documented, but not explained. I never
-@@ -516,6 +617,14 @@
+@@ -516,6 +621,14 @@
  	case POWER_SUPPLY_PROP_VOLTAGE_AVG:
  		val->intval = charger->volt_avg_uv;
  		break;
@@ -203,7 +212,7 @@ three rk808.h registers the patches add are defined here.
  	case POWER_SUPPLY_PROP_CURRENT_AVG:
  		val->intval = charger->cur_avg_ua;
  		break;
-@@ -654,6 +763,8 @@
+@@ -654,6 +767,8 @@
  	POWER_SUPPLY_PROP_CHARGE_NOW,
  	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX,
  	POWER_SUPPLY_PROP_VOLTAGE_AVG,
@@ -212,7 +221,7 @@ three rk808.h registers the patches add are defined here.
  	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
  	POWER_SUPPLY_PROP_CURRENT_AVG,
  	POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN,
-@@ -728,7 +839,7 @@
+@@ -728,7 +843,7 @@
  
  	/*
  	 * Read the nvram for state of charge. Sanity check for values greater
@@ -221,7 +230,7 @@ three rk808.h registers the patches add are defined here.
  	 * U-Boot, or even i2cset) can write to this register. If the value is
  	 * off it should get corrected automatically when the voltage drops to
  	 * the min (soc is 0) or when the battery is full (soc is 100).
-@@ -738,23 +849,190 @@
+@@ -738,23 +853,195 @@
  	if (ret < 0)
  		return ret;
  	charger->soc = get_unaligned_le24(bulk_reg);
@@ -385,13 +394,18 @@ three rk808.h registers the patches add are defined here.
 +	if (ocv_soc < 0)
 +		return;
 +	ocv_soc *= 1000;
-+	if (ocv_soc - charger->soc <= RK817_LOW_CTR_GAP)
++	if (ocv_soc - charger->soc <= RK817_LOW_CTR_GAP) {
++		dev_info(charger->dev,
++			 "low counter check: %d uV at %d uA, ocv %d uV is soc %d, counter %d: kept\n",
++			 charger->volt_avg_uv, charger->cur_avg_ua,
++			 charger->low_ctr_ocv_uv, ocv_soc, charger->soc);
 +		return;
++	}
 +
 +	dev_info(charger->dev,
-+		 "counter left low: %d uV at %d uA is soc %d, counter %d: raised\n",
-+		 charger->volt_avg_uv, charger->cur_avg_ua, ocv_soc,
-+		 charger->soc);
++		 "counter left low: %d uV at %d uA, ocv %d uV is soc %d, counter %d: raised\n",
++		 charger->volt_avg_uv, charger->cur_avg_ua,
++		 charger->low_ctr_ocv_uv, ocv_soc, charger->soc);
 +	charger->soc = ocv_soc;
 +	charger->charge_now_uah = ocv_soc * charger->fcc_mah / 100;
 +	tmp = CHARGE_TO_ADC(ocv_soc * charger->fcc_mah / 100000,
@@ -417,7 +431,7 @@ three rk808.h registers the patches add are defined here.
  
  	/*
  	 * Check if the battery is uninitalized. If it is, the columb counter
-@@ -764,25 +1042,22 @@
+@@ -764,25 +1051,22 @@
  	if (ret < 0)
  		return ret;
  	first_boot = reg & RK817_BAT_CON;
@@ -455,7 +469,7 @@ three rk808.h registers the patches add are defined here.
  		if (charger->soc < 0)
  			charger->soc = 0;
  
-@@ -803,39 +1078,31 @@
+@@ -803,39 +1087,32 @@
  		if (ret < 0)
  			return ret;
  
@@ -497,10 +511,11 @@ three rk808.h registers the patches add are defined here.
 -							     boot_voltage,
 -							     20) * 1000;
 +		dev_info(charger->dev,
-+			 "boot: counter %d uAh, saved soc %d, fcc %d mAh, battery %d uV\n",
++			 "boot: counter %d uAh, saved soc %d, fcc %d mAh, battery %d uV, plugged %d\n",
 +			 tmp > 0 ? ADC_TO_CHARGE_UAH(tmp, charger->res_div) : 0,
 +			 charger->soc, charger->fcc_mah,
-+			 rk817_bat_voltage_uv(charger, RK817_GAS_GAUGE_BAT_VOL_H));
++			 rk817_bat_voltage_uv(charger, RK817_GAS_GAUGE_BAT_VOL_H),
++			 charger->plugged_in);
 +		if (tmp > 0) {
 +			boot_charge_mah = ADC_TO_CHARGE_UAH(tmp,
 +							    charger->res_div) / 1000;
@@ -516,7 +531,7 @@ three rk808.h registers the patches add are defined here.
  		}
  	}
  
-@@ -1034,6 +1301,15 @@
+@@ -1034,9 +1311,41 @@
  	regmap_write_bits(rk808->regmap, RK817_PMIC_CHRG_IN, RK817_USB_ILIM_EN,
  			  (0x01 << 3));
  
@@ -532,13 +547,40 @@ three rk808.h registers the patches add are defined here.
  	return 0;
  }
  
-@@ -1044,9 +1320,12 @@
++/*
++ * Status follows the gauge current, which only the monitor reads: the plug
++ * interrupts notify before it changes, so the charging LED trigger and
++ * userspace kept a stale status (LED lit on battery, off while charging).
++ * Notify whenever status or capacity moves.
++ */
++static void rk817_bat_notify(struct rk817_charger *charger)
++{
++	union power_supply_propval st = {}, cap = {};
++
++	if (rk817_bat_get_prop(charger->bat_ps, POWER_SUPPLY_PROP_STATUS, &st))
++		st.intval = POWER_SUPPLY_STATUS_UNKNOWN;
++	rk817_bat_get_prop(charger->bat_ps, POWER_SUPPLY_PROP_CAPACITY, &cap);
++	if (st.intval == charger->notified_status &&
++	    cap.intval == charger->notified_capacity)
++		return;
++
++	charger->notified_status = st.intval;
++	charger->notified_capacity = cap.intval;
++	power_supply_changed(charger->bat_ps);
++	power_supply_changed(charger->chg_ps);
++}
++
+ static void rk817_charging_monitor(struct work_struct *work)
+ {
+ 	struct rk817_charger *charger;
+@@ -1044,9 +1353,13 @@
  	charger = container_of(work, struct rk817_charger, work.work);
  
  	rk817_read_props(charger);
 +	rk817_bat_ocv_recalibrate(charger);
 +	rk817_bat_ext_full(charger);
 +	rk817_bat_low_counter(charger);
++	rk817_bat_notify(charger);
  
 -	/* Run every 8 seconds like the BSP driver did. */
 -	queue_delayed_work(system_percpu_wq, &charger->work, msecs_to_jiffies(8000));
@@ -547,7 +589,7 @@ three rk808.h registers the patches add are defined here.
  }
  
  static void rk817_cleanup_node(void *data)
-@@ -1056,6 +1335,13 @@
+@@ -1056,6 +1369,13 @@
  	of_node_put(node);
  }
  
@@ -561,7 +603,15 @@ three rk808.h registers the patches add are defined here.
  static int rk817_charger_probe(struct platform_device *pdev)
  {
  	struct rk808 *rk808 = dev_get_drvdata(pdev->dev.parent);
-@@ -1172,7 +1458,14 @@
+@@ -1081,6 +1401,7 @@
+ 		return -ENOMEM;
+ 
+ 	charger->rk808 = rk808;
++	charger->notified_status = -1;
+ 
+ 	charger->dev = &pdev->dev;
+ 	platform_set_drvdata(pdev, charger);
+@@ -1172,7 +1493,14 @@
  	if (ret)
  		return ret;
  
@@ -577,7 +627,7 @@ three rk808.h registers the patches add are defined here.
  
  	plugin_irq = platform_get_irq(pdev, 0);
  	if (plugin_irq < 0)
-@@ -1207,12 +1500,99 @@
+@@ -1207,12 +1535,99 @@
  	return 0;
  }
  
@@ -677,7 +727,7 @@ three rk808.h registers the patches add are defined here.
  	return 0;
  }
  
-@@ -1221,6 +1601,8 @@
+@@ -1221,6 +1636,8 @@
  
  	struct rk817_charger *charger = dev_get_drvdata(dev);
  
