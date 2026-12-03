@@ -272,6 +272,20 @@ until bootdev=$(boot_part); do
 done
 card=$(disk_prefix "$bootdev")	# ROOT and EASYROMS: same card only
 find_part "$card" $DATA_LABEL >/dev/null || first_boot "$bootdev"
+# BOOT (FAT32): as EASYROMS below, Linux keeps the dirty bit it finds set
+# at mount, so a BOOT left dirty once (a power cut, a card pulled out of a
+# PC without ejecting it) warns "not properly unmounted" at every mount,
+# here and in the firmware, until a fsck clears it. fsck.fat -a (repairs
+# what is safe unattended, the bit included) only when the bit is set: the
+# state byte, offset 65 of the FAT32 boot sector, bit 0. Logged once BOOT
+# is mounted.
+state=$(od -An -tu1 -j65 -N1 "$bootdev" 2>/dev/null | tr -d ' ')
+if [ $(( ${state:-0} & 1 )) -ne 0 ]; then
+	fsck.fat -a "$bootdev" > /tmp/fsck-boot.log 2>&1
+	rc=$?
+	log "$BOOT_LABEL: marked dirty, fsck.fat exit $rc, state byte now $(od -An -tu1 -j65 -N1 "$bootdev" | tr -d ' ')"
+	cat /tmp/fsck-boot.log >> $LOG
+fi
 mount -t vfat -o rw,noatime,shortname=mixed,errors=remount-ro "$bootdev" $B ||
 	fail "cannot mount $bootdev (FAT)"
 log "boot partition $bootdev mounted"

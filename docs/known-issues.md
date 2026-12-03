@@ -25,12 +25,16 @@ On the charge screen, the battery voltage and current the gauge reports
 stayed the same for half an hour (the % kept moving: it follows the charge
 counter), and Alpine read the same values right after the boot, a
 positive current with the charger unplugged. They came back after a minute
-or two of use. The guess: the RK817 stops updating them in relax mode,
-with the current under `sleep_enter_current` (300 mA), as at the end of a
-charge. Not proven: the mainline driver before showed the same at about
-500 mA. The charge screen and `system.log` now log the gauge's registers
-(relax mode, charge state, the raw readings) to tell; see
-[battery.md](battery.md).
+or two of use. Seen once; the mainline driver before showed the same at
+about 500 mA.
+
+Not relax mode: in a later charge (89 to 100%, 36 minutes) the gauge went
+into relax mode at about 600 mA, not under `sleep_enter_current` (300 mA),
+and its raw readings kept changing in relax mode; nothing froze that time.
+The charge screen and `boot.log` log the gauge's registers (relax mode,
+charge state, the raw readings): if it happens again, raw readings that
+stay the same point at the PMIC, raw readings that change under a frozen
+mV and mA at the driver. See [battery.md](battery.md).
 
 ## The battery % after another system or an older build
 

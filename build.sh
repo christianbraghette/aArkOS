@@ -42,7 +42,7 @@ FAT_LABEL="BOOT"
 DATA_LABEL="ROOT"
 CROSS=aarch64-linux-gnu-
 
-EXTRA_PKGS="sfdisk e2fsprogs exfatprogs evtest
+EXTRA_PKGS="sfdisk e2fsprogs exfatprogs dosfstools evtest
 alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
 linux-firmware-rtl_nic kernel-hooks memtester-static
