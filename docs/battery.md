@@ -30,8 +30,14 @@ Sysfs: `/sys/class/power_supply/rk817-battery` (`capacity`, `status`,
 - **At power on** the gauge starts from the % and the charge counter it
   saved in the PMIC, never from a voltage measured under the charger. It
   starts over from the voltage only when the battery was disconnected
-  (`first 1` in the log), and takes the counter when the counter and the
-  saved capacity differ by more than 10% (`halt 1`). There is no time
+  (`first 1` in the log). Before that, the step Rockchip's U-Boot takes
+  at every power on (mainline U-Boot does not): a counter that went down
+  while the device was off is thrown away and the saved capacity kept
+  (the RK817 counts about 150 mA with the device off), a counter that
+  went up (charged while off) is taken (`power on: counter ..., saved
+  ...` in the log). The halt rule after it (the counter and the saved
+  capacity more than 10% apart, `halt 1`) is then left with nothing to
+  find. The minutes-off counter is cleared once read, as there. There is no time
   rule: the mainline driver's "off for 30 minutes, start from the
   voltage" (the old 70%-at-power-on bug) is gone.
 - **Charging**: "Charging" while the charger is in and the % below 100,
@@ -55,6 +61,7 @@ On the card's BOOT partition (`logs/`):
 | Where | Line | Says |
 |---|---|---|
 | `system.log`, `boot.log` | `rk817-bsp-battery ...: boot: dsoc ... rsoc ..., counter ... mAh, fcc ... mAh, first .., halt .. (..), off .. min, power-on .. mV, now .. mV .. mA` | where the gauge started: the % shown and the counter's (x1000), the counter, the full capacity, first power on, the halt rule, minutes off |
+| `system.log` (firmware) | `rk817-bsp-battery ...: power on: counter .. mAh, saved .. mAh ...` | the counter moved while off by more than 10 mAh: `saved kept` (it went down) or `counter taken` (charged while off). Only the firmware kernel's `boot:` line has the minutes off: it clears them, Alpine's reads 0 |
 | `boot.log` | `battery: ..% <status>, .. mV, .. mA; gauge boot: ...` | the gauge as Alpine starts |
 | `boot.log` | `battery: gauge relax .., charge state .., ADC vol 0x.... cur 0x.... (GG_CON .., GG_STS .., CHRG_STS ..)` | the PMIC's own registers: relax mode (GG_STS bit 1), the charge state (CHRG_STS bits 4-6: 0 off, 2 trickle, 3 CC/CV, 4 finished, 5-7 errors), the raw voltage and current readings |
 | `boot.log`, firmware | `charge screen: ..% <status>, .. mV, .. mA; gauge ...` | every 5 minutes on the charge screen, with the registers; `charge screen: gauge ...` when relax mode or the charge state changes |
@@ -108,7 +115,7 @@ gauge:
 | Patch | Fixes | Rockchip gauge |
 |---|---|---|
 | 040 | saved % clamped to 10% | keeps its own saved % (0..100000) |
-| 041 | % from the power-on voltage (high under charge) after 30 min off | starts from the saved % and capacity; the counter only if they differ by more than 10% ("halt") |
+| 041 | % from the power-on voltage (high under charge) after 30 min off | starts from the saved % and capacity; a counter that went up while off is taken, one that went down is not (Rockchip U-Boot's step) |
 | 042 | counter wrong across sleep | resume smoothing, rested voltage calibration |
 | 043 | "Charging" from the current (separate charger IC) | the RK817 is the charger here: "Charging" when the charger supply is online |
 | 044 | full charge from an external charger | the RK817's own charge finish, the finish algorithm takes the % to 100 |

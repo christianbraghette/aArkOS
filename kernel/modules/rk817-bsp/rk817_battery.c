@@ -1217,9 +1217,13 @@ static int rk817_bat_get_rsoc(struct rk817_battery_device *battery)
 	return remain_cap * 100 / DIV(battery->fcc);
 }
 
+/* aArkOS: cleared once read, as Rockchip's U-Boot does */
 static int rk817_bat_get_off_count(struct rk817_battery_device *battery)
 {
-	return rk817_bat_field_read(battery, OFF_CNT);
+	int value = rk817_bat_field_read(battery, OFF_CNT);
+
+	rk817_bat_field_write(battery, OFF_CNT, 0x00);
+	return value;
 }
 
 static int rk817_bat_get_ocv_count(struct rk817_battery_device *battery)
@@ -2118,9 +2122,65 @@ static void rk817_bat_first_pwron(struct rk817_battery_device *battery)
 	    __func__, battery->rsoc, battery->dsoc, battery->fcc, battery->nac);
 }
 
+/*
+ * aArkOS: what Rockchip's U-Boot (drivers/power/fuel_gauge/fg_rk817.c,
+ * rk817_bat_not_first_pwron) does at every power on, before this driver
+ * runs. Mainline U-Boot leaves the gauge alone, so the firmware kernel's
+ * probe is the first to see it. With the device off the PMIC's counter
+ * goes down as if about 150 mA were drawn (measured: 2985 -> 2112 mAh in
+ * 5 h 45 min off, the power-on voltage still 4166 mV); U-Boot keeps the
+ * saved capacity instead of a counter that went down, and takes the
+ * counter only when it went up (charged while off), with the dsoc moved by
+ * as much. The counter is then written with the capacity kept, so the
+ * halt rule below no longer sees the drop. U-Boot's halt count (the
+ * capacity from the power-on voltage more than 20% from the saved one) is
+ * only counted, as there.
+ */
+static void rk817_bat_uboot_pwron(struct rk817_battery_device *battery)
+{
+	int pre_soc, pre_cap, now_cap, now_soc, vol_cap;
+
+	battery->fcc = rk817_bat_get_fcc(battery);
+	pre_soc = rk817_bat_get_prev_dsoc(battery);
+	pre_cap = rk817_bat_get_prev_cap(battery);
+	now_cap = rk817_bat_get_capacity_mah(battery);
+	vol_cap = rk817_bat_vol2cap(battery, battery->pwron_voltage);
+
+	if (now_cap > pre_cap) {
+		if (now_cap - pre_cap > battery->fcc / 10)
+			rk817_bat_inc_halt_cnt(battery);
+	} else if (abs(vol_cap - pre_cap) > battery->fcc / 5) {
+		rk817_bat_inc_halt_cnt(battery);
+	}
+
+	if (now_cap > 0 && now_cap > pre_cap + 10) {
+		if (now_cap >= battery->fcc)
+			now_cap = battery->fcc;
+		now_soc = now_cap * 1000 * 100 / DIV(battery->fcc);
+		if (pre_soc < 100 * 1000)
+			pre_soc += now_soc - pre_cap * 1000 * 100 / DIV(battery->fcc);
+		if (pre_soc >= 100 * 1000 || now_cap >= battery->fcc)
+			pre_soc = 100 * 1000;
+		dev_info(battery->dev,
+			 "power on: counter %d mAh, saved %d mAh: counter taken (charged while off), dsoc %d\n",
+			 now_cap, pre_cap, pre_soc);
+		pre_cap = now_cap;
+		rk817_bat_save_dsoc(battery, pre_soc);
+		rk817_bat_save_cap(battery, pre_cap);
+	} else if (now_cap < pre_cap - 10) {
+		dev_info(battery->dev,
+			 "power on: counter %d mAh, saved %d mAh, power-on %d mV (%d mAh): counter dropped while off, saved kept\n",
+			 now_cap, pre_cap, battery->pwron_voltage, vol_cap);
+	}
+
+	rk817_bat_init_coulomb_cap(battery, pre_cap);
+}
+
 static void rk817_bat_not_first_pwron(struct rk817_battery_device *battery)
 {
 	int now_cap, pre_soc, pre_cap;
+
+	rk817_bat_uboot_pwron(battery);
 
 	battery->fcc = rk817_bat_get_fcc(battery);
 	pre_soc = rk817_bat_get_prev_dsoc(battery);
