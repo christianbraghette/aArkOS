@@ -36,6 +36,18 @@ charge state, the raw readings): if it happens again, raw readings that
 stay the same point at the PMIC, raw readings that change under a frozen
 mV and mA at the driver. See [battery.md](battery.md).
 
+## The charge counter dropped overnight, with the device off
+
+After a full charge (counter 2999 mAh) and a night off, the gauge read
+586 mAh at power on: the saved capacity and the counter more than 10%
+apart, the driver took the counter ("system halt last time") and showed
+19%. The battery was full all the same (4164 mV at power on, after the
+rest). About 2400 mAh in some 9-10 hours: as if the gauge had counted
+about 250 mA while off. Seen once. The power off now logs the counter
+(`gauge registers:` in `boot.log`), to set against the next `boot:` line
+after a timed power off of less than 255 minutes. A full charge sets the
+counter right again.
+
 ## The battery % after another system or an older build
 
 The gauge keeps its % and its charge counter in the PMIC, not on the

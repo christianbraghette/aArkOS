@@ -59,6 +59,7 @@ On the card's BOOT partition (`logs/`):
 | `boot.log` | `battery: gauge relax .., charge state .., ADC vol 0x.... cur 0x.... (GG_CON .., GG_STS .., CHRG_STS ..)` | the PMIC's own registers: relax mode (GG_STS bit 1), the charge state (CHRG_STS bits 4-6: 0 off, 2 trickle, 3 CC/CV, 4 finished, 5-7 errors), the raw voltage and current readings |
 | `boot.log`, firmware | `charge screen: ..% <status>, .. mV, .. mA; gauge ...` | every 5 minutes on the charge screen, with the registers; `charge screen: gauge ...` when relax mode or the charge state changes |
 | `boot.log`, shutdown | `LEDs: ..., battery ...`, `gauge: ...` | the battery at power off and the driver's last lines |
+| `boot.log`, shutdown | `gauge registers: counter .. mAh (Q_PRESS ........), saved .. mAh, off count ..` | the PMIC's charge counter, the capacity the driver saved and its minutes counter as the system powers off: against the next `boot:` line, what the gauge did while off (`off .. min` counts to 255 and starts over) |
 
 The voltage and current readings can stand still for a long time while the
 % moves (see [known-issues.md](known-issues.md)): the register lines are
