@@ -20,6 +20,8 @@
  * - the Type-C extcon and BC1.2 (rk_usbbc) charger detection removed,
  *   mainline has neither: without a dc-det GPIO, the RK817's own VBUS
  *   detection is the (dedicated) charger, see rk817_charge_plug_worker();
+ *   anything on the OTG port (the mainline USB PHY's extcon) keeps the
+ *   input at 450 mA, see rk817_charge_otg_port_in();
  * - no OTG 5 V or boost control (OTG_EN, BOOST_EN, OTG_SLP_EN, the
  *   otg_switch regulator): the mainline regulator driver owns them and
  *   powers the R36S OTG port with them;
@@ -328,6 +330,11 @@ struct rk817_charger {
 	u8 ac_in;
 	u8 usb_in;
 	u8 otg_in;
+	/* aArkOS: the input kept at 450 mA for the OTG port (plug worker) */
+	u8 otg_port_in;
+	unsigned long plug_jiffies;
+	bool logged_plug;
+	int logged_limit;
 	u8 dc_in;
 	u8 prop_status;
 
@@ -784,6 +791,7 @@ static void rk817_charge_set_chrg_param(struct rk817_charger *charge,
 		charge->dc_in = 1;
 		charge->prop_status = POWER_SUPPLY_STATUS_CHARGING;
 		rk817_charge_set_input_current(charge,
+					       charge->otg_port_in ? INPUT_450MA :
 					       charge->max_input_current);
 		power_supply_changed(charge->usb_psy);
 		power_supply_changed(charge->ac_psy);
@@ -902,19 +910,84 @@ static int rk817_charge_init_dc(struct rk817_charger *charge)
  * R36S it is a charge-only port, so an adapter there is a dedicated one
  * and gets max_input_current, as the factory DC detection gives it.
  */
+/*
+ * aArkOS: the OTG port. The R36S charges from its own port; anything on the
+ * OTG port (a computer, or any other source the mainline USB PHY's BC1.2
+ * detection reports on its extcon) keeps the input at 450 mA, a computer's
+ * USB 2 port: wherever that port's VBUS reaches the RK817's input, the
+ * charger never asks a computer for max_input_current. A charger plugged in
+ * starts at 450 mA and gets max_input_current once the OTG port stayed free
+ * for OTG_PORT_CHECK_MS: the PHY looks at the port every 2 s and its BC1.2
+ * detection takes up to about 0.7 s. Host mode (an OTG adapter, our own
+ * 5 V) reports none of these.
+ */
+#define OTG_PORT_CHECK_MS	5000
+
+static const unsigned int rk817_otg_port_cables[] = {
+	EXTCON_CHG_USB_SDP, EXTCON_CHG_USB_CDP, EXTCON_CHG_USB_DCP,
+	EXTCON_CHG_USB_SLOW,
+};
+
+static bool rk817_charge_otg_port_in(struct rk817_charger *charge)
+{
+	int i;
+
+	if (!charge->cable_edev)
+		return false;
+	for (i = 0; i < ARRAY_SIZE(rk817_otg_port_cables); i++)
+		if (extcon_get_state(charge->cable_edev,
+				     rk817_otg_port_cables[i]) > 0)
+			return true;
+	return false;
+}
+
+static int rk817_charge_otg_port_evt(struct notifier_block *nb,
+				     unsigned long event, void *ptr)
+{
+	struct rk817_charger *charge = container_of(nb, struct rk817_charger,
+						    cable_cg_nb);
+
+	mod_delayed_work(charge->usb_charger_wq, &charge->usb_work,
+			 msecs_to_jiffies(10));
+	return NOTIFY_DONE;
+}
+
 static void rk817_charge_plug_worker(struct work_struct *work)
 {
 	struct rk817_charger *charge = container_of(work,
 			struct rk817_charger, usb_work.work);
+	bool plug = rk817_charge_get_plug_in_status(charge);
+	bool otg = rk817_charge_otg_port_in(charge);
+	bool checking = false;
+	unsigned long end;
+	int limit;
 
-	if (rk817_charge_get_plug_in_status(charge))
+	if (plug && !charge->dc_in)
+		charge->plug_jiffies = jiffies;
+	if (plug && !otg) {
+		end = charge->plug_jiffies + msecs_to_jiffies(OTG_PORT_CHECK_MS);
+		if (time_before(jiffies, end)) {
+			checking = true;
+			queue_delayed_work(charge->usb_charger_wq,
+					   &charge->usb_work, end - jiffies);
+		}
+	}
+	charge->otg_port_in = otg || checking;
+
+	if (plug)
 		rk817_charge_set_chrg_param(charge, DC_TYPE_DC_CHARGER);
 	else
 		rk817_charge_set_chrg_param(charge, DC_TYPE_NONE_CHARGER);
 
-	dev_info(charge->dev, "charger %s, input limit %d mA\n",
-		 charge->dc_in ? "plugged in" : "unplugged",
-		 charge->dc_in ? charge->max_input_current : INPUT_450MA);
+	limit = plug && !charge->otg_port_in ? charge->max_input_current :
+					      INPUT_450MA;
+	if (plug != charge->logged_plug || limit != charge->logged_limit)
+		dev_info(charge->dev, "charger %s, input limit %d mA%s\n",
+			 plug ? "plugged in" : "unplugged", limit,
+			 otg ? ", OTG port in use" :
+			 checking ? " (OTG port check)" : "");
+	charge->logged_plug = plug;
+	charge->logged_limit = limit;
 }
 
 static int rk817_charge_usb_init(struct rk817_charger *charge)
@@ -1096,9 +1169,10 @@ static void rk817_charge_irq_delay_work(struct work_struct *work)
 	if (charge->plugin_trigger) {
 		DBG("pmic: plug in\n");
 		charge->plugin_trigger = 0;
+		/* aArkOS: mod_, over a pending OTG port check (plug worker) */
 		if (!charge->pdata->support_dc_det)
-			queue_delayed_work(charge->usb_charger_wq, &charge->usb_work,
-					   msecs_to_jiffies(10));
+			mod_delayed_work(charge->usb_charger_wq, &charge->usb_work,
+					 msecs_to_jiffies(10));
 	} else if (charge->plugout_trigger) {
 		DBG("pmic: plug out\n");
 		charge->plugout_trigger = 0;
@@ -1230,6 +1304,15 @@ static int rk817_charge_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	/* aArkOS: the OTG port's USB PHY, see rk817_charge_otg_port_in() */
+	if (of_property_present(charge->dev->of_node, "extcon")) {
+		charge->cable_edev = extcon_get_edev_by_phandle(charge->dev, 0);
+		if (IS_ERR(charge->cable_edev))
+			return dev_err_probe(charge->dev,
+					     PTR_ERR(charge->cable_edev),
+					     "OTG port extcon\n");
+	}
+
 	rk817_charge_pre_init(charge);
 
 	ret = rk817_charge_init_power_supply(charge);
@@ -1254,6 +1337,16 @@ static int rk817_charge_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(charge->dev, "init irqs failed!\n");
 		goto irq_fail;
+	}
+
+	if (charge->cable_edev) {
+		charge->cable_cg_nb.notifier_call = rk817_charge_otg_port_evt;
+		ret = extcon_register_notifier_all(charge->cable_edev,
+						   &charge->cable_cg_nb);
+		if (ret) {
+			dev_err(charge->dev, "OTG port extcon notifier failed\n");
+			goto irq_fail;
+		}
 	}
 
 	/*
@@ -1283,6 +1376,9 @@ static void rk817_charger_shutdown(struct platform_device *dev)
 
 	disable_irq(charge->plugin_irq);
 	disable_irq(charge->plugout_irq);
+	if (charge->cable_edev)
+		extcon_unregister_notifier_all(charge->cable_edev,
+					       &charge->cable_cg_nb);
 
 	cancel_delayed_work_sync(&charge->usb_work);
 	cancel_delayed_work_sync(&charge->dc_work);

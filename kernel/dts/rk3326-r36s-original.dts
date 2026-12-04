@@ -542,6 +542,8 @@
 		 */
 		rk817_charger: charger {
 			compatible = "rk817,charger";
+			/* the OTG port: anything there keeps the input at 450 mA */
+			extcon = <&u2phy>;
 			min_input_voltage = <4500>;
 			max_input_current = <1500>;
 			max_chrg_current = <2000>;
