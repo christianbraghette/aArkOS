@@ -1,6 +1,6 @@
 # Plan: A/B slots
 
-Status: plan (2026-12-04), branch `worktree-ab-slots`. Nothing implemented yet.
+Status (2026-12-04), branch `worktree-ab-slots`: step 1 written (U-Boot environment, bootcount, `rootfs/slot`), to test on the device.
 
 ## Goal
 
@@ -115,9 +115,22 @@ Confirming: `rootfs/frontend`, before Home (where it confirms the tweak
 trial today): if `upgrade_available=1` and `slot` is the slot it runs
 from (`r36s.system=`), `fw_setenv upgrade_available 0 bootcount 0`.
 Shared helper `/usr/libexec/r36s/slot` (`confirm`, `status`, `switch`)
-around `fw_printenv`/`fw_setenv` (`u-boot-tools`, `/etc/fw_env.config`
-with both copies), used by the frontend, Settings and `r36s-update`. The
-firmware gets static `fw_printenv`/`fw_setenv` too.
+around `fw_printenv`/`fw_setenv` (built from our U-Boot tree, static;
+`/etc/fw_env.config` with both copies), used by the frontend, Settings and
+`r36s-update`. Several variables in one save: `fw_setenv -s -`, one
+"name value" per line.
+
+Only the slot variables are taken from the saved environment
+(`CONFIG_ENV_WRITEABLE_LIST`, list in
+`bootloader/0003-env-slot-variables.patch`): bootcmd, altbootcmd and the
+rest always come from the U-Boot that runs, so a new loader is never
+overridden by an environment an older one saved.
+
+U-Boot puts the state it started with in the device tree:
+`/chosen/aarkos,slot|trial|bootcount|rollback`. The firmware reads it
+there (no tools needed to read); it needs `fw_setenv` only for the
+recovery "Switch system" (step 6: a musl build then, the glibc static
+one is 715 KB).
 
 A slot is bootable only when `SYSTEMx.txt` exists (an update writes it
 last and deletes it first). The firmware checks it: slot not bootable ->

@@ -149,7 +149,7 @@ stage_uboot() {
 	fi
 	# Our own patches (also on an already extracted tree, once)
 	local p
-	for p in "$HERE"/bootloader/0002-*.patch; do
+	for p in "$HERE"/bootloader/000[2-9]-*.patch; do
 		patch -d "$U" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1 ||
 			patch -d "$U" -p1 -s < "$p"
 	done
@@ -166,6 +166,20 @@ stage_uboot() {
 	make ARCH=arm CROSS_COMPILE=$CROSS mrproper >/dev/null
 	make ARCH=arm CROSS_COMPILE=$CROSS rk3326-handheld_defconfig >/dev/null
 	make ARCH=arm CROSS_COMPILE=$CROSS -j"$(nproc)" u-boot-dtb.bin >/dev/null
+	# fw_printenv / fw_setenv for the system (A/B slot state in the
+	# environment on the SD card, rootfs/slot): from this tree, so they
+	# know its default environment and the two copies. Static (glibc, runs
+	# on musl Alpine).
+	make ARCH=arm CROSS_COMPILE=$CROSS HOSTLDFLAGS=-static envtools >/dev/null
+	cp tools/env/fw_printenv "$W/fw_printenv"
+	# where the two copies are, as the defconfig says (mmcblk0 = TF1, as
+	# U-Boot's mmc 1)
+	local off off2 size
+	off=$(sed -n 's/^CONFIG_ENV_OFFSET=//p' .config)
+	off2=$(sed -n 's/^CONFIG_ENV_OFFSET_REDUND=//p' .config)
+	size=$(sed -n 's/^CONFIG_ENV_SIZE=//p' .config)
+	printf '# U-Boot environment, two copies (bootloader/rk3326-handheld_defconfig)\n/dev/mmcblk0 %s %s\n/dev/mmcblk0 %s %s\n' \
+		"$off" "$size" "$off2" "$size" > "$W/fw_env.config"
 
 	# == ArchR bootloader/rkhelper, RK3326 branch ==
 	rm -f idbloader.img uboot.img trust.img uboot.bin
@@ -190,6 +204,11 @@ stage_uboot() {
 	dd if=idbloader.img of=uboot.bin bs=512 seek=0 conv=notrunc status=none
 	dd if=uboot.img of=uboot.bin bs=512 seek=16320 conv=notrunc status=none
 	dd if=trust.img of=uboot.bin bs=512 seek=24512 conv=notrunc status=none
+	# the loader (from sector 64) must end before the environment
+	local env_start
+	env_start=$(( $(sed -n 's/^CONFIG_ENV_OFFSET=//p' .config) ))
+	[ $(( 64 * 512 + $(stat -c %s uboot.bin) )) -le "$env_start" ] ||
+		{ echo "loader overlaps the U-Boot environment"; exit 1; }
 	cp uboot.bin "$W/uboot.bin"
 	ls -l "$W/uboot.bin"
 }
@@ -594,6 +613,11 @@ stage_rootfs() {
 	# firmware, see rootfs/r36s-update)
 	install -m 0755 "$HERE/rootfs/r36s-update" "$R/usr/libexec/r36s/update"
 	install -m 0755 "$HERE/rootfs/r36s-update.initd" "$R/etc/init.d/r36s-update"
+	# A/B slots: the state in U-Boot's environment (docs/plan-ab-slots.md)
+	install -m 0755 "$W/fw_printenv" "$R/usr/sbin/fw_printenv"
+	ln -sf fw_printenv "$R/usr/sbin/fw_setenv"
+	install -m 0644 "$W/fw_env.config" "$R/etc/fw_env.config"
+	install -m 0755 "$HERE/rootfs/slot" "$R/usr/libexec/r36s/"
 	# Wi-Fi on USB adapters (the setting wifi, Settings > Network): one
 	# wpa_supplicant per adapter, started by udev, see rootfs/wifi
 	install -m 0755 "$HERE/rootfs/wifi" "$R/usr/libexec/r36s/"

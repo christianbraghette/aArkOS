@@ -4,7 +4,7 @@ CONFIG_COUNTER_FREQUENCY=24000000
 CONFIG_ARCH_ROCKCHIP=y
 CONFIG_NR_DRAM_BANKS=1
 CONFIG_ENV_SIZE=0x4000
-CONFIG_ENV_OFFSET=0x4000
+CONFIG_ENV_OFFSET=0x1F00000
 CONFIG_DEFAULT_DEVICE_TREE="rockchip/rk3326-common-handheld"
 CONFIG_DEVICE_TREE_INCLUDES="rk3326-odroid-go2-emmc.dtsi"
 CONFIG_LAST_STAGE_INIT=y
@@ -49,8 +49,11 @@ CONFIG_BOOTSTD_BOOTCOMMAND=y
 # board/hardkernel/odroid_go2; itest reads the decimal digits as hex, which
 # keeps the order). Never otherwise: on the clone boards (ADC ~510) that
 # pin is the L3 button.
+# A/B slot state (environment, see below) for the firmware and the system:
+# /chosen aarkos,slot (A or B), aarkos,trial (upgrade_available),
+# aarkos,bootcount, aarkos,rollback; the firmware passes the tree on.
 # extlinux.conf only as a fallback.
-CONFIG_BOOTCOMMAND="led r36s:blue on; for d in 1 0; do if load mmc ${d}:1 ${kernel_addr_r} FIRMWARE; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:1 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb dtbs/rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb dtbs/rk3326-r36s-${board}.dtb; fi; if load mmc ${d}:1 ${fdt_addr_r} ${dtb}; then setenv dtbok 1; else setenv dtb dtbs/rk3326-r36s-clone.dtb; setenv variant; load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/variants/${board}-${variant}.dtbo; then fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; setenv ovl dtbs/mipi-panel.dtbo; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x; then setenv ovl dtbs/overlays/${panel}.dtbo; fi; if load mmc ${d}:1 ${fdtoverlay_addr_r} ${ovl} || load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/mipi-panel.dtbo; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done; bootflow scan -lb"
+CONFIG_BOOTCOMMAND="led r36s:blue on; for d in 1 0; do if load mmc ${d}:1 ${kernel_addr_r} FIRMWARE; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:1 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb dtbs/rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb dtbs/rk3326-r36s-${board}.dtb; fi; if load mmc ${d}:1 ${fdt_addr_r} ${dtb}; then setenv dtbok 1; else setenv dtb dtbs/rk3326-r36s-clone.dtb; setenv variant; load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/variants/${board}-${variant}.dtbo; then fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; setenv ovl dtbs/mipi-panel.dtbo; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x; then setenv ovl dtbs/overlays/${panel}.dtbo; fi; if load mmc ${d}:1 ${fdtoverlay_addr_r} ${ovl} || load mmc ${d}:1 ${fdtoverlay_addr_r} dtbs/mipi-panel.dtbo; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:1 ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; setenv bootslot A; if itest.s x${slot} == xB; then setenv bootslot B; fi; fdt set /chosen aarkos,slot ${bootslot}; fdt set /chosen aarkos,trial ${upgrade_available}; fdt set /chosen aarkos,bootcount ${bootcount}; fdt set /chosen aarkos,rollback ${rollback}; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done; bootflow scan -lb"
 CONFIG_DISTRO_DEFAULTS=y
 # CONFIG_ANDROID_BOOT_IMAGE is not set
 CONFIG_FIT=y
@@ -97,11 +100,28 @@ CONFIG_SPL_OF_CONTROL=y
 CONFIG_OF_LIVE=y
 CONFIG_OF_LIBFDT_OVERLAY=y
 CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-0 pinctrl-names interrupt-parent assigned-clocks assigned-clock-rates assigned-clock-parents"
-# Built-in default environment only: it was read from mmc 0, which is the
-# eMMC in U-Boot's device tree, absent on the R36S (~1 s of timeouts in
-# board_init_r). Nothing saves the environment; config.txt is env import'ed.
-# CONFIG_ENV_IS_IN_MMC is not set
-CONFIG_ENV_IS_NOWHERE=y
+# Environment on the SD card in TF1 (mmc 1 here; mmc 0 is the eMMC of
+# U-Boot's device tree, absent on the R36S: reading it cost ~1 s of
+# timeouts). Two copies (each save goes to the older one, so a save cut by
+# a power loss leaves the other intact), at 31 MiB and 31.5 MiB: after the
+# loader (sector 64 to 16 MiB), before BOOT (32 MiB). Only the A/B slot
+# variables are taken from it (ENV_WRITEABLE_LIST, the list is in
+# bootloader/0003-env-slot-variables.patch); bootcmd and the rest are
+# always this build's. config.txt is still env import'ed by bootcmd.
+CONFIG_ENV_IS_IN_MMC=y
+CONFIG_ENV_MMC_DEVICE_INDEX=1
+CONFIG_ENV_REDUNDANT=y
+CONFIG_ENV_OFFSET_REDUND=0x1F80000
+CONFIG_ENV_WRITEABLE_LIST=y
+# A/B slots (docs/plan-ab-slots.md). While upgrade_available=1 the slot is
+# on trial: every start adds one to bootcount and saves the environment;
+# the system sets upgrade_available=0 once Home is up (usr/libexec/r36s/slot
+# confirm). After bootlimit starts without that, altbootcmd goes back to
+# the other slot and notes the failed one in rollback.
+CONFIG_BOOTCOUNT_LIMIT=y
+CONFIG_BOOTCOUNT_ENV=y
+CONFIG_BOOTCOUNT_BOOTLIMIT=2
+CONFIG_BOOTCOUNT_ALTBOOTCMD="if itest.s x${slot} == xB; then setenv rollback B; setenv slot A; else setenv rollback A; setenv slot B; fi; setenv upgrade_available 0; setenv bootcount 0; saveenv; run bootcmd"
 CONFIG_REGMAP=y
 CONFIG_SPL_REGMAP=y
 CONFIG_SYSCON=y

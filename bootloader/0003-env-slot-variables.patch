@@ -1,0 +1,28 @@
+aArkOS A/B slots: the variables the saved environment may set
+
+With CONFIG_ENV_WRITEABLE_LIST, the environment read from the SD card can
+only set the variables listed here; all the others (bootcmd, altbootcmd,
+bootlimit, the load addresses) come from the built-in default, so a new
+U-Boot is never overridden by an environment an older one saved.
+
+--- a/include/configs/odroid_go2.h
++++ b/include/configs/odroid_go2.h
+@@ -8,6 +8,18 @@
+
+ #include <configs/px30_common.h>
+
++/*
++ * aArkOS A/B slots: the environment saved on the SD card holds only these
++ * (CONFIG_ENV_WRITEABLE_LIST); everything else, bootcmd included, always
++ * comes from this build of U-Boot.
++ *   slot               A or B (unset: A)
++ *   upgrade_available  1 while the slot is on trial
++ *   bootcount          starts of the slot on trial (CONFIG_BOOTCOUNT_ENV)
++ *   rollback           the slot that failed its trial (altbootcmd)
++ */
++#define CFG_ENV_FLAGS_LIST_STATIC \
++	"slot:sw,upgrade_available:dw,bootcount:dw,rollback:sw"
++
+ #define ROCKCHIP_DEVICE_SETTINGS \
+ 		"stdout=serial,vidconsole\0" \
+ 		"stderr=serial,vidconsole\0"

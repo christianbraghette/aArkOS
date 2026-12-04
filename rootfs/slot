@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: the A/B slot state (docs/plan-ab-slots.md). U-Boot keeps it in
+# its environment on the SD card (two copies, see
+# bootloader/rk3326-handheld_defconfig), read and written here with
+# fw_printenv / fw_setenv (/etc/fw_env.config):
+#   slot               A or B (unset: A)
+#   upgrade_available  1 while the slot is on trial
+#   bootcount          starts of the slot on trial, counted by U-Boot
+#   rollback           the slot that failed its trial (U-Boot's altbootcmd
+#                      went back to the other one)
+# U-Boot also puts the state it started with in the device tree,
+# /chosen/aarkos,slot|trial|bootcount|rollback (the firmware passes it on).
+#
+#   slot status    the state of this start and the saved one
+#   slot confirm   the system works (rootfs/frontend, before Home): ends
+#                  the trial of this slot, logs and clears a rollback.
+#                  Once per start.
+#   slot trial     puts the running slot on trial (for tests; updates will
+#                  do it for the slot they write): if Home does not come up
+#                  in 2 starts, U-Boot goes back to the other slot
+
+LOG=/usr/libexec/r36s/log
+DONE=/run/r36s/slot-confirmed
+
+chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
+
+# fw_setenv -s -: one "name value" per line (a name alone deletes it), all
+# in one save
+setenv() {
+	err=$(printf '%b' "$1" | fw_setenv -s - 2>&1) && return 0
+	$LOG slot "fw_setenv failed: $err"
+	return 1
+}
+
+case "$1" in
+status)
+	if [ -e /proc/device-tree/chosen/aarkos,slot ]; then
+		echo "this start: slot $(chosen slot), trial $(chosen trial), bootcount $(chosen bootcount), rollback $(chosen rollback)"
+	else
+		echo "this start: no slot state from U-Boot"
+	fi
+	printf 'saved:'
+	for v in slot upgrade_available bootcount rollback; do
+		printf ' %s=%s' $v "$(fw_printenv -n $v 2>/dev/null)"
+	done
+	echo
+	;;
+confirm)
+	[ -e /proc/device-tree/chosen/aarkos,slot ] || exit 0
+	[ -e $DONE ] && exit 0
+	mkdir -p /run/r36s
+	: > $DONE
+	s=$(chosen slot) rb=$(chosen rollback) lines=""
+	if [ "$(chosen trial)" = 1 ]; then
+		lines="upgrade_available 0\nbootcount 0\n"
+		$LOG slot "$s confirmed at its start $(chosen bootcount): trial passed"
+	fi
+	if [ -n "$rb" ]; then
+		lines="${lines}rollback\n"
+		$LOG slot "$rb did not reach Home, U-Boot went back to $s"
+	fi
+	[ -n "$lines" ] && setenv "$lines"
+	exit 0
+	;;
+trial)
+	setenv "upgrade_available 1\nbootcount 0\n" || exit 1
+	$LOG slot "$(chosen slot) put on trial"
+	echo "slot $(chosen slot) on trial: it must reach Home within 2 starts"
+	;;
+*)
+	echo "usage: slot status|confirm|trial" >&2
+	exit 1
+	;;
+esac

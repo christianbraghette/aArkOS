@@ -1274,6 +1274,17 @@ charge_screen() {
 # --------------------------------------------------------------------------
 log_timeline
 log "init started"
+# A/B slots (docs/plan-ab-slots.md): the state U-Boot started with, in the
+# device tree it gave us (/chosen/aarkos,*, see the bootloader defconfig)
+chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
+if [ -e /proc/device-tree/chosen/aarkos,slot ]; then
+	if [ "$(chosen trial)" = 1 ]; then
+		log "slot $(chosen slot), on trial: start $(chosen bootcount)"
+	else
+		log "slot $(chosen slot)"
+	fi
+	[ -n "$(chosen rollback)" ] && log "slot $(chosen rollback) failed its trial, U-Boot went back to slot $(chosen slot)"
+fi
 
 # Splash: already shown at the top if the framebuffer was there; otherwise
 # as soon as the (built-in) display driver creates it
