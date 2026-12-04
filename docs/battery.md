@@ -35,7 +35,10 @@ Sysfs: `/sys/class/power_supply/rk817-battery` (`capacity`, `status`,
   while the device was off is thrown away and the saved capacity kept
   (the RK817 counts about 150 mA with the device off), a counter that
   went up (charged while off) is taken (`power on: counter ..., saved
-  ...` in the log). The halt rule after it (the counter and the saved
+  ...` in the log). When the counter went down and the voltage the PMIC
+  read at power on, with no load, gives a capacity more than 20% under
+  the saved one, the battery itself went down (weeks off) and the voltage
+  is taken (`voltage taken`); Rockchip's U-Boot only counts that. The halt rule after it (the counter and the saved
   capacity more than 10% apart, `halt 1`) is then left with nothing to
   find. The minutes-off counter is cleared once read, as there. There is no time
   rule: the mainline driver's "off for 30 minutes, start from the
@@ -60,13 +63,14 @@ On the card's BOOT partition (`logs/`):
 
 | Where | Line | Says |
 |---|---|---|
-| `system.log`, `boot.log` | `rk817-bsp-battery ...: boot: dsoc ... rsoc ..., counter ... mAh, fcc ... mAh, first .., halt .. (..), off .. min, power-on .. mV, now .. mV .. mA` | where the gauge started: the % shown and the counter's (x1000), the counter, the full capacity, first power on, the halt rule, minutes off |
-| `system.log` (firmware) | `rk817-bsp-battery ...: power on: counter .. mAh, saved .. mAh ...` | the counter moved while off by more than 10 mAh: `saved kept` (it went down) or `counter taken` (charged while off). Only the firmware kernel's `boot:` line has the minutes off: it clears them, Alpine's reads 0 |
+| `system.log`, `boot.log` | `rk817-bsp-battery ...: boot: dsoc ... rsoc ..., counter ... mAh, fcc ... mAh, first .., halt .. (..), off .. min, power-on .. mV, now .. mV .. mA` | where the gauge started: the % shown and the counter's (x1000), the counter, the full capacity, first power on, the halt rule, the time off (`off .. min` is the PMIC's OFF_CNT, in tens of minutes as the mainline driver notes: 60 after about 9 hours; it stops at 255) |
+| `system.log` (firmware) | `rk817-bsp-battery ...: power on: counter .. mAh, saved .. mAh ...` | the counter moved while off by more than 10 mAh: `saved kept` (it went down), `voltage taken` (it went down and so did the power-on voltage, by more than 20%) or `counter taken` (charged while off). Only the firmware kernel's `boot:` line has the minutes off: it clears them, Alpine's reads 0 |
+| `system.log`, `boot.log` | `rk817-bsp-battery ...: probe: CAL_OFFSET 0x...., IOFFSET 0x...., PWRON_CUR 0x.... (.. mA), ADC_CONFIG0 0x.., GG_CON 0x..` | before the driver recalibrates: the current offset the PMIC subtracted while off (CAL_OFFSET) and the one it measured (IOFFSET), the current it read at power on, the gauge's enable (ADC_CONFIG0 bit 7) and sample settings. The firmware kernel's line is the one after the time off |
 | `boot.log` | `battery: ..% <status>, .. mV, .. mA; gauge boot: ...` | the gauge as Alpine starts |
 | `boot.log` | `battery: gauge relax .., charge state .., ADC vol 0x.... cur 0x.... (GG_CON .., GG_STS .., CHRG_STS ..)` | the PMIC's own registers: relax mode (GG_STS bit 1), the charge state (CHRG_STS bits 4-6: 0 off, 2 trickle, 3 CC/CV, 4 finished, 5-7 errors), the raw voltage and current readings |
 | `boot.log`, firmware | `charge screen: ..% <status>, .. mV, .. mA; gauge ...` | every 5 minutes on the charge screen, with the registers; `charge screen: gauge ...` when relax mode or the charge state changes |
 | `boot.log`, shutdown | `LEDs: ..., battery ...`, `gauge: ...` | the battery at power off and the driver's last lines |
-| `boot.log`, shutdown | `gauge registers: counter .. mAh (Q_PRESS ........), saved .. mAh, off count ..` | the PMIC's charge counter, the capacity the driver saved and its minutes counter as the system powers off: against the next `boot:` line, what the gauge did while off (`off .. min` counts to 255 and starts over) |
+| `boot.log`, shutdown | `gauge registers: counter .. mAh (Q_PRESS ........), saved .. mAh, off count .., CAL_OFFSET ...., IOFFSET ...., PWRON_CUR ...., ADC_CONFIG0 .., GG_CON ..` | the PMIC's charge counter, the capacity the driver saved and its minutes counter as the system powers off, then the same raw registers as the `probe:` line: against the next `boot:` and `probe:` lines, what the gauge did while off |
 
 The voltage and current readings can stand still for a long time while the
 % moves (see [known-issues.md](known-issues.md)): the register lines are
@@ -88,6 +92,15 @@ Each file's header lists them; in short:
   5 V boost and OTG switch; on mainline the regulator driver owns them and
   powers the OTG port with them.
 - **Sleep length** from the boot time clock instead of the RTC.
+- **The gauge off at power off** (GG_EN, ADC_CONFIG0 bit 7; not for a
+  reboot or the kexec into Alpine), on again at the next probe: with the
+  device off the RK817 counts about 150 mA that nothing draws. Turned on,
+  the gauge reads about 0 V until its first sample, and the PMIC takes the
+  power-on voltage and current as the gauge starts, so the probe waits for
+  both (`gauge was off: ...` in the log). Being tested: `ADC_CONFIG0 0x7c`
+  on the `probe:` line means it stayed off, and a `power on:` line that is
+  gone means the counter no longer moved. With the gauge off the PMIC's
+  minutes-off counter stays at 0.
 - Mainline API updates (timers, no i2c client), the supplies named
   `rk817-charger` / `rk817-usb` (`ac` / `usb` in the Rockchip kernel), a
   `boot:` line in the log with where the gauge started.

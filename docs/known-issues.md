@@ -36,7 +36,7 @@ charge state, the raw readings): if it happens again, raw readings that
 stay the same point at the PMIC, raw readings that change under a frozen
 mV and mA at the driver. See [battery.md](battery.md).
 
-## The charge counter goes down with the device off (handled, to confirm)
+## The charge counter goes down with the device off (fixed)
 
 With the device off the RK817's counter goes down as if about 150 mA
 were drawn: 2985 to 2112 mAh in 5 h 45 min, 2999 to 586 mAh over a
@@ -44,9 +44,9 @@ night, the power-on voltage still that of a full battery (4164-4166 mV).
 The driver took the counter (the halt rule) and showed 70% and 19%.
 Rockchip's U-Boot throws such a counter away at every power on and keeps
 the saved capacity; mainline U-Boot does not touch the gauge, so the
-driver now takes that step itself (see [battery.md](battery.md)). Not yet
-confirmed on the device: after a long power off, the firmware's
-`power on: counter ... saved kept` line and an unchanged %.
+driver now takes that step itself (see [battery.md](battery.md)).
+Confirmed after about 9 hours off: counter 1687 mAh against 2994 saved,
+power-on 4174 mV, `saved kept`, the % still 100.
 
 ## The battery % after another system or an older build
 

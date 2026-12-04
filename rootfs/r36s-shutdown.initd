@@ -143,15 +143,21 @@ start() {
 	# off minutes): its charge counter (Q_PRESS 0x74-0x77, bit 31 invalid;
 	# mAh as rk817_battery.c ADC_TO_CAPACITY, sample_res from the device
 	# tree), the capacity the driver saved (REMAIN_CAP 0x9d-0x9f, mAh) and
-	# the minutes counter (OFF_CNT 0x6f, 8 bits)
+	# the minutes counter (OFF_CNT 0x6f, 8 bits); then, raw, the current
+	# offsets the PMIC takes into the power off (CAL_OFFSET 0x91-0x92, the
+	# one it subtracts; IOFFSET 0x97-0x98, the one it measured), the
+	# voltage and current it read as the gauge started (PWRON_VOL
+	# 0x6b-0x6c, PWRON_CUR 0x6d-0x6e),
+	# ADC_CONFIG0 (0x50, bit 7 gauge on) and GG_CON (0x56)
 	mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 	l=$(ls /sys/kernel/debug/regmap/*-0020/registers 2>/dev/null | head -n 1)
 	if [ -n "$l" ]; then
 		s=$(find /proc/device-tree/ -name sample_res 2>/dev/null | head -n 1)
 		s=$([ -n "$s" ] && od -An -tx1 "$s" | tr -d ' \n')
 		set -- $(awk -F': ' '{ r[$1] = $2 }
-			END { print r["74"] r["75"] r["76"] r["77"], r["9f"] r["9e"] r["9d"], r["6f"] }' "$l")
-		/usr/libexec/r36s/log shutdown "gauge registers: counter $(( (0x${1:-0} & 0x7fffffff) / 1000 * 1720 / 3600 / ${s:+0x}${s:-10} )) mAh (Q_PRESS $1), saved $((0x${2:-0})) mAh, off count $((0x${3:-0}))"
+			END { print r["74"] r["75"] r["76"] r["77"], r["9f"] r["9e"] r["9d"], r["6f"],
+				r["91"] r["92"], r["97"] r["98"], r["6b"] r["6c"], r["6d"] r["6e"], r["50"], r["56"] }' "$l")
+		/usr/libexec/r36s/log shutdown "gauge registers: counter $(( (0x${1:-0} & 0x7fffffff) / 1000 * 1720 / 3600 / ${s:+0x}${s:-10} )) mAh (Q_PRESS $1), saved $((0x${2:-0})) mAh, off count $((0x${3:-0})), CAL_OFFSET $4, IOFFSET $5, PWRON_VOL $6, PWRON_CUR $7, ADC_CONFIG0 $8, GG_CON $9"
 	else
 		/usr/libexec/r36s/log shutdown "gauge registers: unreadable"
 	fi
