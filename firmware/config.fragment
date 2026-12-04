@@ -145,11 +145,16 @@ CONFIG_POWER_SUPPLY=y
 CONFIG_CHARGER_RK817=y
 CONFIG_I2C_CHARDEV=y
 
-# Recovery shell with a USB keyboard on the OTG port (host mode)
+# Recovery shell with a USB keyboard on the OTG port (host mode). Dual
+# role as Alpine's dwc2, with the same dwc2.patch (build.sh): the port
+# follows its ID pin (or role switch), so with a computer on it the
+# firmware does not turn the port's 5 V on against the computer's, and
+# with no gadget bound the computer sees nothing
 CONFIG_USB_SUPPORT=y
 CONFIG_USB=y
+CONFIG_USB_GADGET=y
 CONFIG_USB_DWC2=y
-CONFIG_USB_DWC2_HOST=y
+CONFIG_USB_DWC2_DUAL_ROLE=y
 CONFIG_EXTCON=y
 CONFIG_PHY_ROCKCHIP_INNO_USB2=y
 CONFIG_HID_SUPPORT=y

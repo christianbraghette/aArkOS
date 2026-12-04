@@ -148,6 +148,23 @@ pub struct Sys {
     pub gone: bool,
     /// the performance overlay over a game (perf.rs)
     perf: perf::Perf,
+    /// sleep put off, a computer on USB: when to look again whether it went
+    pub usb_hold: Option<Instant>,
+}
+
+/// How often to look whether the computer went, while sleep is put off
+const USB_HOLD_POLL: Duration = Duration::from_secs(2);
+
+/// A computer is using the R36S over USB (rootfs/usb-gadget): a gadget is
+/// bound and its controller sees the computer. Suspending would cut it off,
+/// mid-copy for the files.
+fn computer_on_usb() -> bool {
+    let Ok(dir) = std::fs::read_dir("/sys/class/udc") else { return false };
+    dir.flatten().any(|e| {
+        let s = std::fs::read_to_string(e.path().join("state")).unwrap_or_default();
+        let s = s.trim();
+        !s.is_empty() && s != "not attached"
+    })
 }
 
 impl Sys {
@@ -178,6 +195,7 @@ impl Sys {
                 idle_due,
                 self.disp.deadline().map(|d| d.saturating_duration_since(now)),
                 self.perf.deadline().map(|d| d.saturating_duration_since(now)),
+                self.usb_hold.map(|d| d.saturating_duration_since(now)),
             ];
             for d in due.into_iter().flatten() {
                 let d = d.as_millis() as i64 + 1;
@@ -192,6 +210,14 @@ impl Sys {
             self.disp.tick();
             if self.perf.due(now) {
                 self.perf_tick(now);
+            }
+            if self.usb_hold.is_some_and(|d| now >= d) {
+                if computer_on_usb() {
+                    self.usb_hold = Some(now + USB_HOLD_POLL);
+                } else {
+                    log::log(STAGE, "sleep: the computer went");
+                    self.suspend();
+                }
             }
             let ev = match ev {
                 Event::Gone => {
@@ -295,6 +321,9 @@ impl Sys {
                 store.apply_now(Apply::Backlight(true));
                 store.apply_now(Apply::Brightness(b));
                 drop(store);
+                if self.usb_hold.take().is_some() {
+                    log::log(STAGE, "sleep: put off no more (a press)");
+                }
                 if std::mem::take(&mut self.screen_off) && !self.busy {
                     self.inp.wait_released();
                     self.inp.grab(false);
@@ -308,10 +337,24 @@ impl Sys {
         }
     }
 
-    /// Suspend to RAM now (whatever is paused stays paused)
+    /// Suspend to RAM now (whatever is paused stays paused). With a computer
+    /// on USB only the screen goes off: the system stays up for it and
+    /// sleeps once it is unplugged (a press before that wakes the screen).
     pub fn suspend(&mut self) {
-        log::log(STAGE, "sleep");
         self.disp.popup_off();
+        if computer_on_usb() {
+            if self.usb_hold.is_none() {
+                log::log(STAGE, "sleep: a computer is on USB, screen off until it is unplugged");
+            }
+            self.store.borrow().apply_now(Apply::Backlight(false));
+            self.inp.grab(true);
+            self.screen_off = true;
+            self.idle.hold();
+            self.usb_hold = Some(Instant::now() + USB_HOLD_POLL);
+            return;
+        }
+        self.usb_hold = None;
+        log::log(STAGE, "sleep");
         if let Err(e) = Command::new(SUSPEND).status() {
             log::log(STAGE, &format!("{SUSPEND}: {e}"));
         }
@@ -864,6 +907,7 @@ fn main() {
         busy: false,
         gone: false,
         perf: perf::Perf::default(),
+        usb_hold: None,
     };
     let mut power_tried = Instant::now();
     while !quitting() {

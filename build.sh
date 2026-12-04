@@ -590,6 +590,10 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/usb-gadget" "$HERE/rootfs/usb-console" "$R/usr/libexec/r36s/"
 	install -D -m 0644 "$HERE/rootfs/umtprd.conf" "$R/etc/umtprd/umtprd.conf"
 	install -m 0755 "$HERE/rootfs/r36s-usb.initd" "$R/etc/init.d/r36s-usb"
+	# Updates dropped in EASYROMS:/updates (staged here, installed by the
+	# firmware, see rootfs/r36s-update)
+	install -m 0755 "$HERE/rootfs/r36s-update" "$R/usr/libexec/r36s/update"
+	install -m 0755 "$HERE/rootfs/r36s-update.initd" "$R/etc/init.d/r36s-update"
 
 	in_chroot "
 		# udev, not mdev: RetroArch's udev input/joypad drivers need its
@@ -608,6 +612,7 @@ stage_rootfs() {
 		rc-update add r36s-watchdog boot
 		rc-update add r36s-led default
 		rc-update add r36s-usb default
+		rc-update add r36s-update default
 		for s in mount-ro killprocs savecache r36s-shutdown; do rc-update add \$s shutdown; done
 		passwd -d root >/dev/null
 	"
@@ -895,7 +900,10 @@ stage_image() {
 	  EASYROMS   exFAT  rest of the card: games in /roms/<system>, BIOS
 	                    files in /roms/bios, saves next to the games
 
-	Update: unzip alpine-r36s-update.zip and copy its content onto this
+	Update: copy alpine-r36s-update.zip into the updates folder of the games
+	card (EASYROMS, or "Games" over USB to a computer) and restart the
+	console: it checks the zip, installs it (do not power off) and deletes
+	it. Or unzip it and copy its content onto this
 	partition, replacing the files. It leaves alone what is yours: config.txt,
 	extlinux/extlinux.conf, dtbs/mipi-panel.dtbo, dtbs/overlays/panel-ids.txt,
 	the logs and the ROOT and EASYROMS partitions. LOADER is the loader
@@ -1024,6 +1032,12 @@ stage_firmware() {
 		< "$HERE/kernel/modules/rk8xx-core.patch" >/dev/null 2>&1 ||
 		patch -d "$KS/drivers/mfd" -p1 --no-backup-if-mismatch -s \
 			< "$HERE/kernel/modules/rk8xx-core.patch"
+	# The same dwc2 fixes as Alpine's (see stage_modules), for the dual
+	# role of the OTG port (firmware/config.fragment). Patched once.
+	patch -d "$KS/drivers/usb/dwc2" -p1 -R --dry-run -s -f \
+		< "$HERE/kernel/modules/dwc2.patch" >/dev/null 2>&1 ||
+		patch -d "$KS/drivers/usb/dwc2" -p1 --no-backup-if-mismatch -s \
+			< "$HERE/kernel/modules/dwc2.patch"
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
@@ -1079,6 +1093,7 @@ stage_firmware() {
 	              sha256sum < "$HERE/firmware/config.fragment"
 	              sha256sum < "$HERE/kernel/modules/panel-generic-dsi.c"
 	              sha256sum < "$HERE/kernel/modules/r36s-joypad.c"
+	              sha256sum < "$HERE/kernel/modules/dwc2.patch"
 	              echo "$UPV"; } | sha256sum | cut -c1-12)"
 	  echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"; } > "$MW/firmware.txt"
 	cp "$MW/firmware.txt" "$IR/firmware.txt"

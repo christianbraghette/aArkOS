@@ -58,7 +58,8 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
   to Home), + R1/L1 save/load state, + R2 fast forward.
-- **USB to a computer** (Settings > System, off by default): with a cable
+- **USB to a computer** (Settings > System, Files by default; off on the
+  original and Soysauce boards): with a cable
   from the OTG port to a computer, the games card and the logs show up as
   a phone's files do (MTP, no driver needed), and/or a console on a USB
   serial port (a login as root). On the clone board the cable decides
@@ -161,9 +162,16 @@ sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
    - **ROOT** (ext4, 2 GB): your changes to the system;
    - **EASYROMS** (exFAT, the rest of the card): games in `/roms/<system>`,
      BIOS files in `/roms/bios`, saves next to the games.
-3. To update a card, copy the content of `alpine-r36s-update.zip` onto the
-   BOOT partition, replacing the files. Your `config.txt`, boot entries,
-   panel choice and logs are kept.
+3. To update a card, put `alpine-r36s-update.zip` in the `updates` folder
+   of EASYROMS (*Games* over [USB to a computer](#usb-to-a-computer), or the
+   card in a PC) and restart: at the boot the system checks the zip against
+   its `build.txt` (SHA-256 of every file), unpacks it on BOOT, deletes it
+   and restarts; the firmware then moves the new files into place, with
+   nothing in use. A zip of the build already installed is just deleted;
+   one that cannot be used is renamed `.zip.failed` (the reason is in
+   `logs/boot.log`). Or copy the content of the zip onto the BOOT
+   partition, replacing the files. Either way your `config.txt`, boot
+   entries, panel choice and logs are kept.
 
 The `README.txt` on the BOOT partition explains its files, the boot and
 recovery menus and the reset options (`wipe-system`, `wipe-games`).
@@ -220,7 +228,13 @@ one for adapters, not the charging port) to the computer:
 The console runs `rootfs/usb-gadget` (configfs gadget, `umtprd` for MTP).
 The clone board follows its ID pin (OTG adapter = host, computer = device);
 the original and Soysauce boards have no ID pin known, so the port is a
-device while the setting is on and a host otherwise.
+device while the setting is on and a host otherwise. That is why the
+setting is Files by default on the clone and off on the other two.
+
+While a computer uses it, the console does not sleep (that would cut the
+computer off, mid-copy): sleep, from the power key, the power menu or the
+idle timer, only turns the screen off, and the console sleeps as soon as
+the cable comes out. A press before that turns the screen back on.
 
 Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
 choice, wipe data, shell), or create an empty file named `recovery` on

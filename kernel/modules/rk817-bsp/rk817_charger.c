@@ -334,6 +334,7 @@ struct rk817_charger {
 	u8 otg_port_in;
 	unsigned long plug_jiffies;
 	bool logged_plug;
+	bool logged_otg;
 	int logged_limit;
 	u8 dc_in;
 	u8 prop_status;
@@ -981,13 +982,15 @@ static void rk817_charge_plug_worker(struct work_struct *work)
 
 	limit = plug && !charge->otg_port_in ? charge->max_input_current :
 					      INPUT_450MA;
-	if (plug != charge->logged_plug || limit != charge->logged_limit)
+	if (plug != charge->logged_plug || limit != charge->logged_limit ||
+	    otg != charge->logged_otg)
 		dev_info(charge->dev, "charger %s, input limit %d mA%s\n",
 			 plug ? "plugged in" : "unplugged", limit,
 			 otg ? ", OTG port in use" :
 			 checking ? " (OTG port check)" : "");
 	charge->logged_plug = plug;
 	charge->logged_limit = limit;
+	charge->logged_otg = otg;
 }
 
 static int rk817_charge_usb_init(struct rk817_charger *charge)
