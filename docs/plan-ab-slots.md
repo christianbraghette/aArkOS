@@ -1,228 +1,256 @@
-# Plan: system slots A/B
+# Plan: A/B slots
 
 Status: plan (2026-12-04), branch `worktree-ab-slots`. Nothing implemented yet.
 
 ## Goal
 
-The system is updated as one immutable file, written next to the one in
-use, and the firmware goes back to the old one by itself when the new one
-does not start. Everything the system needs to run (kernel, initramfs,
-modules, rootfs) is in that file, so they can never mix.
-
-What stays outside the slots and keeps being updated in place, without a
-way back (a failed write there means reflashing the card from a PC): the
-loader (LOADER), the firmware (FIRMWARE) and the device trees (dtbs/).
-They change rarely and the firmware does not depend on any slot.
-
-`apk` no longer touches the kernel on the device: it is pinned already
-(`build.sh`, `linux-stable=$KPKG`, because the extra modules in
-`/lib/modules/$KVER/extra` are built for that exact version). With the
-kernel inside the read-only slot, a kernel from apk would land in the
-overlay where nothing starts it, with its modules shadowing the slot's.
-The pin stays; the kernel changes only with a new system image.
-
-## BOOT after the change
+An update is written next to the running system, never over it, and the
+device goes back to the old one by itself when the new one does not reach
+Home. A slot holds everything above the loader:
 
 ```
-LOADER            (only after an update: written in front of BOOT, deleted)
-FIRMWARE          firmware uImage, started by U-Boot
-dtbs/             board trees, panel overlays, variants (as today)
-config.txt        user settings (as today)
-slot.txt          which slot boots (below)
-SYSTEMA           system slot A: squashfs
-SYSTEMA.txt       build.txt of the build in slot A (id, date, sums)
-SYSTEMB           system slot B: squashfs (missing until the first update)
-SYSTEMB.txt
-logs/  README.txt  wipe.list  tweaks-*  recovery  wipe-*  splash.ppm
+slot A = FWA (FIRMWARE + dtbs/)  +  BOOT:/SYSTEMA  +  ROOT:/overlay-A
+slot B = FWB (FIRMWARE + dtbs/)  +  BOOT:/SYSTEMB  +  ROOT:/overlay-B
+```
+
+`SYSTEMx` is one squashfs with the kernel, its initramfs, its modules and
+the rootfs: they can never mix. Only the loader (TPL + miniloader, U-Boot,
+BL31) stays a single copy, written in place by the firmware as today.
+
+`apk` no longer touches the kernel on the device. It is pinned already
+(`build.sh`, `linux-stable=$KPKG`: the extra modules are built for that
+exact version); the kernel changes only with a new system image.
+
+## The card
+
+```
+sector 0
+├─ GPT (sectors 1-33)
+├─ LOADER from sector 64 (as today)
+├─ U-Boot environment, two copies (redundant), in the gap before p1
+├─ p1 FWA   32 MB  FAT, "Linux filesystem" type: no drive letter on a PC
+├─ p2 FWB   32 MB  same
+├─ p3 BOOT  2 GB   FAT, visible on a PC
+├─ p4 ROOT  2 GB   ext4      (first boot)
+└─ p5 EASYROMS     exFAT     (first boot, rest of the card)
+```
+
+MBR -> GPT: five partitions. `sfdisk --label gpt` in `build.sh`;
+`first_boot` (`rootfs/init`) appends p4/p5 with `sfdisk --append` and
+moves the backup GPT to the end of the card (`--relocate gpt-bak-std`).
+To check on the device first: the RK3326 boot ROM still finds the loader
+at sector 64 with a GPT in front, and Windows gives FWA/FWB no letter.
+
+### FWx (p1, p2)
+
+```
+FIRMWARE            firmware uImage
+dtbs/               board trees, panel overlays (overlays/), variants/,
+                    board-ids.txt
+FW.txt              build id and date of this firmware
+```
+
+### BOOT (p3)
+
+```
+SYSTEMA  SYSTEMA.txt     system A and the build.txt of its build
+SYSTEMB  SYSTEMB.txt     system B (missing until the first update)
+config.txt               user settings (as today), cmdline_extra= (new)
+mipi-panel.dtbo          the panel of this device (was dtbs/mipi-panel.dtbo)
+panel-ids.txt            learnt panel ids (was dtbs/overlays/panel-ids.txt)
+LOADER                   only after an update, deleted once written
+logs/ README.txt wipe.list tweaks-* recovery wipe-* no-frontend splash.ppm
 ```
 
 Gone: `extlinux/`, `SYSTEM`, `initramfs-stable`, `vmlinuz-stable`,
-`config-*`, `rootfs.squashfs`, `build.txt` (replaced by `SYSTEMx.txt`).
-
-BOOT grows from 1 GB to 2 GB (`FAT_SIZE_MB=2048`): one system is ~400 MB,
-two are ~800 MB and need room to grow. Existing cards get reflashed
-(alpha: no migration, ROOT starts right after p1).
+`config-*`, `rootfs.squashfs`, `build.txt`, `.update/`. What the user or
+the device writes stays on BOOT; what a build ships is in a slot.
 
 ## The slot image
 
-One squashfs (zstd, as `rootfs.squashfs` today), no nesting:
-
 ```
-/boot/Image          raw arm64 kernel (r36s-image.hook output, was /SYSTEM)
+/boot/Image          raw arm64 kernel (r36s-image.hook, was BOOT:/SYSTEM)
 /boot/initramfs      the system's initramfs (was initramfs-stable)
 /boot/config-*       kernel config
 /lib/modules/$KVER/  modules, extra/ included
 /...                 the rest of the rootfs, as today
 ```
 
-No dtbs in the slot: the system already boots with the tree U-Boot gave the
-firmware (`load_next` copies `/sys/firmware/fdt`, panel overlay applied,
-then the cpu/gpu/undervolt edits), so dtbs/ stays on BOOT with the
-firmware. While the system runs, BOOT is mounted on `/boot` and hides the
-slot's `/boot`; the slot's kernel is still visible at `/media/root-ro/boot`.
+No dtbs in it: the system boots with the tree U-Boot gave the firmware
+(`load_next` copies `/sys/firmware/fdt`, then the cpu/gpu/undervolt edits),
+and that tree comes from the same slot's FWx.
 
-## slot.txt
+## Which slot: U-Boot bootcount
+
+`CONFIG_ENV_IS_IN_MMC` (today `ENV_IS_NOWHERE`), on the boot card,
+`CONFIG_SYS_REDUNDAND_ENVIRONMENT`, `CONFIG_BOOTCOUNT_LIMIT`,
+`CONFIG_BOOTCOUNT_ENV`. Offsets: in the gap before p1, after the end of
+the loader (check where trust.img ends; p1 starts at 32 MB).
+
+Two copies, because U-Boot rewrites the whole environment at every save
+and during a trial it saves at every start: a write cut by a power loss
+leaves a bad CRC, and with one copy U-Boot would fall back to its built-in
+default (`slot=A`), maybe a half-written A. With two, each save goes to
+the older copy and a bad one is ignored: at worst the last save is lost.
 
 ```
-active=A      slot that last reached Home
-try=B         slot on trial (empty: none)
-tries=2       starts of the trial slot left
+slot=A                 slot to start
+upgrade_available=0    1 = slot on trial
+bootcount=0            starts of the trial slot (U-Boot counts and saves,
+                       only while upgrade_available=1)
+bootlimit=2
+altbootcmd=            the trial failed: slot=<other>, upgrade_available=0,
+                       bootcount=0, rollback=<failed slot>, saveenv, boot
+rollback=              set by altbootcmd; read and cleared by the system
+                       (logged, shown in Settings)
 ```
 
-CRLF tolerated (edited on Windows). Written as `slot.txt.new` + rename.
+Built-in default environment: `slot=A`, `upgrade_available=0`.
 
-### Firmware: which slot
+The counter is U-Boot's, not the firmware's: a firmware B that does not
+start at all still rolls back. That needs every failed start to become a
+new start: the watchdog (already on) or the user powering off and on.
 
-1. `try` set and `tries` > 0: `tries` - 1, written and synced *before* the
-   kexec, boot `try`.
-2. `try` set and `tries` = 0: the trial never reached Home. Log
-   `slot: B not confirmed, back to A`, clear `try`, boot `active`, and
-   write a line for Settings to show (`slot-result`, as `tweaks-result`).
-3. Otherwise boot `active`.
+Confirming: `rootfs/frontend`, before Home (where it confirms the tweak
+trial today): if `upgrade_available=1` and `slot` is the slot it runs
+from (`r36s.system=`), `fw_setenv upgrade_available 0 bootcount 0`.
+Shared helper `/usr/libexec/r36s/slot` (`confirm`, `status`, `switch`)
+around `fw_printenv`/`fw_setenv` (`u-boot-tools`, `/etc/fw_env.config`
+with both copies), used by the frontend, Settings and `r36s-update`. The
+firmware gets static `fw_printenv`/`fw_setenv` too.
 
-A slot is bootable only when both `SYSTEMx` and `SYSTEMx.txt` exist (the
-.txt is written last by an update, deleted first, see below). If the
-chosen slot isn't bootable, use the other one and log it.
-
-### System: confirming
-
-`rootfs/frontend`, where it confirms the tweak trial before Home: if the
-command line has `r36s.system=X` and `slot.txt` has `try=X`, then
-`active=X`, `try=` empty. Shared helper `/usr/libexec/r36s/slot`
-(`confirm`, `status`), used by the frontend and Settings.
-
-Two tries and not one: a power cut during the first start of a new
-system should not throw it away.
-
-## Firmware changes (`firmware/`)
-
-- `config.fragment`: `CONFIG_BLK_DEV_LOOP`, `CONFIG_SQUASHFS`,
-  `CONFIG_SQUASHFS_ZSTD` (zstd decompression is already in for the
-  initramfs). busybox-static already has `losetup` and `mount -o loop`.
-  Note the uImage size before/after.
-- `load_next`: in place of the extlinux entry, the slot.
-  `mount -o loop,ro $B/SYSTEMx /slot`, then
-  `kexec -l /slot/boot/Image --initrd=/slot/boot/initramfs`, the same dtb
-  handling as today, and `--append` from a fixed command line in the
-  firmware (today's APPEND of `alpine`) plus `r36s.system=X` and
-  `r36s.firmware`. Then `umount /slot`. kexec has copied everything into
-  RAM at `kexec -l`, so the slot does not need to stay mounted. Keep the
-  background preload.
-- The kernel command line: today the user can edit it in extlinux.conf.
-  It moves to `config.txt` as an optional `cmdline_extra=` line appended
-  to the fixed one (for `console=tty1`, `r36s.nooverlay`, `r36s.shell`).
-- Boot menu (VOLUME UP): the two slots, `System A - <id> <date>` /
-  `System B - ...`, with the active one marked. Choosing one boots it once
-  without changing `slot.txt`.
-- Recovery menu: "Boot menu" stays; a new item "Switch system (A/B)"
-  makes the other slot `active`, if it is bootable.
-- `apply_update`: still moves the staged base files (FIRMWARE, dtbs, README,
-  wipe.list, LOADER) into place. The slot is no longer part of it.
-- Gone: all the extlinux helpers (`default_label`, `list_entries`,
-  `entry_get`), `CONF`, `r36s.next=` becomes `r36s.next=A|B`.
+A slot is bootable only when `SYSTEMx.txt` exists (an update writes it
+last and deletes it first). The firmware checks it: slot not bootable ->
+the other one, logged.
 
 ## U-Boot (`bootloader/`)
 
-Drop the extlinux fallback (U-Boot booting extlinux.conf when FIRMWARE is
-missing): there is no extlinux.conf anymore, and FIRMWARE is required.
+`CONFIG_BOOTCOMMAND`: `FIRMWARE` and the board `.dtb`/variant from
+`mmc ${d}:${fwpart}` (`fwpart` 1 for A, 2 for B), `config.txt`,
+`mipi-panel.dtbo` from `mmc ${d}:3`; `fdt apply` as today. The panel
+search's `dtbs/overlays/<panel>.dtbo` (config.txt `panel=`) from FWx. The
+extlinux fallback (`bootflow scan`) is dropped: FIRMWARE is required.
+
+## Firmware (`firmware/`)
+
+- `config.fragment`: `CONFIG_BLK_DEV_LOOP`, `CONFIG_SQUASHFS`,
+  `CONFIG_SQUASHFS_ZSTD`, `CONFIG_EFI_PARTITION` (GPT). busybox-static has
+  `losetup` and `mount -o loop`. Note the uImage size before/after.
+- Mounts: BOOT (by label, as today) and its own FWx (read only, for the
+  panel library and board trees it uses in the panel/board search).
+- `load_next`: in place of the extlinux entry, the slot from `fw_printenv
+  slot`: `mount -o loop,ro $B/SYSTEMx /slot`,
+  `kexec -l /slot/boot/Image --initrd=/slot/boot/initramfs`, dtb as today,
+  `--append` = the fixed command line (today's APPEND of `alpine`) +
+  config.txt `cmdline_extra=` + `r36s.system=X r36s.firmware`; then
+  `umount /slot` (kexec holds everything in RAM after `kexec -l`). Keep
+  the background preload.
+- Boot menu (VOLUME UP): `System A - <id> <date>` / `System B - ...`, the
+  running one marked; boots the chosen one once, without changing the
+  environment.
+- Recovery menu: new "Switch system (A/B)": `slot=<other>` if bootable.
+- `apply_update` and `.update/` go away. `loader_update` stays.
+- Panel learning writes `BOOT:/mipi-panel.dtbo` and `BOOT:/panel-ids.txt`.
+- Gone: extlinux helpers (`default_label`, `list_entries`, `entry_get`),
+  `CONF`; `r36s.next=` becomes `r36s.next=A|B`.
 
 ## Initramfs (`rootfs/init`)
 
-- Slot from `r36s.system=X` on the command line. Without it (should not
-  happen: only the firmware starts the system), `fail`.
-- Step 4: `mount -t squashfs -o loop,ro $B/SYSTEMX $RO` (was
-  `$B/rootfs.squashfs`).
-- Step 5: the upper layer per slot, `ROOT:/overlay-X/{upper,work}` (see
-  "Overlay").
+- Slot from `r36s.system=X`. Without it, `fail` (only the firmware starts
+  the system).
+- `mount -t squashfs -o loop,ro $B/SYSTEMX $RO` (was rootfs.squashfs).
+- Upper layer `ROOT:/overlay-X/{upper,work}`.
+- `first_boot`: GPT, p4/p5 after p3, backup GPT relocated.
 
-## Overlay: one upper layer per slot
+## Overlay: one per slot, copied on update
 
-The upper layer holds what was changed on top of one exact system (Settings,
-RetroArch's config, Wi-Fi networks, extra apk packages). On top of another
-system it can break things (a file that the new rootfs changed, kept
-in its old form). So:
+Every change to the system (Settings, RetroArch config, Wi-Fi networks,
+extra apk packages) is in the running slot's overlay. An update copies it
+(`cp -a`, target removed first) into the new slot's overlay, so changes
+carry over from update to update. A rollback finds the old slot's overlay
+untouched: the device is exactly as before the update, without what a
+broken new system may have written.
 
-- `ROOT:/overlay-A`, `ROOT:/overlay-B`.
-- An update copies the running slot's upper into the new slot's
-  (`cp -a`, after removing the target), so settings carry over. A
-  rollback finds the old slot's upper untouched: the device is exactly
-  as it was before the update.
-- Not enough room on ROOT for the copy: the update fails with a clear
-  message before touching anything.
-- `wipe-system` formats ROOT: both uppers go.
-- Games, saves and BIOS files are on EASYROMS and are not affected.
+Not enough room on ROOT for the copy: the update fails before touching
+anything. `wipe-system` formats ROOT (both overlays). Games, saves and
+BIOS files are on EASYROMS.
+
+(Stacked layers with a merge, no copy, were considered and dropped: a
+merge tool with whiteout/opaque handling and power-cut recovery, for a
+few MB saved.)
 
 ## Update (`rootfs/r36s-update`, `build.sh`)
 
-The zip keeps its name and place (`EASYROMS:/updates/*.zip`). Content:
+Zip, same place (`EASYROMS:/updates/*.zip`):
 
 ```
-SYSTEM            the slot image (squashfs), written as SYSTEMx
-FIRMWARE  LOADER  dtbs/  README.txt  wipe.list
-build.txt         id, date, SHA-256 of every file above
+fw.img      FAT image of a FWx partition (32 MB, FIRMWARE + dtbs/ + FW.txt)
+SYSTEM      the slot squashfs
+LOADER      the loader
+README.txt  wipe.list
+build.txt   id, date, SHA-256 of every file above
 ```
 
-The zip stores SYSTEM without compressing it again (`zip -0` for that
-file: it is already zstd).
+`SYSTEM` stored, not compressed again (`zip -0`, it is zstd already).
 
-Install, in the running system, to the other slot X:
+In the running system, slot A running, B written:
 
-1. Check the zip as today (newest build, its id against
-   `SYSTEMx.txt` of the active slot, room on BOOT for SYSTEM plus the base
-   files).
-2. `rm -f $B/SYSTEMX.txt` (slot X no longer bootable), then
-   `unzip -p zip SYSTEM > $B/SYSTEMX`, sync, SHA-256 against build.txt.
-   Slot X is not in use, so nothing needs the firmware here.
-3. Copy the upper layer (Overlay above).
-4. Base files: unpacked into `BOOT:/.update` + `.ready` as today; the
-   firmware moves them at the next start (`apply_update`).
-5. `SYSTEMX.txt` = the zip's build.txt, then `slot.txt`: `try=X`, `tries=2`.
-   Sync, delete the zip, reboot.
+1. Check the zip (newest build; its id against `SYSTEMA.txt`; room on BOOT
+   for SYSTEM and on ROOT for the overlay copy).
+2. `rm -f $B/SYSTEMB.txt`: B no longer bootable.
+3. `fw.img` -> `dd` onto p2 (FWB), read back, SHA-256.
+4. `SYSTEM` -> `$B/SYSTEMB`, SHA-256.
+5. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
+6. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
+   loader at the next start, as today).
+7. `$B/SYSTEMB.txt` = the zip's build.txt.
+8. `fw_setenv slot B upgrade_available 1 bootcount 0`, sync, zip deleted,
+   reboot.
 
-A power cut at any step before 5 leaves the active slot booting as if
-nothing happened; a half-written SYSTEMX has no .txt and is never booted.
-The next update overwrites it.
+A power cut before step 8 leaves `slot=A`: A starts as if nothing
+happened, and the next update overwrites B.
 
-Settings > System > Update (`src/sysmenu/src/update.rs`): the installed
-build is `SYSTEMx.txt` of the running slot (`r36s.system=`), not
-`/boot/build.txt`. Settings > About shows the slot letter too, and the
-other slot's build ("previous system").
+Settings > System > Update (`src/sysmenu/src/update.rs`): installed build
+= `SYSTEMx.txt` of the running slot. Settings > About: slot letter, the
+other slot's build ("previous system"), and a rollback if `rollback=` is
+set.
 
 ## Build (`build.sh`)
 
-- `stage_rootfs`: no extlinux.conf; the image hook writes `/boot/Image`
-  (rename in `rootfs/r36s-image.hook`); `/boot/initramfs` from mkinitfs
-  (or renamed after it).
-- `stage_image`: `mksquashfs` no longer excludes `boot/*`, only
-  `boot/dtbs` and `boot/extlinux` (which are no longer made). The output
-  is `SYSTEMA` on the FAT, with `SYSTEMA.txt` and `slot.txt` (`active=A`).
-  No SYSTEMB in the card image.
-- The update zip: the files above; build id over all of them (SYSTEM
-  included).
-- `FAT_SIZE_MB=2048`.
-- README.txt: new BOOT table, boot menu text, update text.
+- `stage_rootfs`: no extlinux.conf; `rootfs/r36s-image.hook` writes
+  `/boot/Image`; `/boot/initramfs`; `u-boot-tools` and `/etc/fw_env.config`.
+- `stage_image`: `mksquashfs` keeps `boot/` (no dtbs, no extlinux in it).
+  `fw.img` (FAT 32 MB) -> p1 and p2; BOOT with `SYSTEMA` + `SYSTEMA.txt`
+  only; GPT. `FAT_SIZE_MB=2048`.
+- U-Boot environment in the image: none (U-Boot starts from its built-in
+  default, `slot=A`) or written with `mkenvimage` at both offsets.
+- The update zip as above; build id over all its files.
+- README.txt: card layout, boot/recovery menu, update.
 
 ## Steps
 
-1. Firmware kernel: loop + squashfs; uImage size noted. Firmware boots a
-   slot (`load_next`, fixed cmdline, `cmdline_extra=`), the initramfs
-   mounts `SYSTEMx`; `build.sh` makes SYSTEMA. Only slot A, no slot.txt
-   logic. Test: QEMU boot chain (virt), then a card.
-2. `slot.txt`: firmware choice, trial counter, fallback; confirm in the
-   frontend; `slot` helper. Test in QEMU with a broken slot B (e.g. a
-   SYSTEMB whose initramfs `fail`s): two starts, then back to A.
-3. Per-slot upper + copy on update.
-4. `r36s-update` writes the other slot; zip format; Settings Update/About.
-5. Boot menu and recovery item; U-Boot fallback removed; README.
-6. Device tests: fresh flash, update A -> B, update B -> A, forced
-   rollback, power cut while writing the slot, power cut during the first
-   start of the new slot (one try left, still boots it).
+1. **U-Boot**: environment on the SD card, two copies, bootcount,
+   `altbootcmd`; `fw_setenv` from the system. On the device: trial,
+   confirmation, rollback (a slot that does not start), power cut during
+   a save. Uses the current layout (both "slots" pointing to the same
+   files) to test the mechanism alone.
+2. **GPT + FWA/FWB**: card layout, bootcommand by `fwpart`, `first_boot`
+   in GPT. On the device: boot ROM, Windows, first boot.
+3. **System slot**: firmware kernel with loop + squashfs, `load_next`
+   from `SYSTEMx`, initramfs mounts it, `build.sh` builds SYSTEMA.
+   QEMU boot chain, then a card.
+4. **Overlay per slot** + `slot` helper + confirmation in the frontend.
+5. **Update**: `r36s-update` writes the other slot; zip format.
+6. **Menus and Settings**: boot menu, "Switch system", Update/About;
+   README.
+7. **Device tests**: fresh flash, update A -> B, B -> A, forced rollback,
+   power cut while writing the slot, during the first start of the new
+   slot, during a U-Boot save.
 
-Each step is a commit; quick tests for the firmware/init/build steps, the
-QEMU UI suite only for the Settings step.
+One commit per step; quick tests for U-Boot/firmware/init/build, the QEMU
+UI suite for step 6.
 
 ## Open points
 
-- `tries=2`: or 3? Two means a power cut on the first start is survived.
-- What counts as "started": Home reached (proposed). A crash later
-  (in a game) does not roll back.
+- `bootlimit=2`, or 3.
+- "Started" = Home reached: a crash later, in a game, does not roll back.
