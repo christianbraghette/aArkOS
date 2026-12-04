@@ -48,6 +48,11 @@ driver now takes that step itself (see [battery.md](battery.md)).
 Confirmed after about 9 hours off: counter 1687 mAh against 2994 saved,
 power-on 4174 mV, `saved kept`, the % still 100.
 
+The drain is not real (the RK817 draws 16 uA when off) and the counter's
+offsets were the same before and after the time off. The driver now
+turns the gauge off at power off: 32 minutes off, 2879 to 2877 mAh. The
+U-Boot step stays, in case a counter still goes down.
+
 ## The battery % after another system or an older build
 
 The gauge keeps its % and its charge counter in the PMIC, not on the

@@ -2292,33 +2292,35 @@ static void rk817_bat_init_caltimer(struct rk817_battery_device *battery)
  * power off) and just turned on: its voltage reads about 0 until the ADC's
  * first sample, and the PMIC takes the "power-on" voltage and current
  * (PWRON_VOL/PWRON_CUR) as the gauge starts, not at the power on, so before
- * that they are the last session's. Wait for both (at most 2 s) before the
- * driver reads them.
+ * that they are the last session's. Wait for the new power-on voltage, then
+ * for the voltage (an average, VOL_OUT_MOD, that climbs from 0: 3167 mV
+ * read once on a full battery) to come within 200 mV of it, the boot load
+ * costing some tens of mV; at most 3 s.
  */
 static void rk817_bat_wait_first_sample(struct rk817_battery_device *battery,
 					int old_pwron)
 {
-	int ms, pwron = old_pwron, vol = 0;
+	int ms, pwron = old_pwron, pwron_mv = 0, vol = 0;
 	bool vol_ok = false, pwron_ok = false;
 
-	for (ms = 0; ms < 2000; ms += 10) {
-		if (!vol_ok) {
-			vol = rk817_bat_get_battery_voltage(battery);
-			vol_ok = vol > 2500;
-		}
+	for (ms = 0; ms < 3000; ms += 10) {
 		if (!pwron_ok) {
 			pwron = rk817_bat_field_read(battery, PWRON_VOL_H) << 8;
 			pwron |= rk817_bat_field_read(battery, PWRON_VOL_L);
 			pwron_ok = pwron != old_pwron;
+			if (pwron_ok)
+				pwron_mv = rk817_bat_get_pwron_voltage(battery);
 		}
-		if (vol_ok && pwron_ok)
+		vol = rk817_bat_get_battery_voltage(battery);
+		vol_ok = pwron_ok && vol > pwron_mv - 200;
+		if (vol_ok)
 			break;
 		msleep(10);
 	}
 	dev_info(battery->dev,
-		 "gauge was off: voltage %d mV %s, power-on voltage 0x%04x -> 0x%04x %s, after %d ms\n",
-		 vol, vol_ok ? "read" : "NOT READ", old_pwron, pwron,
-		 pwron_ok ? "new" : "UNCHANGED", ms);
+		 "gauge was off: power-on voltage 0x%04x -> 0x%04x %s (%d mV), voltage %d mV %s, after %d ms\n",
+		 old_pwron, pwron, pwron_ok ? "new" : "UNCHANGED", pwron_mv,
+		 vol, vol_ok ? "read" : "NOT SETTLED", ms);
 }
 
 static void rk817_bat_init_fg(struct rk817_battery_device *battery)
