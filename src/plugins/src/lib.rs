@@ -247,6 +247,8 @@ impl Provider for Plugin {
         let event = match ev {
             Event::Activate => wire::Event::Activate,
             Event::Changed(c) => wire::Event::Changed(Self::control(c)),
+            // plugins do not ask for the keyboard (no Input in the wire)
+            Event::Text(_) => return Reply::None,
         };
         let name = self.manifest.name.clone();
         let Some(r) = self.ask(&wire::Msg::Event { slot: slot.into(), id: id.into(), event }) else {

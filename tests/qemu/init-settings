@@ -17,6 +17,7 @@
 #     and time A opens its editor, B leaves
 #     it with the clock unchanged (no value saved)
 #   emulation, about: open and close
+#   network: Wi-Fi LEFT -> 0 (no adapter in QEMU: the status says so)
 #   c8: after Settings closes, Home got exactly one SIGUSR1 (menu sounds
 #     changed); opening and closing Settings without that change sends none
 #   reset: Emulation > Reset RetroArch settings, A, A (confirm) -> the
@@ -24,10 +25,12 @@
 #   c9: Emulation > RetroArch settings with no game -> /run/r36s/launch is
 #     "retroarch", Home got SIGUSR2 (and exited 0), tty1 runs again
 # Frames: settings-settings, -display, -display-changed, -sound, -system,
-#   -date, -emulation, -about, -reset.
+#   -date, -emulation, -about, -network,
+#   -network-off, -reset.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - tiles, 3 a row: Display, Sound, System / Tweaks, Emulation, About
+#   - tiles, 4 a row: Display, Sound, System, Network / Tweaks, Emulation,
+#     About
 #     (opens on Display; Tweaks is init-tweaks'); A opens a page, B goes
 #     back one level (to the same tile), B on the first level closes
 #     Settings; every page opens on its first row; DOWN moves by one;
@@ -39,10 +42,11 @@
 #   - Reset RetroArch settings asks first: A on the row, A confirms;
 #   - the daemon finds Home by its process name "aarkos-home".
 . /test/lib.sh
-GO_SOUND="$RIGHT"           # from Display, on the first level (tiles, 3 a row)
+GO_SOUND="$RIGHT"           # from Display, on the first level (tiles, 4 a row)
 GO_SYSTEM="$RIGHT"          # from Sound
 GO_EMULATION="$DOWN $LEFT"  # from System: DOWN to About, LEFT to Emulation
 GO_ABOUT="$RIGHT"           # from Emulation
+GO_NETWORK="$UP $RIGHT"     # from About: UP to System, RIGHT to Network
 GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
 CONFIRM_RESET="$A"
 CFG=/root/.config/retroarch/retroarch.cfg
@@ -98,6 +102,11 @@ if open_settings "open"; then
 	keys $GO_ABOUT $A; sleep 1.5
 	grab about
 	keys $B; sleep 1
+	keys $GO_NETWORK $A; sleep 1.5
+	grab network                                # no adapter in QEMU: "No adapter"
+	keys $LEFT; sleep 1.5                       # Wi-Fi on -> off
+	grab network-off
+	keys $B; sleep 1
 	check "settings: still open before the last B" 'paused $APP'
 	keys $B; sleep 1.5
 	check "settings: B on the first level closes it, tty1 runs" '! paused $APP'
@@ -112,6 +121,7 @@ check_setting "system" profile performance
 check_setting "system" sleep_after 15
 check_setting "system" power_key menu
 check_setting "system" perf_overlay compact
+check_setting "network" wifi 0
 wait_for '[ "$(usr1)" -ge 1 ]' 3
 check "c8: one SIGUSR1 to Home after the menu sounds change ($(usr1))" '[ "$(usr1)" = 1 ]'
 

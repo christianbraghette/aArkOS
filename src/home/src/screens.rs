@@ -56,6 +56,7 @@ fn reply(reg: &Rc<RefCell<Registry>>, id: &str, r: Reply) -> Response<HomeAction
             Response::Push(Box::new(s))
         }
         Reply::Request(r) => Response::App(HomeAction::Request(r)),
+        r @ Reply::Input(_) => ui::pocket::registry::respond(reg, slot::HOME, id, r),
     }
 }
 

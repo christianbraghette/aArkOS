@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use crate::theme::*;
 
+use super::keyboard::{InputSpec, Keyboard};
 use super::page::{Control, Cursor, Info, Item, Layout, Outcome, Page, Response, Screen};
 use super::parts::Side;
 
@@ -40,6 +41,8 @@ pub enum Event {
     Activate,
     /// its control has a new value
     Changed(Control),
+    /// the text typed on the keyboard it asked for ([`Reply::Input`])
+    Text(String),
 }
 
 /// A provider's own page
@@ -67,6 +70,9 @@ pub enum Reply {
     Close,
     /// ask the program for something (run a command, close the menu...)
     Request(Request),
+    /// the on-screen keyboard; the text comes back as [`Event::Text`] on
+    /// the same item
+    Input(InputSpec),
 }
 
 /// What a provider may ask the program; the program decides (a plugin's
@@ -190,7 +196,32 @@ impl SlotScreen {
     }
 }
 
-impl<A: From<Request>> Screen<A> for SlotScreen {
+/// A provider's answer about item `id` (full: "<provider>:<id>") of `slot`
+/// as a screen's
+pub fn respond<A: From<Request> + 'static>(reg: &Rc<RefCell<Registry>>, slot: &str, id: &str, reply: Reply) -> Response<A> {
+    match reply {
+        Reply::None | Reply::Refresh => Response::Redraw,
+        Reply::Toast(m) => Response::Toast(m, GOLD),
+        Reply::Error(m) => Response::Toast(m, SUNSET),
+        Reply::Close => Response::Pop,
+        Reply::Open(spec) => {
+            let owner = id.split_once(':').map_or("", |(p, _)| p);
+            let slot = format!("{owner}/{}", spec.id);
+            Response::Push(Box::new(SlotScreen::new(reg.clone(), &slot, &spec.title, spec.layout)))
+        }
+        Reply::Request(r) => Response::App(A::from(r)),
+        Reply::Input(spec) => {
+            let (reg2, slot, id) = (reg.clone(), slot.to_string(), id.to_string());
+            let done = move |text: String| {
+                let r = reg2.borrow_mut().event(&slot, &id, &Event::Text(text));
+                respond(&reg2, &slot, &id, r)
+            };
+            Response::Push(Box::new(Keyboard::new(spec, Box::new(done))))
+        }
+    }
+}
+
+impl<A: From<Request> + 'static> Screen<A> for SlotScreen {
     fn page(&self) -> &Page {
         &self.page
     }
@@ -221,22 +252,14 @@ impl<A: From<Request>> Screen<A> for SlotScreen {
             _ => return Response::None,
         };
         let reply = self.reg.borrow_mut().event(&self.slot, &id, &ev);
-        match reply {
-            Reply::None => Response::Redraw,
-            Reply::Refresh => {
-                self.refresh();
-                Response::Redraw
-            }
-            Reply::Toast(m) => Response::Toast(m, GOLD),
-            Reply::Error(m) => Response::Toast(m, SUNSET),
-            Reply::Close => Response::Pop,
-            Reply::Open(spec) => {
-                let owner = id.split_once(':').map_or("", |(p, _)| p);
-                let slot = format!("{owner}/{}", spec.id);
-                Response::Push(Box::new(SlotScreen::new(self.reg.clone(), &slot, &spec.title, spec.layout)))
-            }
-            Reply::Request(r) => Response::App(A::from(r)),
+        if reply == Reply::Refresh {
+            self.refresh();
         }
+        respond(&self.reg, &self.slot, &id, reply)
+    }
+
+    fn shown(&mut self) {
+        self.refresh();
     }
 
     fn tick(&mut self) -> bool {

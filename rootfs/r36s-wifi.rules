@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: a USB Wi-Fi adapter plugged in or out (also the ones there at boot:
+# udev-trigger replays their "add"), see /usr/libexec/r36s/wifi
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/libexec/r36s/wifi add $name"
+ACTION=="remove", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/libexec/r36s/wifi remove $name"

@@ -594,6 +594,10 @@ stage_rootfs() {
 	# firmware, see rootfs/r36s-update)
 	install -m 0755 "$HERE/rootfs/r36s-update" "$R/usr/libexec/r36s/update"
 	install -m 0755 "$HERE/rootfs/r36s-update.initd" "$R/etc/init.d/r36s-update"
+	# Wi-Fi on USB adapters (the setting wifi, Settings > Network): one
+	# wpa_supplicant per adapter, started by udev, see rootfs/wifi
+	install -m 0755 "$HERE/rootfs/wifi" "$R/usr/libexec/r36s/"
+	install -D -m 0644 "$HERE/rootfs/r36s-wifi.rules" "$R/etc/udev/rules.d/90-r36s-wifi.rules"
 
 	in_chroot "
 		# udev, not mdev: RetroArch's udev input/joypad drivers need its

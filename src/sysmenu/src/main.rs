@@ -30,7 +30,7 @@
 //! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|osd|perf|tweaks> [<entry> [<slot>]]
+//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|keyboard|osd|perf|tweaks> [<entry> [<slot>]]
 //!                                 draw a screen into a 640x480 PPM file
 //!                                 (no device needed). Background:
 //!                                 AARKOS_WALLPAPER, else a test pattern.
@@ -48,6 +48,7 @@ mod console;
 mod display;
 mod idle;
 mod menu;
+mod network_ui;
 mod osd;
 mod overlay;
 mod perf;
@@ -58,6 +59,8 @@ mod session;
 mod settings_ui;
 mod tweak_test;
 mod tweaks;
+mod update;
+mod wifi;
 
 use std::cell::RefCell;
 use std::process::Command;
@@ -396,6 +399,7 @@ impl Sys {
 fn registry(store: &SharedStore, in_game: bool) -> Rc<RefCell<Registry>> {
     let reg = Registry::new();
     reg.borrow_mut().register(Box::new(settings_ui::SystemSettings::new(store.clone(), in_game)));
+    reg.borrow_mut().register(Box::new(network_ui::NetworkSettings::new(store.clone())));
     plugins::register_all(&mut reg.borrow_mut());
     reg
 }
@@ -722,6 +726,12 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             Box::new(menu::GameMenu::new(view, store.clone(), reg.clone()))
         }
         "power" => Box::new(power::PowerDialog::new()),
+        // the on-screen keyboard (entry: the key selected), a password half typed
+        "keyboard" => {
+            use ui::pocket::keyboard::{InputSpec, Keyboard};
+            let spec = InputSpec { title: "Wi-Fi password".into(), prompt: "Home network".into(), text: "correct horse".into(), min: 8, max: 63 };
+            Box::new(Keyboard::new(spec, Box::new(|_| ui::pocket::page::Response::None)))
+        }
         "settings" => menu::settings_screen(&reg),
         // the tweaks test screen over the screen: entry 0 running, 1
         // passed, 2 failed

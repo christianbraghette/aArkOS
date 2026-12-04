@@ -4,11 +4,13 @@
 //! own groups to the same slot.
 //!
 //!   settings          Display, Sound, System, Tweaks, Emulation, About
-//!                     (tiles)
+//!                     (tiles, 4 a row; Network is network_ui.rs')
 //!   system/display    Brightness, Screen off after, Dim before screen off
 //!   system/sound      Volume, Menu sounds
 //!   system/system     Performance, Sleep after, Power key, Performance
-//!                     overlay, USB to a computer, Date and time
+//!                     overlay, USB to a computer, Date and time, Update
+//!   system/update     the build installed, the one in EASYROMS/updates,
+//!                     "Install and restart" (update.rs)
 //!   system/datetime   the five fields of the clock and "Set the clock"
 //!   system/tweaks     RAM top speed, CPU top speed, GPU top speed, CPU
 //!                     undervolt, Logic undervolt, Apply, Apply and test,
@@ -32,6 +34,7 @@ use ui::status;
 use crate::clock;
 use crate::session::SharedStore;
 use crate::tweaks::{self, Tweaks};
+use crate::update::{self, Build};
 
 const STAGE: &str = "sysmenu";
 /// volume / brightness step, percent
@@ -314,6 +317,9 @@ pub struct SystemSettings {
     tweaks: Tweaks,
     /// how the last trial of tweaks ended
     tweaks_result: Option<String>,
+    /// the Update page: installed, found (read when it opens)
+    installed: Option<Build>,
+    found: Option<Build>,
 }
 
 impl SystemSettings {
@@ -328,6 +334,8 @@ impl SystemSettings {
             tweaks_now: t,
             tweaks: t,
             tweaks_result: tweaks::last_result(),
+            installed: None,
+            found: None,
         }
     }
 
@@ -374,6 +382,26 @@ impl SystemSettings {
         }
     }
 
+    /// "Install and restart": pressed twice, then the restart (the
+    /// r36s-update service installs it at boot)
+    fn install(&mut self, armed: bool) -> Reply {
+        let Some(f) = self.found.clone() else {
+            return Reply::Error("No update in the updates folder".into());
+        };
+        if self.installed.as_ref().is_some_and(|i| i.id == f.id) {
+            return Reply::Toast("This build is installed".into());
+        }
+        if self.in_game {
+            return Reply::Error("Quit the game first".into());
+        }
+        if !armed {
+            self.armed = Some("install".into());
+            return Reply::Refresh;
+        }
+        ui::log::log(STAGE, &format!("update: build {} found, restarting to install it", f.id));
+        Reply::Request(Request::Action("reboot".into()))
+    }
+
     fn values(&self) -> Settings {
         self.store.borrow().values.clone()
     }
@@ -391,7 +419,7 @@ impl SystemSettings {
         match (page, id) {
             ("settings", "display") => "Brightness, Screen off after, Dim before screen off.",
             ("settings", "sound") => "Volume and the sounds of the menus.",
-            ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, USB, Date and time.",
+            ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, USB, Date and time, Update.",
             ("settings", "tweaks") => "Speeds and undervolt: tried after a restart, kept only if a test passes.",
             ("settings", "emulation") => "RetroArch's own settings: video, audio, input.",
             ("settings", "about") => "Version, kernel, games card, battery, memory, temperature.",
@@ -418,6 +446,10 @@ impl SystemSettings {
                 UsbPc::Both => "With a cable to a computer: the games card and the logs, and a console on a serial port.",
             },
             ("system", "datetime") => "Set the clock by hand.",
+            ("system", "update") => "Install an update copied into the updates folder of the games card.",
+            ("update", "installed") => "The build running now.",
+            ("update", "found") => "The newest build among the zips in the updates folder of the games card.",
+            ("update", "install") => "Restarts: the update is unpacked and checked, then installed. Games, saves and settings are kept.",
             ("datetime", "set") => "Sets the clock to the date and time above.",
             ("datetime", _) => "LEFT and RIGHT change it; Set the clock to keep it.",
             ("emulation", "retroarch") if self.in_game => "Opens RetroArch's own menu for this game. Leave it with Resume.",
@@ -474,7 +506,16 @@ impl SystemSettings {
                     ),
                 ),
                 it("datetime", "Date and time", Control::Open(Some(date_text(clock::now_local())))),
-            ],
+                it("update", "Update", Control::Open(None)),            ],
+            "update" => {
+                let none = || "none".to_string();
+                let label = if self.armed.as_deref() == Some("install") { "Press A again to restart" } else { "Install and restart" };
+                vec![
+                    it("installed", "Installed", Control::Info(self.installed.as_ref().map_or_else(none, Build::short))),
+                    it("found", "In updates", Control::Info(self.found.as_ref().map_or_else(none, Build::short))),
+                    it("install", label, Control::Action),
+                ]
+            }
             "datetime" => {
                 let names = ["Year", "Month", "Day", "Hour", "Minute"];
                 let mut rows: Vec<Item> = (0..5)
@@ -604,7 +645,8 @@ impl Provider for SystemSettings {
                         "display" => format!("brightness {}%", v.brightness),
                         "sound" => format!("volume {}%", v.volume),
                         "system" => profile_name(v.profile).to_lowercase(),
-                        "tweaks" => format!("RAM {}, CPU {}", ddr_name(self.tweaks_now.ddr), cpu_name(self.tweaks_now.cpu_max)),
+                        // the numbers only: a tile of four a row is narrow
+                        "tweaks" => format!("RAM {} CPU {}", ddr_name(self.tweaks_now.ddr).replace(" MHz", ""), cpu_name(self.tweaks_now.cpu_max).replace(" MHz", "")),
                         "about" => self.about.short.clone(),
                         _ => sub.to_string(),
                     };
@@ -617,6 +659,7 @@ impl Provider for SystemSettings {
         let Some(page) = s.strip_prefix("system/") else { return vec![] };
         let icon = match page {
             "datetime" => "recent",
+            "update" => "system",
             p => GROUPS.iter().find(|g| g.0 == p).map_or("settings", |g| g.2),
         };
         self.page_items(page)
@@ -675,6 +718,12 @@ impl Provider for SystemSettings {
                 self.date = DateEdit::new(clock::now_local());
                 Self::open("datetime", "Date and time")
             }
+            ("system", "update", Event::Activate) => {
+                self.installed = update::installed();
+                self.found = update::found().map(|(_, b)| b);
+                Self::open("update", "Update")
+            }
+            ("update", "install", Event::Activate) => self.install(armed),
             ("datetime", "set", Event::Activate) => match self.date.apply() {
                 Ok(()) => Reply::Toast("Date and time set".into()),
                 Err(e) => {
