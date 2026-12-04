@@ -156,15 +156,21 @@ pub struct Sys {
 const USB_HOLD_POLL: Duration = Duration::from_secs(2);
 
 /// A computer is using the R36S over USB (rootfs/usb-gadget): a gadget is
-/// bound and its controller sees the computer. Suspending would cut it off,
-/// mid-copy for the files.
+/// bound and the computer runs the bus. Suspending would cut it off,
+/// mid-copy for the files. "suspended" (dwc2.patch): the computer stopped
+/// the bus, asleep or the cable out (on the clone VBUS stays up with nothing
+/// plugged in, so "not attached" never comes from pulling the cable).
 fn computer_on_usb() -> bool {
     let Ok(dir) = std::fs::read_dir("/sys/class/udc") else { return false };
     dir.flatten().any(|e| {
         let s = std::fs::read_to_string(e.path().join("state")).unwrap_or_default();
-        let s = s.trim();
-        !s.is_empty() && s != "not attached"
+        computer_runs_bus(s.trim())
     })
+}
+
+/// A UDC state (/sys/class/udc/*/state) with a computer running the bus
+fn computer_runs_bus(state: &str) -> bool {
+    !matches!(state, "" | "not attached" | "suspended")
 }
 
 impl Sys {
@@ -977,7 +983,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::load_ppm;
+    use super::{computer_runs_bus, load_ppm};
+
+    #[test]
+    fn a_stopped_bus_is_no_computer() {
+        for s in ["configured", "addressed", "default", "powered"] {
+            assert!(computer_runs_bus(s), "{s}");
+        }
+        for s in ["", "not attached", "suspended"] {
+            assert!(!computer_runs_bus(s), "{s:?}");
+        }
+    }
 
     #[test]
     fn ppm_whose_first_pixel_byte_is_whitespace() {

@@ -1033,11 +1033,16 @@ stage_firmware() {
 		patch -d "$KS/drivers/mfd" -p1 --no-backup-if-mismatch -s \
 			< "$HERE/kernel/modules/rk8xx-core.patch"
 	# The same dwc2 fixes as Alpine's (see stage_modules), for the dual
-	# role of the OTG port (firmware/config.fragment). Patched once.
-	patch -d "$KS/drivers/usb/dwc2" -p1 -R --dry-run -s -f \
-		< "$HERE/kernel/modules/dwc2.patch" >/dev/null 2>&1 ||
-		patch -d "$KS/drivers/usb/dwc2" -p1 --no-backup-if-mismatch -s \
+	# role of the OTG port (firmware/config.fragment). The tree keeps the
+	# patch it has (.aarkos.patch): a changed one replaces it.
+	local D="$KS/drivers/usb/dwc2"
+	if ! cmp -s "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"; then
+		[ ! -f "$D/.aarkos.patch" ] ||
+			patch -d "$D" -p1 -R -s < "$D/.aarkos.patch"
+		patch -d "$D" -p1 --no-backup-if-mismatch -s \
 			< "$HERE/kernel/modules/dwc2.patch"
+		cp "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"
+	fi
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built

@@ -234,7 +234,9 @@ setting is Files by default on the clone and off on the other two.
 While a computer uses it, the console does not sleep (that would cut the
 computer off, mid-copy): sleep, from the power key, the power menu or the
 idle timer, only turns the screen off, and the console sleeps as soon as
-the cable comes out. A press before that turns the screen back on.
+the cable comes out or the computer goes to sleep (both stop the USB bus;
+on the clone the port's VBUS stays up with nothing plugged in, so the bus
+is what tells). A press before that turns the screen back on.
 
 Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
 choice, wipe data, shell), or create an empty file named `recovery` on
