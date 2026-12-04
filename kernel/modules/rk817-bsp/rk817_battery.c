@@ -12,7 +12,8 @@
  * timer_container_of(); no i2c client (mainline's struct rk808 has none);
  * the sleep length from the boot time clock instead of the RTC; the driver
  * registered by rk817_bsp_core.c as "rk817-bsp-battery"; the power off
- * under power_off_thresd from dArkOS.
+ * under power_off_thresd from dArkOS; Rockchip U-Boot's power-on step
+ * (rk817_bat_uboot_pwron); the gauge off at shutdown.
  */
 
 #define pr_fmt(fmt) "rk817-bat: " fmt
@@ -1217,9 +1218,13 @@ static int rk817_bat_get_rsoc(struct rk817_battery_device *battery)
 	return remain_cap * 100 / DIV(battery->fcc);
 }
 
+/* aArkOS: cleared once read, as Rockchip's U-Boot does */
 static int rk817_bat_get_off_count(struct rk817_battery_device *battery)
 {
-	return rk817_bat_field_read(battery, OFF_CNT);
+	int value = rk817_bat_field_read(battery, OFF_CNT);
+
+	rk817_bat_field_write(battery, OFF_CNT, 0x00);
+	return value;
 }
 
 static int rk817_bat_get_ocv_count(struct rk817_battery_device *battery)
@@ -2118,9 +2123,82 @@ static void rk817_bat_first_pwron(struct rk817_battery_device *battery)
 	    __func__, battery->rsoc, battery->dsoc, battery->fcc, battery->nac);
 }
 
+/*
+ * aArkOS: what Rockchip's U-Boot (drivers/power/fuel_gauge/fg_rk817.c,
+ * rk817_bat_not_first_pwron) does at every power on, before this driver
+ * runs. Mainline U-Boot leaves the gauge alone, so the firmware kernel's
+ * probe is the first to see it. With the device off the PMIC's counter
+ * goes down as if about 150 mA were drawn (measured: 2985 -> 2112 mAh in
+ * 5 h 45 min off, the power-on voltage still 4166 mV); U-Boot keeps the
+ * saved capacity instead of a counter that went down, and takes the
+ * counter only when it went up (charged while off), with the dsoc moved by
+ * as much. The counter is then written with the capacity kept, so the
+ * halt rule below no longer sees the drop. When the counter went down and
+ * the capacity from the power-on voltage is more than 20% under the saved
+ * one (U-Boot only counts that as a halt), the voltage is taken.
+ */
+static void rk817_bat_uboot_pwron(struct rk817_battery_device *battery)
+{
+	int pre_soc, pre_cap, now_cap, now_soc, vol_cap;
+
+	battery->fcc = rk817_bat_get_fcc(battery);
+	pre_soc = rk817_bat_get_prev_dsoc(battery);
+	pre_cap = rk817_bat_get_prev_cap(battery);
+	now_cap = rk817_bat_get_capacity_mah(battery);
+	vol_cap = rk817_bat_vol2cap(battery, battery->pwron_voltage);
+
+	if (now_cap > pre_cap) {
+		if (now_cap - pre_cap > battery->fcc / 10)
+			rk817_bat_inc_halt_cnt(battery);
+	} else if (abs(vol_cap - pre_cap) > battery->fcc / 5) {
+		rk817_bat_inc_halt_cnt(battery);
+	}
+
+	if (now_cap > 0 && now_cap > pre_cap + 10) {
+		if (now_cap >= battery->fcc)
+			now_cap = battery->fcc;
+		now_soc = now_cap * 1000 * 100 / DIV(battery->fcc);
+		if (pre_soc < 100 * 1000)
+			pre_soc += now_soc - pre_cap * 1000 * 100 / DIV(battery->fcc);
+		if (pre_soc >= 100 * 1000 || now_cap >= battery->fcc)
+			pre_soc = 100 * 1000;
+		dev_info(battery->dev,
+			 "power on: counter %d mAh, saved %d mAh: counter taken (charged while off), dsoc %d\n",
+			 now_cap, pre_cap, pre_soc);
+		pre_cap = now_cap;
+		rk817_bat_save_dsoc(battery, pre_soc);
+		rk817_bat_save_cap(battery, pre_cap);
+	} else if (now_cap < pre_cap - 10 && battery->pwron_voltage > 0 &&
+		   vol_cap < pre_cap - battery->fcc / 5) {
+		/*
+		 * aArkOS: the battery itself went down while off (weeks off): the
+		 * voltage, read by the PMIC at power on with no load, says much
+		 * less than the saved capacity. U-Boot only counts this (halt
+		 * count above, same 20% threshold); here the voltage is taken. A
+		 * charger in at power on only raises that voltage, so it cannot
+		 * get here.
+		 */
+		now_soc = vol_cap * 1000 * 100 / DIV(battery->fcc);
+		dev_info(battery->dev,
+			 "power on: counter %d mAh, saved %d mAh, power-on %d mV (%d mAh): counter dropped while off, voltage taken, dsoc %d\n",
+			 now_cap, pre_cap, battery->pwron_voltage, vol_cap, now_soc);
+		pre_cap = vol_cap;
+		rk817_bat_save_dsoc(battery, now_soc);
+		rk817_bat_save_cap(battery, pre_cap);
+	} else if (now_cap < pre_cap - 10) {
+		dev_info(battery->dev,
+			 "power on: counter %d mAh, saved %d mAh, power-on %d mV (%d mAh): counter dropped while off, saved kept\n",
+			 now_cap, pre_cap, battery->pwron_voltage, vol_cap);
+	}
+
+	rk817_bat_init_coulomb_cap(battery, pre_cap);
+}
+
 static void rk817_bat_not_first_pwron(struct rk817_battery_device *battery)
 {
 	int now_cap, pre_soc, pre_cap;
+
+	rk817_bat_uboot_pwron(battery);
 
 	battery->fcc = rk817_bat_get_fcc(battery);
 	pre_soc = rk817_bat_get_prev_dsoc(battery);
@@ -2209,12 +2287,54 @@ static void rk817_bat_init_caltimer(struct rk817_battery_device *battery)
 	INIT_DELAYED_WORK(&battery->calib_delay_work, rk817_bat_internal_calib);
 }
 
+/*
+ * aArkOS: the gauge found off (rk817_battery_shutdown() turns it off for the
+ * power off) and just turned on: its voltage reads about 0 until the ADC's
+ * first sample, and the PMIC takes the "power-on" voltage and current
+ * (PWRON_VOL/PWRON_CUR) as the gauge starts, not at the power on, so before
+ * that they are the last session's. Wait for both (at most 2 s) before the
+ * driver reads them.
+ */
+static void rk817_bat_wait_first_sample(struct rk817_battery_device *battery,
+					int old_pwron)
+{
+	int ms, pwron = old_pwron, vol = 0;
+	bool vol_ok = false, pwron_ok = false;
+
+	for (ms = 0; ms < 2000; ms += 10) {
+		if (!vol_ok) {
+			vol = rk817_bat_get_battery_voltage(battery);
+			vol_ok = vol > 2500;
+		}
+		if (!pwron_ok) {
+			pwron = rk817_bat_field_read(battery, PWRON_VOL_H) << 8;
+			pwron |= rk817_bat_field_read(battery, PWRON_VOL_L);
+			pwron_ok = pwron != old_pwron;
+		}
+		if (vol_ok && pwron_ok)
+			break;
+		msleep(10);
+	}
+	dev_info(battery->dev,
+		 "gauge was off: voltage %d mV %s, power-on voltage 0x%04x -> 0x%04x %s, after %d ms\n",
+		 vol, vol_ok ? "read" : "NOT READ", old_pwron, pwron,
+		 pwron_ok ? "new" : "UNCHANGED", ms);
+}
+
 static void rk817_bat_init_fg(struct rk817_battery_device *battery)
 {
+	bool was_off = !rk817_bat_field_read(battery, GG_EN);
+	int old_pwron;
+
+	old_pwron = rk817_bat_field_read(battery, PWRON_VOL_H) << 8;
+	old_pwron |= rk817_bat_field_read(battery, PWRON_VOL_L);
+
 	rk817_bat_adc_init(battery);
 	rk817_bat_gas_gaugle_enable(battery);
 	rk817_bat_gg_con_init(battery);
 	rk817_bat_init_voltage_kb(battery);
+	if (was_off)
+		rk817_bat_wait_first_sample(battery, old_pwron);
 	rk817_bat_set_relax_sample(battery);
 	rk817_bat_init_caltimer(battery);
 	rk817_bat_rsoc_init(battery);
@@ -3419,6 +3539,29 @@ static int rk817_battery_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	/*
+	 * aArkOS: the current offsets as the power off left them, before the
+	 * probe recalibrates (CAL_OFFSET = IOFFSET), and the current the PMIC
+	 * read at power on: to find why the counter goes down while off
+	 */
+	{
+		unsigned int adc0 = 0, ggcon = 0;
+
+		/* set by rk817_bat_init_info() only, needed for the mA */
+		battery->sample_res = battery->pdata->sample_res;
+		regmap_read(rk817->regmap, 0x50, &adc0);
+		regmap_read(rk817->regmap, 0x56, &ggcon);
+		dev_info(battery->dev,
+			 "probe: CAL_OFFSET 0x%04x, IOFFSET 0x%04x, PWRON_VOL 0x%02x%02x, PWRON_CUR 0x%02x%02x (%d mA), ADC_CONFIG0 0x%02x, GG_CON 0x%02x\n",
+			 rk817_bat_get_coffset(battery),
+			 rk817_bat_get_ioffset(battery),
+			 rk817_bat_field_read(battery, PWRON_VOL_H),
+			 rk817_bat_field_read(battery, PWRON_VOL_L),
+			 rk817_bat_field_read(battery, PWRON_CUR_H),
+			 rk817_bat_field_read(battery, PWRON_CUR_L),
+			 rk817_bat_get_pwron_current(battery), adc0, ggcon);
+	}
+
 	rk817_bat_init_info(battery);
 	rk817_bat_init_fg(battery);
 
@@ -3467,6 +3610,21 @@ static int rk817_battery_probe(struct platform_device *pdev)
 
 static void rk817_battery_shutdown(struct platform_device *dev)
 {
+	struct rk817_battery_device *battery = platform_get_drvdata(dev);
+
+	/*
+	 * aArkOS: the gauge off for the power off (GG_EN, ADC_CONFIG0 bit 7;
+	 * the gauge registers keep it through the power off). With the
+	 * device off the RK817 counts about 150 mA that nothing draws (its
+	 * shutdown current is 16 uA): stopped here, the counter should come
+	 * back as it was saved. rk817_bat_init_fg() turns it on at the next
+	 * probe, waiting for its first sample (rk817_bat_wait_first_sample()).
+	 * Only for a power off: the firmware kernel's kexec into Alpine and a
+	 * reboot keep it counting. An experiment: the "power on:", "probe:"
+	 * and "gauge was off:" lines show if it holds.
+	 */
+	if (battery && system_state == SYSTEM_POWER_OFF)
+		rk817_bat_field_write(battery, GG_EN, DISABLE);
 }
 
 /*
