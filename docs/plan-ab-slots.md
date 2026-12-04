@@ -1,6 +1,6 @@
 # Plan: A/B slots
 
-Status (2026-12-04), branch `worktree-ab-slots`: step 1 written (U-Boot environment, bootcount, `rootfs/slot`), to test on the device.
+Status (2026-12-04), branch `worktree-ab-slots`: step 1 done and checked on the device (build dabd81b3a670): trial passed, trial failed -> rollback to B at the 3rd start, rollback logged at Home; U-Boot times unchanged (main_loop 0.99 s, kernel 1.43 s).
 
 ## Goal
 
