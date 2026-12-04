@@ -87,7 +87,14 @@ Each file's header lists them; in short:
   a dedicated one and gets `max_input_current`, as the factory DC
   detection would give it. No board tree has a `dc-det` GPIO: the factory
   ones differ per board (clone gpio3 PA5, dArkOS gpio0 PB3, the pin of the
-  ODROID-GO Advance) and none is verified.
+  ODROID-GO Advance) and none is verified. The R36S charges from that
+  port only: anything on the OTG port (a computer, or a source the USB
+  PHY's BC1.2 detection reports on its extcon, `extcon = <&u2phy>` in the
+  tree) keeps the input at 450 mA, so the charger never asks a computer
+  for more (`charger plugged in, input limit 450 mA, OTG port in use` in
+  the log). A charger plugged in starts at 450 mA (`(OTG port check)`) and
+  gets `max_input_current` once the OTG port stayed free for 5 seconds: the
+  PHY looks at the port every 2 s and its detection takes up to 0.7 s.
 - **No OTG or boost control.** The factory charger switches the RK817's
   5 V boost and OTG switch; on mainline the regulator driver owns them and
   powers the OTG port with them.

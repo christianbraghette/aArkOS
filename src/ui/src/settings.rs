@@ -55,6 +55,17 @@ pub enum PerfOverlay {
     Full,
 }
 
+/// The R36S as a USB device of a computer (rootfs/usb-gadget)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsbPc {
+    Off,
+    /// the games card and the logs over MTP
+    Files,
+    /// a login on a USB serial port
+    Console,
+    Both,
+}
+
 /// Every setting. Field = file key; the enums are saved as the lower-case
 /// names of their variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +85,7 @@ pub struct Settings {
     pub perf_overlay: PerfOverlay,
     /// the blips of the buttons in the menus (ui::pocket::sound)
     pub menu_sounds: bool,
+    pub usb_pc: UsbPc,
 }
 
 impl Default for Settings {
@@ -88,8 +100,17 @@ impl Default for Settings {
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
+            usb_pc: if usb_role_switch_board() { UsbPc::Off } else { UsbPc::Files },
         }
     }
+}
+
+/// The OTG port has a role switch (original, Soysauce: no ID pin): there a
+/// gadget makes the port a device and USB adapters stop working, so USB to
+/// a computer is off by default; elsewhere (the clone) the ID pin decides
+/// and the default is files. From the device tree, as r36s-settings reads it.
+pub fn usb_role_switch_board() -> bool {
+    Path::new("/proc/device-tree/usb@ff300000/usb-role-switch").exists()
 }
 
 macro_rules! names {
@@ -107,6 +128,7 @@ macro_rules! names {
 names!(Profile { Powersave = "powersave", Balanced = "balanced", Performance = "performance" });
 names!(PowerKey { Sleep = "sleep", Menu = "menu" });
 names!(PerfOverlay { Off = "off", Compact = "compact", Full = "full" });
+names!(UsbPc { Off = "off", Files = "files", Console = "console", Both = "both" });
 
 /// The settings file in use
 pub fn path() -> PathBuf {
@@ -147,6 +169,7 @@ impl Settings {
                 "power_key" => s.power_key = PowerKey::from_name(v).unwrap_or(s.power_key),
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
                 "menu_sounds" => s.menu_sounds = num().map_or(s.menu_sounds, |n| n != 0),
+                "usb_pc" => s.usb_pc = UsbPc::from_name(v).unwrap_or(s.usb_pc),
                 _ => {}
             }
         }
@@ -155,7 +178,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nusb_pc={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -164,7 +187,8 @@ impl Settings {
             self.sleep_after,
             self.power_key.name(),
             self.perf_overlay.name(),
-            self.menu_sounds as u8
+            self.menu_sounds as u8,
+            self.usb_pc.name()
         )
     }
 
@@ -253,6 +277,9 @@ impl Store {
         if new.profile != old.profile {
             self.applier.send(Apply::Profile(new.profile));
         }
+        if new.usb_pc != old.usb_pc {
+            self.applier.send(Apply::UsbPc(new.usb_pc));
+        }
         if let Err(e) = new.save_to(&self.path) {
             crate::log::log("settings", &format!("cannot save {}: {e}", self.path.display()));
         }
@@ -288,6 +315,7 @@ pub enum Apply {
     Profile(Profile),
     /// backlight on (true) or off: screen off after N minutes
     Backlight(bool),
+    UsbPc(UsbPc),
 }
 
 /// Applies changes on its own thread, latest value first: holding a slider
@@ -336,6 +364,7 @@ pub fn apply(a: Apply) {
         Apply::Brightness(b) => brightness(b),
         Apply::Profile(p) => profile(p),
         Apply::Backlight(on) => backlight_power(on),
+        Apply::UsbPc(m) => usb_pc(m),
     };
     if let Err(e) = r {
         crate::log::log("settings", &format!("cannot apply {a:?}: {e}"));
@@ -382,6 +411,21 @@ fn brightness(pct: i32) -> io::Result<()> {
 fn backlight_power(on: bool) -> io::Result<()> {
     // FB_BLANK_UNBLANK = 0, FB_BLANK_POWERDOWN = 4
     std::fs::write(backlight()?.join("bl_power"), if on { "0" } else { "4" })
+}
+
+/// The gadget on the OTG port (as r36s-settings): it may take a second
+/// (umtprd starts), on the applier's thread
+fn usb_pc(m: UsbPc) -> io::Result<()> {
+    let st = Command::new("/usr/libexec/r36s/usb-gadget")
+        .arg(m.name())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("usb-gadget failed"))
+    }
 }
 
 /// The governors of a profile: the CPU's (cpufreq), and the one of the GPU
@@ -471,6 +515,7 @@ mod tests {
             power_key: PowerKey::Menu,
             perf_overlay: PerfOverlay::Full,
             menu_sounds: false,
+            usb_pc: UsbPc::Both,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -481,6 +526,8 @@ mod tests {
         assert_eq!(d.with("perf_overlay", "compact").unwrap().perf_overlay, PerfOverlay::Compact);
         assert_eq!(d.with("screen_off", "2").unwrap().screen_off, 2);
         assert_eq!(d.with("dim", "0").unwrap().dim, false);
+        assert_eq!(d.with("usb_pc", "console").unwrap().usb_pc, UsbPc::Console);
+        assert!(d.with("usb_pc", "network").is_none());
         // clamped or unknown: refused, nothing changes
         assert!(d.with("brightness", "1").is_none());
         assert!(d.with("perf_overlay", "huge").is_none());

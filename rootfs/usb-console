@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: a login on the USB serial port (the gadget's ACM function,
+# ttyGS0; rootfs/usb-gadget starts and stops this). On a computer: any
+# serial terminal on the port that shows up (COMx on Windows, /dev/ttyACM0
+# on Linux), any speed; press Enter for the prompt. As long as the port
+# exists: getty again after each logout.
+while [ -e /dev/ttyGS0 ]; do
+	/sbin/getty -L 115200 ttyGS0 vt100
+	sleep 1
+done

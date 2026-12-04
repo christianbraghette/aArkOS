@@ -47,7 +47,7 @@ alsa-utils wpa_supplicant wireless-regdb linux-firmware-rtlwifi
 linux-firmware-mediatek linux-firmware-rtw88 linux-firmware-ath9k_htc
 linux-firmware-rtl_nic kernel-hooks memtester-static
 eudev udev-init-scripts udev-init-scripts-openrc
-stress-ng glmark2@testing"
+stress-ng glmark2@testing umtprd"
 VULKAN="${VULKAN:-0}"
 MUPEN="${MUPEN:-0}"
 if [ "$VULKAN" = 1 ]; then
@@ -585,6 +585,15 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/r36s-led.initd" "$R/etc/init.d/r36s-led"
 	# SoC watchdog: a hung console resets by itself (see the script)
 	install -m 0755 "$HERE/rootfs/r36s-watchdog.initd" "$R/etc/init.d/r36s-watchdog"
+	# USB to a computer (the setting usb_pc): the games card over MTP
+	# (umtprd) and a console on a USB serial port, see rootfs/usb-gadget
+	install -m 0755 "$HERE/rootfs/usb-gadget" "$HERE/rootfs/usb-console" "$R/usr/libexec/r36s/"
+	install -D -m 0644 "$HERE/rootfs/umtprd.conf" "$R/etc/umtprd/umtprd.conf"
+	install -m 0755 "$HERE/rootfs/r36s-usb.initd" "$R/etc/init.d/r36s-usb"
+	# Updates dropped in EASYROMS:/updates (staged here, installed by the
+	# firmware, see rootfs/r36s-update)
+	install -m 0755 "$HERE/rootfs/r36s-update" "$R/usr/libexec/r36s/update"
+	install -m 0755 "$HERE/rootfs/r36s-update.initd" "$R/etc/init.d/r36s-update"
 
 	in_chroot "
 		# udev, not mdev: RetroArch's udev input/joypad drivers need its
@@ -602,6 +611,8 @@ stage_rootfs() {
 		rc-update add r36s-zram boot
 		rc-update add r36s-watchdog boot
 		rc-update add r36s-led default
+		rc-update add r36s-usb default
+		rc-update add r36s-update default
 		for s in mount-ro killprocs savecache r36s-shutdown; do rc-update add \$s shutdown; done
 		passwd -d root >/dev/null
 	"
@@ -729,6 +740,23 @@ stage_modules() {
 	patch -d "$M/mmc_core" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/mmc_core.patch"
 	sed -i -E '/^obj-\$\(CONFIG_(PWRSEQ_|MMC_BLOCK|MMC_TEST|SDIO_UART)/d; /^mmc_block-objs/d' \
 		"$M/mmc_core/Makefile"
+	# The OTG port's controller with ROCKNIX's RK3326 fixes for the device
+	# role (see the patch), replacing Alpine's below. Only dwc2 itself:
+	# Alpine's dwc2_pci stays.
+	mkdir -p "$M/dwc2"
+	for f in Makefile core.c core.h core_intr.c debug.h debugfs.c drd.c gadget.c \
+		hcd.c hcd.h hcd_ddma.c hcd_intr.c hcd_queue.c hw.h params.c platform.c; do
+		curl -fsSL "$B/drivers/usb/dwc2/$f?h=$TAG" -o "$M/dwc2/$f"
+	done
+	patch -d "$M/dwc2" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/dwc2.patch"
+	sed -i -E '/^(obj-\$\(CONFIG_USB_DWC2_PCI\)|dwc2_pci-y)/d' "$M/dwc2/Makefile"
+	# The gadget functions Alpine leaves out: FunctionFS (MTP) and ACM (the
+	# console over USB), for rootfs/usb-gadget
+	cp -r "$HERE/kernel/modules/usb-gadget" "$M/"
+	for f in function/f_fs.c function/u_fs.h function/f_acm.c function/u_serial.h \
+		u_os_desc.h configfs.h; do
+		curl -fsSL "$B/drivers/usb/gadget/$f?h=$TAG" -o "$M/usb-gadget/${f#function/}"
+	done
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -744,7 +772,8 @@ stage_modules() {
 			/lib/modules/$KVER/kernel/drivers/mfd/rk8xx-core.ko* \
 			/lib/modules/$KVER/kernel/drivers/rtc/rtc-rk808.ko* \
 			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
-			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko*
+			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko* \
+			/lib/modules/$KVER/kernel/drivers/usb/dwc2/dwc2.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"
@@ -871,7 +900,10 @@ stage_image() {
 	  EASYROMS   exFAT  rest of the card: games in /roms/<system>, BIOS
 	                    files in /roms/bios, saves next to the games
 
-	Update: unzip alpine-r36s-update.zip and copy its content onto this
+	Update: copy alpine-r36s-update.zip into the updates folder of the games
+	card (EASYROMS, or "Games" over USB to a computer) and restart the
+	console: it checks the zip, installs it (do not power off) and deletes
+	it. Or unzip it and copy its content onto this
 	partition, replacing the files. It leaves alone what is yours: config.txt,
 	extlinux/extlinux.conf, dtbs/mipi-panel.dtbo, dtbs/overlays/panel-ids.txt,
 	the logs and the ROOT and EASYROMS partitions. LOADER is the loader
@@ -1000,6 +1032,17 @@ stage_firmware() {
 		< "$HERE/kernel/modules/rk8xx-core.patch" >/dev/null 2>&1 ||
 		patch -d "$KS/drivers/mfd" -p1 --no-backup-if-mismatch -s \
 			< "$HERE/kernel/modules/rk8xx-core.patch"
+	# The same dwc2 fixes as Alpine's (see stage_modules), for the dual
+	# role of the OTG port (firmware/config.fragment). The tree keeps the
+	# patch it has (.aarkos.patch): a changed one replaces it.
+	local D="$KS/drivers/usb/dwc2"
+	if ! cmp -s "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"; then
+		[ ! -f "$D/.aarkos.patch" ] ||
+			patch -d "$D" -p1 -R -s < "$D/.aarkos.patch"
+		patch -d "$D" -p1 --no-backup-if-mismatch -s \
+			< "$HERE/kernel/modules/dwc2.patch"
+		cp "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"
+	fi
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
@@ -1055,6 +1098,7 @@ stage_firmware() {
 	              sha256sum < "$HERE/firmware/config.fragment"
 	              sha256sum < "$HERE/kernel/modules/panel-generic-dsi.c"
 	              sha256sum < "$HERE/kernel/modules/r36s-joypad.c"
+	              sha256sum < "$HERE/kernel/modules/dwc2.patch"
 	              echo "$UPV"; } | sha256sum | cut -c1-12)"
 	  echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"; } > "$MW/firmware.txt"
 	cp "$MW/firmware.txt" "$IR/firmware.txt"

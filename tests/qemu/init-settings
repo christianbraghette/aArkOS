@@ -88,7 +88,7 @@ if open_settings "open"; then
 	keys $DOWN $RIGHT; sleep 0.3                # Sleep after 10 -> 15
 	keys $DOWN $RIGHT; sleep 0.3                # Power key sleep -> menu
 	keys $DOWN $RIGHT; sleep 0.3                # Performance overlay off -> compact
-	keys $DOWN $A; sleep 1.5                    # Date and time
+	keys $DOWN $DOWN $A; sleep 1.5              # past USB to a computer, Date and time
 	grab date
 	keys $B; sleep 1
 	keys $B; sleep 1

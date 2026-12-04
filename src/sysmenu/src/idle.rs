@@ -108,6 +108,14 @@ impl Idle {
         None
     }
 
+    /// Sleep was asked for but put off (a computer on USB): the screen is
+    /// off instead. Nothing more until a press, which wakes the screen.
+    pub fn hold(&mut self) {
+        self.off = true;
+        self.slept = true;
+        self.resumed = false;
+    }
+
     /// How long until [`Idle::tick`] has something to do (None: nothing is
     /// due, wait for a press)
     pub fn next_deadline(&self, now: Instant, s: &Settings) -> Option<Duration> {
@@ -251,6 +259,24 @@ mod tests {
         // resumed with the screen on: nothing to wake, timers restart
         assert_eq!(i.tick(secs(t0, 400), &s), None);
         assert_eq!(i.next_deadline(secs(t0, 400), &s), Some(Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn sleep_held_keeps_the_screen_off_until_a_press() {
+        let t0 = Instant::now();
+        let s = set(10, true, 5);
+        let mut i = Idle::with_scale(t0, 60);
+        assert_eq!(i.tick(secs(t0, 300), &s), Some(Action::Sleep));
+        // put off: no wake after it, no second sleep, nothing due
+        i.hold();
+        assert_eq!(i.tick(secs(t0, 301), &s), None);
+        assert_eq!(i.tick(secs(t0, 5000), &s), None);
+        assert_eq!(i.next_deadline(secs(t0, 5000), &s), None);
+        // a press turns the screen back on and is swallowed
+        assert!(i.input(secs(t0, 5001)));
+        assert_eq!(i.tick(secs(t0, 5001), &s), Some(Action::Wake));
+        assert_eq!(i.tick(secs(t0, 5001 + 299), &s), None);
+        assert_eq!(i.tick(secs(t0, 5001 + 300), &s), Some(Action::Sleep));
     }
 
     #[test]

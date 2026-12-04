@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: install an update dropped in EASYROMS:/updates (over USB to a
+# computer, Files, or with the card in a PC): alpine-r36s-update.zip as
+# build.sh makes it, any name ending in .zip.
+#
+#   /usr/libexec/r36s/update   look for an update, stage it, restart (the
+#                              r36s-update service, at boot)
+#
+# The newest build among the zips (the date in their build.txt) is taken,
+# the others are deleted. Its build already on BOOT (the same id in
+# build.txt): deleted, nothing to do. Otherwise it is unpacked into
+# BOOT:/.update, every file checked against the zip's build.txt (SHA-256),
+# then BOOT:/.update/.ready written and the zip deleted, and the console
+# restarts: the firmware moves the files into place, where nothing on BOOT
+# is in use (firmware/init, apply_update). A zip that cannot be used
+# (damaged, no build.txt, no room on BOOT) is renamed to .zip.failed, so
+# it is not tried at every start; the reason is in the boot log.
+
+DIR=/roms/updates
+B=/boot
+STAGE=$B/.update
+
+log() { /usr/libexec/r36s/log update "$*"; }
+say() { printf '%b' "$*" > /dev/tty1 2>/dev/null; }
+
+# a zip's build.txt value (id, date)
+zip_field() {
+	unzip -p "$1" build.txt 2>/dev/null | tr -d '\r' | sed -n "s/^$2=//p"
+}
+
+failed() {
+	log "$(basename "$1"): $2, renamed to .failed"
+	say "   $2: not installed.\n"
+	rm -rf "$STAGE"; sync
+	mv -f "$1" "$1.failed"
+	sleep 5
+}
+
+mkdir -p "$DIR" 2>/dev/null || exit 0
+newest= newest_date=
+for z in "$DIR"/*.zip "$DIR"/*.ZIP; do
+	[ -f "$z" ] || continue
+	d=$(zip_field "$z" date)
+	if [ -z "$(zip_field "$z" id)" ]; then
+		log "$(basename "$z"): no aArkOS build.txt in it, renamed to .failed"
+		mv -f "$z" "$z.failed"
+		continue
+	fi
+	if [ -z "$newest" ] || [ "$d" \> "$newest_date" ]; then
+		[ -n "$newest" ] && { log "$(basename "$newest"): older build, deleted"; rm -f "$newest"; }
+		newest=$z newest_date=$d
+	else
+		log "$(basename "$z"): older build, deleted"
+		rm -f "$z"
+	fi
+done
+[ -n "$newest" ] || exit 0
+z=$newest
+id=$(zip_field "$z" id)
+cur=$(tr -d '\r' < $B/build.txt 2>/dev/null | sed -n 's/^id=//p')
+if [ "$id" = "$cur" ]; then
+	log "$(basename "$z"): build $id is the one installed, deleted"
+	rm -f "$z"; sync
+	exit 0
+fi
+
+log "$(basename "$z"): build $id ($newest_date), installed $cur: staging"
+say '\033[2J\033[H\n   Installing the update, do not power off...\n'
+mountpoint -q $B && mount -o remount,rw $B
+rm -rf "$STAGE"
+# room on BOOT for the unpacked files (the old ones stay until the firmware
+# moves the new ones over them), with 16 MB to spare
+need=$(unzip -l "$z" 2>/dev/null | tail -n 1 | awk '{ print int($1 / 1048576) + 16 }')
+free=$(df -m $B | awk 'NR == 2 { print $4 }')
+if [ -z "$need" ] || [ "$need" -le 16 ]; then
+	failed "$z" "the zip cannot be read"; exit 1
+fi
+if [ "$free" -lt "$need" ]; then
+	failed "$z" "not enough room on BOOT ($free MB free, $need MB needed)"; exit 1
+fi
+mkdir -p "$STAGE"
+if ! unzip -q -o "$z" -d "$STAGE" 2>> /tmp/r36s-update.err; then
+	log "unzip: $(tail -n 1 /tmp/r36s-update.err)"
+	failed "$z" "the zip is damaged"; exit 1
+fi
+# every file of the build, as build.txt lists it
+if ! ( cd "$STAGE" && tr -d '\r' < build.txt | grep -E '^[0-9a-f]{64}  ' |
+	sha256sum -c -s ); then
+	failed "$z" "files in the zip do not match its build.txt"; exit 1
+fi
+: > "$STAGE/.ready"
+sync
+rm -f "$z"; sync
+log "build $id staged, restarting to install it"
+say '   Restarting to finish...\n'
+reboot

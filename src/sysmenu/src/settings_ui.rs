@@ -8,7 +8,7 @@
 //!   system/display    Brightness, Screen off after, Dim before screen off
 //!   system/sound      Volume, Menu sounds
 //!   system/system     Performance, Sleep after, Power key, Performance
-//!                     overlay, Date and time
+//!                     overlay, USB to a computer, Date and time
 //!   system/datetime   the five fields of the clock and "Set the clock"
 //!   system/tweaks     RAM top speed, CPU top speed, GPU top speed, CPU
 //!                     undervolt, Logic undervolt, Apply, Apply and test,
@@ -26,7 +26,7 @@
 use ui::pocket::page::{Art, Control, Info, Item, Layout};
 use ui::pocket::art::Icon;
 use ui::pocket::registry::{slot, Event, PageSpec, Provider, Reply, Request};
-use ui::settings::{self, PerfOverlay, PowerKey, Profile, Settings};
+use ui::settings::{self, PerfOverlay, PowerKey, Profile, Settings, UsbPc};
 use ui::status;
 
 use crate::clock;
@@ -41,6 +41,13 @@ const RA_USER_DIR: &str = "/root/.config/retroarch";
 const PROFILES: [Profile; 3] = [Profile::Powersave, Profile::Balanced, Profile::Performance];
 const PERF: [PerfOverlay; 3] = [PerfOverlay::Off, PerfOverlay::Compact, PerfOverlay::Full];
 const POWER_KEYS: [PowerKey; 2] = [PowerKey::Sleep, PowerKey::Menu];
+const USB_PC: [UsbPc; 4] = [UsbPc::Off, UsbPc::Files, UsbPc::Console, UsbPc::Both];
+
+/// The OTG port changes role by a switch (original and Soysauce boards: no
+/// ID pin), not by the cable (clone): see rootfs/usb-gadget
+fn usb_role_switch() -> bool {
+    std::fs::read_dir("/sys/class/usb_role").is_ok_and(|mut d| d.next().is_some())
+}
 
 /// The provider's name: its pages are "system/<page>"
 pub const NAME: &str = "system";
@@ -384,7 +391,7 @@ impl SystemSettings {
         match (page, id) {
             ("settings", "display") => "Brightness, Screen off after, Dim before screen off.",
             ("settings", "sound") => "Volume and the sounds of the menus.",
-            ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, Date and time.",
+            ("settings", "system") => "Performance, Sleep after, Power key, Performance overlay, USB, Date and time.",
             ("settings", "tweaks") => "Speeds and undervolt: tried after a restart, kept only if a test passes.",
             ("settings", "emulation") => "RetroArch's own settings: video, audio, input.",
             ("settings", "about") => "Version, kernel, games card, battery, memory, temperature.",
@@ -401,6 +408,15 @@ impl SystemSettings {
             ("system", "sleep_after") => "Sleeps when no button has been pressed for this long, also while the screen is off.",
             ("system", "power_key") => "What a short press of POWER does. Hold it for 1 s to open the power menu.",
             ("system", "perf_overlay") => "Over a game: CPU, GPU and memory speed, temperature, power. Compact is one line.",
+            ("system", "usb_pc") if v.usb_pc != UsbPc::Off && usb_role_switch() => {
+                "On this board USB adapters (Wi-Fi, gamepads, sticks) do not work while this is on."
+            }
+            ("system", "usb_pc") => match v.usb_pc {
+                UsbPc::Off => "With a cable to a computer: the games card (files) and a console (serial port).",
+                UsbPc::Files => "With a cable to a computer: the games card and the logs, as a phone shows its files.",
+                UsbPc::Console => "With a cable to a computer: a serial port with a login (root, no password).",
+                UsbPc::Both => "With a cable to a computer: the games card and the logs, and a console on a serial port.",
+            },
             ("system", "datetime") => "Set the clock by hand.",
             ("datetime", "set") => "Sets the clock to the date and time above.",
             ("datetime", _) => "LEFT and RIGHT change it; Set the clock to keep it.",
@@ -448,6 +464,14 @@ impl SystemSettings {
                     "perf_overlay",
                     "Performance overlay",
                     choice(vec!["Off".into(), "Compact".into(), "Full".into()], PERF.iter().position(|p| *p == v.perf_overlay).unwrap_or(0)),
+                ),
+                it(
+                    "usb_pc",
+                    "USB to a computer",
+                    choice(
+                        vec!["Off".into(), "Files".into(), "Console".into(), "Files + console".into()],
+                        USB_PC.iter().position(|m| *m == v.usb_pc).unwrap_or(0),
+                    ),
                 ),
                 it("datetime", "Date and time", Control::Open(Some(date_text(clock::now_local())))),
             ],
@@ -534,6 +558,7 @@ impl SystemSettings {
             ("system", "sleep_after", _) => store.update(|s| s.sleep_after = settings::SLEEP_MINUTES[index]),
             ("system", "power_key", _) => store.update(|s| s.power_key = POWER_KEYS[index]),
             ("system", "perf_overlay", _) => store.update(|s| s.perf_overlay = PERF[index]),
+            ("system", "usb_pc", _) => store.update(|s| s.usb_pc = USB_PC[index]),
             // config.txt values: kept on the page until "Apply and test"
             ("tweaks", t, _) => {
                 drop(store);

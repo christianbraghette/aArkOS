@@ -333,6 +333,7 @@
 		vcc6-supply = <&vccsys>;
 		vcc7-supply = <&vccsys>;
 		vcc8-supply = <&vccsys>;
+		vcc9-supply = <&usb_midu>;
 
 		/* Factory values */
 		regulators {
@@ -499,6 +500,17 @@
 				regulator-always-on;
 				regulator-boot-on;
 			};
+
+			/*
+			 * The OTG port's 5 V (the boost through the RK817's OTG
+			 * switch): dwc2's vbus-supply, on in host mode only, off
+			 * before a computer's 5 V arrive (dwc2.patch, 035). As
+			 * ROCKNIX's R3xS tree.
+			 */
+			otg_switch: OTG_SWITCH {
+				regulator-name = "otg_switch";
+				regulator-boot-on;
+			};
 		};
 
 		/*
@@ -530,6 +542,8 @@
 		 */
 		rk817_charger: charger {
 			compatible = "rk817,charger";
+			/* the OTG port: anything there keeps the input at 450 mA */
+			extcon = <&u2phy>;
 			min_input_voltage = <4500>;
 			max_input_current = <1500>;
 			max_chrg_current = <2000>;
@@ -597,7 +611,7 @@
 	status = "okay";
 };
 
-/* Arch R: USB host on the OTG controller */
+/* Arch R: USB host on the OTG controller, ROCKNIX: also as a device */
 &u2phy {
 	status = "okay";
 
@@ -611,6 +625,15 @@
 };
 
 &usb20_otg {
+	/*
+	 * No ID pin known on this board: the role is chosen, host by
+	 * default, device while USB to a computer is on
+	 * (rootfs/usb-gadget, /sys/class/usb_role). As ROCKNIX's R3xS
+	 * tree; NOT TESTED by aArkOS.
+	 */
+	usb-role-switch;
+	role-switch-default-mode = "host";
+	vbus-supply = <&otg_switch>;
 	status = "okay";
 };
 

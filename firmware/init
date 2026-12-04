@@ -1052,6 +1052,48 @@ board_menu() {
 }
 
 # --------------------------------------------------------------------------
+# System update staged by Alpine (rootfs/r36s-update, from an update zip in
+# EASYROMS:/updates): BOOT:/.update holds the new files laid out as on
+# BOOT, all of them checked against the build's SHA-256 list once .ready is
+# there. Here nothing on BOOT is in use: the files are moved into place,
+# build.txt last, then a restart, so the new firmware runs (and writes the
+# new LOADER, below). Power lost in the middle: what is left is moved at
+# the next start. A staging without .ready was cut short: removed (the zip
+# is still there, Alpine stages it again).
+UPDATE_DIR=$B/.update
+apply_update() {
+	local id f bad=0
+	[ -d $UPDATE_DIR ] || return 0
+	if [ ! -f $UPDATE_DIR/.ready ]; then
+		log "update: unfinished staging, removed"
+		rm -rf $UPDATE_DIR; sync
+		return 0
+	fi
+	id=$(sed -n 's/^id=//p' $UPDATE_DIR/build.txt 2>/dev/null | tr -d '\r')
+	log "update: installing build $id"
+	printf '\033[2J\033[H\n   Installing the update, do not power off...\n' | tty1
+	( cd $UPDATE_DIR && find . -type f ! -name .ready ! -name build.txt ) > /update.list
+	while read -r f; do
+		f=${f#./}
+		mkdir -p "$B/$(dirname "$f")"
+		mv -f "$UPDATE_DIR/$f" "$B/$f" || { log "update: cannot move $f"; bad=1; }
+	done < /update.list
+	if [ $bad = 1 ]; then
+		# kept: tried again at the next start
+		log "update: FAILED, build $id not complete"
+		printf '   FAILED: see logs/system.log.\n' | tty1
+		sync; sleep 5
+		return 0
+	fi
+	mv -f $UPDATE_DIR/build.txt $B/build.txt
+	rm -rf $UPDATE_DIR
+	sync
+	log "update: build $id installed, restarting"
+	printf '   Done, restarting.\n' | tty1
+	off reboot
+}
+
+# --------------------------------------------------------------------------
 # Loader update: BOOT:/LOADER (from the update zip) is the loader that sits
 # in front of BOOT on the same card, from sector 64 (TPL + miniloader,
 # U-Boot, BL31; build.sh stage_uboot). When it differs from the one there it
@@ -1259,7 +1301,9 @@ esac
 # Board: a candidate being tried (r36s.boardtry), else log it and, with
 # board=auto, recognise it
 mount_boot quiet
-# A new loader from the update zip (BOOT:/LOADER), before anything else
+# A system update staged by Alpine (BOOT:/.update), then a new loader from
+# the update (BOOT:/LOADER), before anything else
+apply_update
 loader_update
 if [ -n "$BOARD_TRY" ]; then
 	board_try
