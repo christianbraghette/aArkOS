@@ -1,0 +1,101 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: Wi-Fi on USB adapters (the R36S has none built in; the drivers and
+# their firmware are in the image, see build.sh EXTRA_PKGS).
+#
+#   wifi on | off             the setting wifi: every adapter up or down
+#   wifi add <iface>          udev: an adapter came (started if wifi is on)
+#   wifi remove <iface>       udev: an adapter went
+#   wifi <iface> CONNECTED    wpa_cli's action: the address over DHCP
+#   wifi <iface> DISCONNECTED
+#
+# One wpa_supplicant per adapter, all with the same file of networks,
+# /var/lib/r36s/wpa_supplicant.conf (ROOT partition: kept across updates,
+# cleared by "Wipe data"). r36s-sysmenu (Settings > Network) scans, adds and
+# forgets networks through its control socket in /run/wpa_supplicant and
+# has it save the file (update_config). wpa_cli follows each one and runs
+# this script on a connection: busybox udhcpc gets the address, the route
+# and /etc/resolv.conf (its default script).
+
+# udev and wpa_cli run it with little of an environment
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+CONF=/var/lib/r36s/wpa_supplicant.conf
+CTRL=/run/wpa_supplicant
+RUN=/run/r36s
+STATE=/var/lib/r36s/settings
+
+log() { /usr/libexec/r36s/log wifi "$*"; }
+
+# the setting, on unless "wifi=0" (as ui::settings)
+enabled() { [ "$(sed -n 's/^wifi=//p' "$STATE" 2>/dev/null | tail -n 1)" != 0 ]; }
+
+# the wireless interfaces there now
+ifaces() {
+	for d in /sys/class/net/*; do
+		[ -d "$d/wireless" ] || [ -d "$d/phy80211" ] && echo "${d##*/}"
+	done
+}
+
+kill_pid() {
+	[ -f "$1" ] && kill "$(cat "$1")" 2>/dev/null
+	rm -f "$1"
+}
+
+up() {
+	if [ ! -f "$CONF" ]; then
+		mkdir -p "${CONF%/*}"
+		printf 'ctrl_interface=%s\nupdate_config=1\n' "$CTRL" > "$CONF"
+	fi
+	mkdir -p "$RUN"
+	[ -f "$RUN/wpa-$1.pid" ] && kill -0 "$(cat "$RUN/wpa-$1.pid")" 2>/dev/null && return 0
+	ip link set "$1" up 2>/dev/null
+	if ! wpa_supplicant -B -s -i "$1" -c "$CONF" -D nl80211,wext \
+		-P "$RUN/wpa-$1.pid"; then
+		log "$1: wpa_supplicant did not start"
+		return 1
+	fi
+	wpa_cli -B -i "$1" -p "$CTRL" -a /usr/libexec/r36s/wifi \
+		-P "$RUN/wpa_cli-$1.pid" >/dev/null
+	log "$1: up ($(basename "$(readlink "/sys/class/net/$1/device/driver")"))"
+}
+
+down() {
+	kill_pid "$RUN/wpa_cli-$1.pid"
+	kill_pid "$RUN/udhcpc-$1.pid"
+	kill_pid "$RUN/wpa-$1.pid"
+	ip addr flush dev "$1" 2>/dev/null
+	ip link set "$1" down 2>/dev/null
+}
+
+case "$2" in
+CONNECTED)
+	log "$1: connected to $(wpa_cli -i "$1" -p "$CTRL" status | sed -n 's/^ssid=//p')"
+	kill_pid "$RUN/udhcpc-$1.pid"
+	udhcpc -b -S -i "$1" -p "$RUN/udhcpc-$1.pid" -x hostname:r36s >/dev/null 2>&1
+	exit 0 ;;
+DISCONNECTED)
+	log "$1: disconnected"
+	kill_pid "$RUN/udhcpc-$1.pid"
+	ip addr flush dev "$1" 2>/dev/null
+	exit 0 ;;
+esac
+
+case "$1" in
+on)
+	for i in $(ifaces); do up "$i"; done ;;
+off)
+	for i in $(ifaces); do down "$i"; done
+	log "off" ;;
+add)
+	[ -n "$2" ] || exit 1
+	log "$2: adapter plugged in"
+	enabled && up "$2" ;;
+remove)
+	[ -n "$2" ] || exit 1
+	log "$2: adapter removed"
+	down "$2" ;;
+*)
+	sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2
+	exit 1 ;;
+esac
+exit 0

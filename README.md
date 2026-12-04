@@ -35,9 +35,9 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   the game pauses while it is open.
 - **Settings**: display (brightness, screen off after, dim), sound (volume,
   menu sounds), system (performance profile, sleep after, power key,
-  performance overlay, USB to a computer, date and time), tweaks, emulation (RetroArch's
-  settings, reset them), about (version, kernel, card, battery, memory,
-  temperature).
+  performance overlay, USB to a computer, date and time, update), network (Wi-Fi), tweaks,
+  emulation (RetroArch's settings, reset them), about (version, kernel,
+  card, battery, memory, temperature).
 - **Performance**: CPU up to 1512 MHz (the RK3326's rated maximum), GPU up
   to 600 MHz, memory up to 786 MHz, each with the voltage it needs on a
   shared logic rail; three profiles (Powersave, Balanced, Performance) and a
@@ -65,6 +65,11 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   serial port (a login as root). On the clone board the cable decides
   between host and device; on the original and Soysauce boards USB
   adapters do not work while it is on. See [USB to a computer](#usb-to-a-computer).
+- **Wi-Fi** (Settings > Network) on a USB adapter in the OTG port (the
+  R36S has none built in; drivers and firmware for the common Realtek,
+  MediaTek and Atheros adapters are in the image): the networks around, a
+  password typed on the on-screen keyboard the first time, saved networks
+  joined by themselves, forget one to type its password again.
 - **zram** compressed swap (512 MB, lzo-rle) for the 1 GB of RAM.
 - **Logs** readable from a PC: `BOOT:/logs/boot.log` is a single timeline
   of the boot, from U-Boot to Home and the games; a kernel panic or oops
@@ -76,8 +81,8 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 Mockups of the Pocket UI (`tools/make-ui-mockups.py`): every screen is
 drawn in 320x240 pixel art with the system's own font, icons and colours,
 and shown at 2x on the 640x480 panel. They are the design the UI kit
-follows; a few things in them (Network, colour and font settings,
-favourites) are not built yet.
+follows; a few things in them (colour and font settings, favourites)
+are not built yet.
 
 <table>
   <tr>
@@ -169,7 +174,8 @@ sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
    and restarts; the firmware then moves the new files into place, with
    nothing in use. A zip of the build already installed is just deleted;
    one that cannot be used is renamed `.zip.failed` (the reason is in
-   `logs/boot.log`). Or copy the content of the zip onto the BOOT
+   `logs/boot.log`). Settings > System > Update shows the build installed
+   and the one in `updates`, and restarts to install it. Or copy the content of the zip onto the BOOT
    partition, replacing the files. Either way your `config.txt`, boot
    entries, panel choice and logs are kept.
 

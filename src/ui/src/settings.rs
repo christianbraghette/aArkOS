@@ -86,6 +86,8 @@ pub struct Settings {
     /// the blips of the buttons in the menus (ui::pocket::sound)
     pub menu_sounds: bool,
     pub usb_pc: UsbPc,
+    /// Wi-Fi on USB adapters (rootfs/wifi)
+    pub wifi: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +103,7 @@ impl Default for Settings {
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
             usb_pc: if usb_role_switch_board() { UsbPc::Off } else { UsbPc::Files },
+            wifi: true,
         }
     }
 }
@@ -170,6 +173,7 @@ impl Settings {
                 "perf_overlay" => s.perf_overlay = PerfOverlay::from_name(v).unwrap_or(s.perf_overlay),
                 "menu_sounds" => s.menu_sounds = num().map_or(s.menu_sounds, |n| n != 0),
                 "usb_pc" => s.usb_pc = UsbPc::from_name(v).unwrap_or(s.usb_pc),
+                "wifi" => s.wifi = num().map_or(s.wifi, |n| n != 0),
                 _ => {}
             }
         }
@@ -178,7 +182,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nusb_pc={}\n",
+            "volume={}\nbrightness={}\nprofile={}\nscreen_off={}\ndim={}\nsleep_after={}\npower_key={}\nperf_overlay={}\nmenu_sounds={}\nusb_pc={}\nwifi={}\n",
             self.volume,
             self.brightness,
             self.profile.name(),
@@ -188,7 +192,8 @@ impl Settings {
             self.power_key.name(),
             self.perf_overlay.name(),
             self.menu_sounds as u8,
-            self.usb_pc.name()
+            self.usb_pc.name(),
+            self.wifi as u8
         )
     }
 
@@ -280,6 +285,9 @@ impl Store {
         if new.usb_pc != old.usb_pc {
             self.applier.send(Apply::UsbPc(new.usb_pc));
         }
+        if new.wifi != old.wifi {
+            self.applier.send(Apply::Wifi(new.wifi));
+        }
         if let Err(e) = new.save_to(&self.path) {
             crate::log::log("settings", &format!("cannot save {}: {e}", self.path.display()));
         }
@@ -316,6 +324,7 @@ pub enum Apply {
     /// backlight on (true) or off: screen off after N minutes
     Backlight(bool),
     UsbPc(UsbPc),
+    Wifi(bool),
 }
 
 /// Applies changes on its own thread, latest value first: holding a slider
@@ -365,6 +374,7 @@ pub fn apply(a: Apply) {
         Apply::Profile(p) => profile(p),
         Apply::Backlight(on) => backlight_power(on),
         Apply::UsbPc(m) => usb_pc(m),
+        Apply::Wifi(on) => wifi(on),
     };
     if let Err(e) = r {
         crate::log::log("settings", &format!("cannot apply {a:?}: {e}"));
@@ -425,6 +435,20 @@ fn usb_pc(m: UsbPc) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other("usb-gadget failed"))
+    }
+}
+
+/// Every Wi-Fi adapter up or down (as r36s-settings)
+fn wifi(on: bool) -> io::Result<()> {
+    let st = Command::new("/usr/libexec/r36s/wifi")
+        .arg(if on { "on" } else { "off" })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("wifi failed"))
     }
 }
 
@@ -516,6 +540,7 @@ mod tests {
             perf_overlay: PerfOverlay::Full,
             menu_sounds: false,
             usb_pc: UsbPc::Both,
+            wifi: false,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }

@@ -11,6 +11,7 @@
 //!             change a choice, a level or a switch
 //!   Grid      tiles in columns: the d-pad moves in two directions
 //!   Dialog    a row of tiles in a box over the screen below
+//!   Keyboard  keys in rows (super::keyboard): the d-pad moves, wrapping
 //!
 //! A selects ([`Outcome::Activate`], or flips a switch / steps a choice:
 //! [`Outcome::Changed`]); B goes back. Other buttons are handed to the
@@ -123,6 +124,9 @@ pub enum Layout {
     List { info_h: i32 },
     Grid { cols: usize },
     Dialog,
+    /// the keys of [`super::keyboard`] under a text field (the screen's
+    /// [`Screen::draw_info`])
+    Keyboard,
 }
 
 /// What the information panel shows for the selected item
@@ -324,6 +328,10 @@ pub fn navigate(page: &mut Page, cur: &mut Cursor, key: Key) -> Outcome {
         (Key::Down, Layout::List { .. }) => step(cur, n, 1, true),
         (Key::L1, Layout::List { .. }) => step(cur, n, -(list_rows_of(&layout) as i32), false),
         (Key::R1, Layout::List { .. }) => step(cur, n, list_rows_of(&layout) as i32, false),
+        (Key::Up, Layout::Keyboard) => cur.sel = super::keyboard::key_move(cur.sel, 1, 0),
+        (Key::Down, Layout::Keyboard) => cur.sel = super::keyboard::key_move(cur.sel, -1, 0),
+        (Key::Left, Layout::Keyboard) => cur.sel = super::keyboard::key_move(cur.sel, 0, -1),
+        (Key::Right, Layout::Keyboard) => cur.sel = super::keyboard::key_move(cur.sel, 0, 1),
         (Key::Left, Layout::Grid { .. }) => step(cur, n, -1, false),
         (Key::Right, Layout::Grid { .. }) => step(cur, n, 1, false),
         (Key::Up, Layout::Grid { cols }) => {
@@ -428,6 +436,9 @@ pub enum Response<A> {
     Push(Box<dyn Screen<A>>),
     /// close this screen
     Pop,
+    /// close this screen, then this answer as the one below's (a keyboard
+    /// hands its text over)
+    PopThen(Box<Response<A>>),
     /// a message at the bottom (GOLD good news, SUNSET an error) until the
     /// next button
     Toast(String, u32),
@@ -475,6 +486,9 @@ pub trait Screen<A> {
     fn tick(&mut self) -> bool {
         false
     }
+
+    /// Shown again: the screen over it closed (its items may be stale)
+    fn shown(&mut self) {}
 }
 
 /// One open screen, for remembering where we are
@@ -592,44 +606,60 @@ impl<A> Ui<A> {
         };
         let mut redraw = had_toast || moved;
         let mut app = None;
+        self.respond(r, &mut sound, &mut redraw, &mut app);
+        if let Some(s) = sound {
+            self.sounds.play(s);
+        }
+        (redraw, app)
+    }
+
+    /// Do what the top screen answered
+    fn respond(&mut self, r: Response<A>, sound: &mut Option<Sound>, redraw: &mut bool, app: &mut Option<A>) {
         match r {
             Response::None => {}
-            Response::Redraw => redraw = true,
+            Response::Redraw => *redraw = true,
             Response::Push(s) => {
                 self.push(s);
-                sound = Some(Sound::Select);
-                redraw = true;
+                *sound = Some(Sound::Select);
+                *redraw = true;
             }
             Response::Pop => {
-                sound = Some(Sound::Back);
+                *sound = Some(Sound::Back);
                 if self.pop() {
-                    redraw = true;
+                    self.top().shown();
+                    *redraw = true;
+                } else {
+                    self.left = true;
+                }
+            }
+            Response::PopThen(then) => {
+                *sound = Some(Sound::Select);
+                if self.pop() {
+                    self.top().shown();
+                    *redraw = true;
+                    self.respond(*then, sound, redraw, app);
                 } else {
                     self.left = true;
                 }
             }
             Response::Toast(m, c) => {
                 if c == SUNSET {
-                    sound = Some(Sound::Error);
+                    *sound = Some(Sound::Error);
                 }
                 self.toast = Some((m, c));
-                redraw = true;
+                *redraw = true;
             }
             Response::Select(i) => {
                 self.select(i, false);
-                sound = Some(Sound::Move);
-                redraw = true;
+                *sound = Some(Sound::Move);
+                *redraw = true;
             }
             // the program plays its own (Launch) if it wants one
             Response::App(a) => {
-                sound = None;
-                app = Some(a);
+                *sound = None;
+                *app = Some(a);
             }
         }
-        if let Some(s) = sound {
-            self.sounds.play(s);
-        }
-        (redraw, app)
     }
 
     pub fn toast(&mut self, msg: &str, col: u32) {
@@ -671,6 +701,10 @@ pub fn draw_page<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, st: &St
         Layout::List { info_h } => list(c, s, cur, info_h),
         Layout::Grid { cols } => grid(c, s, cur, cols),
         Layout::Dialog => dialog(c, s, cur),
+        Layout::Keyboard => {
+            info_panel(c, s, cur, super::keyboard::KEYS_TOP - 17 - 6, false);
+            super::keyboard::draw_keys(c, s.page(), cur.sel);
+        }
     }
     if full {
         parts::hints(c, &s.page().hints);
@@ -820,7 +854,15 @@ fn grid<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, cols: usize) {
     info_panel(c, s, cur, 84, false);
     let p = s.page();
     let (gap, vgap, th) = (5, 6, 51);
-    let tw = (W - 16 - gap * (cols as i32 - 1)) / cols as i32;
+    // more rows than shown: a scroll bar at the right says so
+    let rows = p.items.len().div_ceil(cols.max(1));
+    let bar = rows > GRID_ROWS;
+    let right = if bar { 10 } else { 0 };
+    let tw = (W - 16 - right - gap * (cols as i32 - 1)) / cols as i32;
+    if bar {
+        let h = GRID_ROWS as i32 * th + (GRID_ROWS as i32 - 1) * vgap;
+        parts::vscroll(c, W - 13, GRID_TOP, h, cur.top, GRID_ROWS, rows);
+    }
     for (k, it) in p.items.iter().enumerate().skip(cur.top * cols).take(GRID_ROWS * cols) {
         let r = (k / cols - cur.top) as i32;
         let tx = 8 + (k % cols) as i32 * (tw + gap);

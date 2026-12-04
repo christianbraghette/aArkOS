@@ -188,7 +188,7 @@ pub fn now_secs() -> i64 {
 
 /// The Settings screen of the registry's slot
 pub fn settings_screen(reg: &Rc<RefCell<Registry>>) -> Box<dyn Screen<Act>> {
-    let mut s = SlotScreen::new(reg.clone(), slot::SETTINGS, "Settings", Layout::Grid { cols: 3 });
+    let mut s = SlotScreen::new(reg.clone(), slot::SETTINGS, "Settings", Layout::Grid { cols: 4 });
     <SlotScreen as Screen<Act>>::page_mut(&mut s).hints[0].label = "Close".into();
     Box::new(s)
 }

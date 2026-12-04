@@ -12,12 +12,14 @@
 //! - [`page`]: pages of items and controls, the buttons on them, the
 //!   stack of screens ([`page::Ui`]);
 //! - [`sound`]: the blips of the buttons, played by [`page::Ui`];
+//! - [`keyboard`]: the on-screen keyboard, a page of keys;
 //! - [`registry`]: slots filled by providers (the built-in parts, plugins).
 //!
 //! Power: nothing moves by itself; a screen is drawn when a button changed
 //! something (and the clock once a minute).
 
 pub mod art;
+pub mod keyboard;
 pub mod look;
 pub mod page;
 pub mod paint;
