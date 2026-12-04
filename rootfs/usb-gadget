@@ -1,0 +1,204 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: the R36S as a USB device of a computer, on the OTG port (the
+# setting usb_pc, r36s-settings):
+#
+#   usb-gadget off       no gadget: the port is a USB host only
+#   usb-gadget files     MTP: the games card (/roms) and the logs, as a
+#                        phone shows its storage (umtprd)
+#   usb-gadget console   a serial port (ACM) with a login on it (ttyGS0)
+#   usb-gadget both      files and console, one composite device
+#   usb-gadget           print the mode in effect
+#
+# One configfs gadget, "aarkos", on the dwc2 controller (its UDC). How the
+# port becomes a device depends on the board (kernel/dts):
+#   clone              the ID pin decides: a cable to a computer makes it a
+#                      device, an OTG adapter a host. Bound or not, the
+#                      gadget does not stop host mode; unbound, a computer
+#                      sees nothing (dwc2.patch 038).
+#   original, Soysauce no ID pin: a role switch (/sys/class/usb_role), host
+#                      by default; device while the gadget is on, so USB
+#                      devices (dongles, gamepads) do not work then.
+# dwc2 switches the port's 5 V with the role (vbus-supply).
+#
+# Kernel side: libcomposite, u_serial (Alpine), usb_f_fs and usb_f_acm
+# (kernel/modules/usb-gadget), dwc2 (kernel/modules/dwc2.patch).
+# The setting is applied at boot by the r36s-usb service, and on each change
+# by r36s-sysmenu (ui::settings) or r36s-settings.
+
+G=/sys/kernel/config/usb_gadget/aarkos
+FFS=/dev/ffs-mtp
+RUN=/run/r36s
+UMTPRD_PID=$RUN/umtprd.pid
+CONSOLE_PID=$RUN/usb-console.pid
+
+log() { /usr/libexec/r36s/log usb "$*"; }
+die() { echo "usb-gadget: $*" >&2; log "$*"; exit 1; }
+
+udc() { ls /sys/class/udc 2>/dev/null | head -n 1; }
+
+# The mode in effect, from what is in the gadget
+current() {
+	[ -n "$(cat $G/UDC 2>/dev/null)" ] || { echo off; return; }
+	f=; c=
+	[ -e $G/configs/c.1/ffs.mtp ] && f=1
+	[ -e $G/configs/c.1/acm.usb0 ] && c=1
+	case "$f$c" in
+	11) echo both ;;
+	1) [ -n "$f" ] && echo files || echo console ;;
+	*) echo off ;;
+	esac
+}
+
+# A computer on the port: the gadget sees its 5 V (any state but "not
+# attached"; read while the gadget is still bound)
+computer() {
+	for s in /sys/class/udc/*/state; do
+		[ -r "$s" ] || continue
+		case "$(cat "$s")" in
+		""|"not attached") ;;
+		*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# Host or device, on the boards with a role switch (none on the clone)
+set_role() {
+	for r in /sys/class/usb_role/*/role; do
+		[ -w "$r" ] && echo "$1" > "$r"
+	done
+}
+
+stop_pid() {
+	[ -f "$1" ] || return 0
+	start-stop-daemon -K -q -p "$1" 2>/dev/null
+	rm -f "$1"
+}
+
+# Everything down, in reverse order
+teardown() {
+	[ -n "$(cat $G/UDC 2>/dev/null)" ] && echo "" > $G/UDC
+	stop_pid $CONSOLE_PID
+	# the login it started (only this getty: ttyS5 has its own)
+	pkill -f 'getty -L 115200 ttyGS0' 2>/dev/null
+	# umtprd holds ep0: it goes before the umount
+	stop_pid $UMTPRD_PID
+	i=0
+	while mountpoint -q $FFS && ! umount $FFS 2>/dev/null && [ $i -lt 20 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	[ -d $G ] || return 0
+	rm -f $G/configs/c.1/ffs.mtp $G/configs/c.1/acm.usb0
+	rmdir $G/configs/c.1/strings/0x409 $G/configs/c.1 \
+		$G/functions/ffs.mtp $G/functions/acm.usb0 \
+		$G/strings/0x409 $G 2>/dev/null
+	return 0
+}
+
+# A stable serial number: the SoC's, as U-Boot puts it in the device tree
+serial() {
+	s=$(tr -d '\0' < /proc/device-tree/serial-number 2>/dev/null)
+	echo "${s:-0000000000000000}"
+}
+
+setup() {
+	files=$1 console=$2
+	modprobe -q libcomposite || die "no libcomposite"
+	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+	mkdir -p $G || die "no configfs gadget support"
+	# Linux Foundation "Multifunction Composite Gadget"
+	echo 0x1d6b > $G/idVendor
+	echo 0x0104 > $G/idProduct
+	echo 0x0100 > $G/bcdDevice
+	echo 0x0200 > $G/bcdUSB
+	if [ -n "$console" ]; then
+		# Interface Association Descriptors (ACM has two interfaces):
+		# Windows then loads its own serial driver
+		echo 0xef > $G/bDeviceClass
+		echo 0x02 > $G/bDeviceSubClass
+		echo 0x01 > $G/bDeviceProtocol
+	fi
+	mkdir -p $G/strings/0x409
+	echo aArkOS > $G/strings/0x409/manufacturer
+	# "Game Console R36S": a zero length product makes Windows refuse the
+	# device (ROCKNIX)
+	m=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
+	echo "${m:-R36S}" > $G/strings/0x409/product
+	serial > $G/strings/0x409/serialnumber
+	mkdir -p $G/configs/c.1/strings/0x409
+	echo aArkOS > $G/configs/c.1/strings/0x409/configuration
+	# Self powered (its battery): it asks the computer for next to nothing
+	echo 0xc0 > $G/configs/c.1/bmAttributes
+	echo 2 > $G/configs/c.1/MaxPower
+
+	if [ -n "$console" ]; then
+		mkdir $G/functions/acm.usb0 || die "no ACM function (usb_f_acm)"
+		ln -s $G/functions/acm.usb0 $G/configs/c.1/
+	fi
+	if [ -n "$files" ]; then
+		mkdir $G/functions/ffs.mtp || die "no FunctionFS (usb_f_fs)"
+		ln -s $G/functions/ffs.mtp $G/configs/c.1/
+		mkdir -p $FFS
+		mount -t functionfs mtp $FFS || die "cannot mount FunctionFS"
+		start-stop-daemon -S -b -m -p $UMTPRD_PID -x "$(command -v umtprd)" ||
+			die "umtprd did not start"
+		# umtprd writes its descriptors to ep0, then the endpoints show
+		# up: the gadget cannot be bound before
+		i=0
+		while [ ! -e $FFS/ep1 ] && [ $i -lt 50 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+		[ -e $FFS/ep1 ] || die "umtprd did not set up MTP"
+	fi
+
+	set_role device
+	i=0
+	while [ -z "$(udc)" ] && [ $i -lt 20 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	u=$(udc)
+	[ -n "$u" ] || die "no USB device controller (dwc2)"
+	echo "$u" > $G/UDC || die "cannot bind the gadget to $u"
+
+	if [ -n "$console" ]; then
+		start-stop-daemon -S -b -m -p $CONSOLE_PID -x /usr/libexec/r36s/usb-console
+	fi
+}
+
+mode=$1
+case "$mode" in
+"") current; exit 0 ;;
+off) files= console= ;;
+files) files=1 console= ;;
+console) files= console=1 ;;
+both) files=1 console=1 ;;
+*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+esac
+
+mkdir -p $RUN
+[ "$(current)" = "$mode" ] && exit 0
+plugged=; computer && plugged=1
+
+# Back to host. Host mode turns the port's 5 V on: not against a
+# computer's, the role then stays device until the next start (the
+# default is host).
+to_host() {
+	if [ -n "$plugged" ] && [ -n "$(ls /sys/class/usb_role 2>/dev/null)" ]; then
+		log "the port stays a device until the next start (a computer is on it)"
+		return 0
+	fi
+	set_role host
+}
+
+teardown
+if [ "$mode" = off ]; then
+	to_host
+else
+	# a failed setup leaves nothing half done
+	( setup "$files" "$console" ) || { teardown; to_host; exit 1; }
+fi
+log "USB to a computer: $mode"

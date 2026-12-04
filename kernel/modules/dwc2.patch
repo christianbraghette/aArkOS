@@ -1,0 +1,235 @@
+dwc2 (CONFIG_USB_DWC2) for the R36S's OTG port as host and as a USB device
+(the gadget: files and console to a computer, rootfs/usb-gadget). ROCKNIX's
+RK3326 dwc2 patches (projects/ROCKNIX/devices/RK3326/patches/linux), tested
+there on an R36S clone in host and device mode (ROCKNIX PR #3455), rebased on
+the kernel aArkOS builds against; paths relative to drivers/usb/dwc2:
+
+003  gadget: fix a NULL pointer dereference restoring the device registers
+     (resume from suspend in device mode)
+004  skip the PM save/restore callbacks after a core reset timed out
+010  track the vbus-supply enable state: with role switching the init/exit
+     calls do not always pair up (original and Soysauce boards)
+035  release vbus-supply when a role switch leaves host mode: the port's 5 V
+     go off before the computer's arrive (original and Soysauce boards)
+038  after an ID pin change, enable the D+ pull-up only once a gadget is
+     bound: with USB to a computer off, the computer sees nothing (clone)
+
+SPDX-License-Identifier: GPL-2.0-only
+
+diff -ruN dwc2.orig/core.c dwc2/core.c
+--- a/core.c
++++ b/core.c
+@@ -434,6 +434,7 @@
+ 					      GRSTCTL_CSFTRST, 10000)) {
+ 			dev_warn(hsotg->dev, "%s: HANG! Soft Reset timeout GRSTCTL_CSFTRST\n",
+ 				 __func__);
++			hsotg->core_reset_failed = 1;
+ 			return -EBUSY;
+ 		}
+ 	} else {
+@@ -441,6 +442,7 @@
+ 					    GRSTCTL_CSFTRST_DONE, 10000)) {
+ 			dev_warn(hsotg->dev, "%s: HANG! Soft Reset timeout GRSTCTL_CSFTRST_DONE\n",
+ 				 __func__);
++			hsotg->core_reset_failed = 1;
+ 			return -EBUSY;
+ 		}
+ 		greset = dwc2_readl(hsotg, GRSTCTL);
+@@ -469,12 +471,15 @@
+ 	if (dwc2_hsotg_wait_bit_set(hsotg, GRSTCTL, GRSTCTL_AHBIDLE, 10000)) {
+ 		dev_warn(hsotg->dev, "%s: HANG! AHB Idle timeout GRSTCTL GRSTCTL_AHBIDLE\n",
+ 			 __func__);
++		hsotg->core_reset_failed = 1;
+ 		return -EBUSY;
+ 	}
+ 
+ 	if (wait_for_host_mode && !skip_wait)
+ 		dwc2_wait_for_mode(hsotg, true);
+ 
++	hsotg->core_reset_failed = 0;
++
+ 	return 0;
+ }
+ 
+diff -ruN dwc2.orig/core.h dwc2/core.h
+--- a/core.h
++++ b/core.h
+@@ -876,6 +876,7 @@
+  * @reset_phy_on_wake:	Quirk saying that we should assert PHY reset on a
+  *			remote wakeup.
+  * @phy_off_for_suspend: Status of whether we turned the PHY off at suspend.
++ * @core_reset_failed:	Set when the last core soft reset timed out.
+  * @need_phy_for_wake:	Quirk saying that we should keep the PHY on at
+  *			suspend if we need USB to wake us up.
+  * @frame_number:       Frame number read from the core. For both device
+@@ -1074,6 +1075,7 @@
+ 	unsigned int reset_phy_on_wake:1;
+ 	unsigned int need_phy_for_wake:1;
+ 	unsigned int phy_off_for_suspend:1;
++	unsigned int core_reset_failed:1;
+ 	u16 frame_number;
+ 
+ 	struct phy *phy;
+@@ -1081,6 +1083,7 @@
+ 	struct dwc2_hsotg_plat *plat;
+ 	struct regulator_bulk_data supplies[DWC2_NUM_SUPPLIES];
+ 	struct regulator *vbus_supply;
++	bool vbus_supply_enabled;
+ 	struct regulator *usb33d;
+ 
+ 	spinlock_t lock;
+@@ -1504,6 +1507,7 @@
+ int dwc2_hcd_get_future_frame_number(struct dwc2_hsotg *hsotg, int us);
+ void dwc2_hcd_connect(struct dwc2_hsotg *hsotg);
+ void dwc2_hcd_disconnect(struct dwc2_hsotg *hsotg, bool force);
++void dwc2_hcd_vbus_supply_exit(struct dwc2_hsotg *hsotg);
+ void dwc2_hcd_start(struct dwc2_hsotg *hsotg);
+ int dwc2_core_init(struct dwc2_hsotg *hsotg, bool initial_setup);
+ int dwc2_port_suspend(struct dwc2_hsotg *hsotg, u16 windex);
+@@ -1531,6 +1535,7 @@
+ { return 0; }
+ static inline void dwc2_hcd_connect(struct dwc2_hsotg *hsotg) {}
+ static inline void dwc2_hcd_disconnect(struct dwc2_hsotg *hsotg, bool force) {}
++static inline void dwc2_hcd_vbus_supply_exit(struct dwc2_hsotg *hsotg) {}
+ static inline void dwc2_hcd_start(struct dwc2_hsotg *hsotg) {}
+ static inline void dwc2_hcd_remove(struct dwc2_hsotg *hsotg) {}
+ static inline int dwc2_core_init(struct dwc2_hsotg *hsotg, bool initial_setup)
+diff -ruN dwc2.orig/drd.c dwc2/drd.c
+--- a/drd.c
++++ b/drd.c
+@@ -88,6 +88,7 @@
+ 	struct dwc2_hsotg *hsotg = usb_role_switch_get_drvdata(sw);
+ 	unsigned long flags;
+ 	int already = 0;
++	bool was_host;
+ 
+ 	/* Skip session not in line with dr_mode */
+ 	if ((role == USB_ROLE_DEVICE && hsotg->dr_mode == USB_DR_MODE_HOST) ||
+@@ -119,6 +120,8 @@
+ 
+ 	spin_lock_irqsave(&hsotg->lock, flags);
+ 
++	was_host = dwc2_is_host_mode(hsotg);
++
+ 	if (role == USB_ROLE_NONE) {
+ 		/* default operation mode when usb role is USB_ROLE_NONE */
+ 		if (hsotg->role_sw_default_mode == USB_DR_MODE_HOST)
+@@ -160,6 +163,9 @@
+ 		/* This will raise a Connector ID Status Change Interrupt */
+ 		dwc2_force_mode(hsotg, role == USB_ROLE_HOST);
+ 
++	if (was_host && role != USB_ROLE_HOST)
++		dwc2_hcd_vbus_supply_exit(hsotg);
++
+ 	if (!hsotg->ll_hw_enabled && hsotg->clk)
+ 		clk_disable_unprepare(hsotg->clk);
+ 
+diff -ruN dwc2.orig/gadget.c dwc2/gadget.c
+--- a/gadget.c
++++ b/gadget.c
+@@ -5261,7 +5261,7 @@
+ 		 * as result BNA interrupt asserted on hibernation exit
+ 		 * by restoring from saved area.
+ 		 */
+-		if (using_desc_dma(hsotg) &&
++		if (using_desc_dma(hsotg) && hsotg->eps_in[i] &&
+ 		    (dr->diepctl[i] & DXEPCTL_EPENA))
+ 			dr->diepdma[i] = hsotg->eps_in[i]->desc_list_dma;
+ 		dwc2_writel(hsotg, dr->dtxfsiz[i], DPTXFSIZN(i));
+@@ -5273,7 +5273,7 @@
+ 		 * as result BNA interrupt asserted on hibernation exit
+ 		 * by restoring from saved area.
+ 		 */
+-		if (using_desc_dma(hsotg) &&
++		if (using_desc_dma(hsotg) && hsotg->eps_out[i] &&
+ 		    (dr->doepctl[i] & DXEPCTL_EPENA))
+ 			dr->doepdma[i] = hsotg->eps_out[i]->desc_list_dma;
+ 		dwc2_writel(hsotg, dr->doepdma[i], DOEPDMA(i));
+diff -ruN dwc2.orig/hcd.c dwc2/hcd.c
+--- a/hcd.c
++++ b/hcd.c
+@@ -133,18 +133,39 @@
+ 
+ static int dwc2_vbus_supply_init(struct dwc2_hsotg *hsotg)
+ {
+-	if (hsotg->vbus_supply)
+-		return regulator_enable(hsotg->vbus_supply);
++	int ret;
+ 
+-	return 0;
++	/*
++	 * Track the regulator state ourselves: with usb role switch based
++	 * role changes the init/exit calls do not always pair up.
++	 */
++	if (!hsotg->vbus_supply || hsotg->vbus_supply_enabled)
++		return 0;
++
++	ret = regulator_enable(hsotg->vbus_supply);
++	if (!ret)
++		hsotg->vbus_supply_enabled = true;
++
++	return ret;
+ }
+ 
+ static int dwc2_vbus_supply_exit(struct dwc2_hsotg *hsotg)
+ {
+-	if (hsotg->vbus_supply)
+-		return regulator_disable(hsotg->vbus_supply);
++	int ret;
+ 
+-	return 0;
++	if (!hsotg->vbus_supply || !hsotg->vbus_supply_enabled)
++		return 0;
++
++	ret = regulator_disable(hsotg->vbus_supply);
++	if (!ret)
++		hsotg->vbus_supply_enabled = false;
++
++	return ret;
++}
++
++void dwc2_hcd_vbus_supply_exit(struct dwc2_hsotg *hsotg)
++{
++	dwc2_vbus_supply_exit(hsotg);
+ }
+ 
+ /**
+@@ -3194,9 +3215,12 @@
+ 		spin_lock_irqsave(&hsotg->lock, flags);
+ 		dwc2_hsotg_core_init_disconnected(hsotg, false);
+ 		spin_unlock_irqrestore(&hsotg->lock, flags);
+-		/* Enable ACG feature in device mode,if supported */
+-		dwc2_enable_acg(hsotg);
+-		dwc2_hsotg_core_connect(hsotg);
++		/* Connect only once a gadget driver asked for it, as on VBUS */
++		if (hsotg->enabled) {
++			/* Enable ACG feature in device mode,if supported */
++			dwc2_enable_acg(hsotg);
++			dwc2_hsotg_core_connect(hsotg);
++		}
+ 	} else {
+ host:
+ 		/* A-Device connector (Host Mode) */
+diff -ruN dwc2.orig/platform.c dwc2/platform.c
+--- a/platform.c
++++ b/platform.c
+@@ -655,6 +655,9 @@
+ 	if (!dwc2->ll_hw_enabled)
+ 		return 0;
+ 
++	if (dwc2->core_reset_failed)
++		return 0;
++
+ 	is_device_mode = dwc2_is_device_mode(dwc2);
+ 	if (is_device_mode)
+ 		dwc2_hsotg_suspend(dwc2);
+@@ -735,6 +738,9 @@
+ 	if (!dwc2->ll_hw_enabled)
+ 		return 0;
+ 
++	if (dwc2->core_reset_failed)
++		return 0;
++
+ 	if (dwc2->phy_off_for_suspend && dwc2->ll_hw_enabled) {
+ 		ret = __dwc2_lowlevel_hw_enable(dwc2);
+ 		if (ret)

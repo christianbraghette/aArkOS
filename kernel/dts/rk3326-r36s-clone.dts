@@ -69,7 +69,11 @@
 		};
 	};
 
-	/* USB host VBUS, gpio3 PA4 */
+	/*
+	 * OTG port VBUS, gpio3 PA4: switched by dwc2 (its vbus-supply), on
+	 * only in host mode. Always on, a computer's 5 V met ours and reached
+	 * the RK817's charger input (ROCKNIX PR #3455).
+	 */
 	vcc_host: regulator-vcc-host {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc_host";
@@ -79,8 +83,6 @@
 		enable-active-high;
 		pinctrl-names = "default";
 		pinctrl-0 = <&vcc5_usb>;
-		regulator-always-on;
-		regulator-boot-on;
 		vin-supply = <&usb_midu>;
 	};
 
@@ -712,8 +714,14 @@
 /* No eMMC on this board: &emmc stays disabled (default in px30.dtsi). */
 
 /*
- * The single USB port is the dwc2 OTG controller, run in host mode as in
- * the factory tree; VBUS comes from vcc_host (gpio3 PA4, always on).
+ * The single USB port is the dwc2 OTG controller. The board has a working
+ * ID pin: dwc2 follows it (dr_mode "otg" from px30.dtsi, no role switch),
+ * host with an OTG adapter, device with a cable to a computer, as the
+ * vendor kernel does; the PHY's OTG port gives it ID and VBUS. vcc_host
+ * (the port's 5 V) is on in host mode only. With USB to a computer off
+ * (rootfs/usb-gadget), no gadget is bound and the computer sees nothing
+ * (dwc2.patch, 038). As ROCKNIX's EE clone tree, tested there on an R36S
+ * clone (PR #3455).
  */
 &u2phy {
 	status = "okay";
@@ -728,7 +736,7 @@
 };
 
 &usb20_otg {
-	dr_mode = "host";
+	vbus-supply = <&vcc_host>;
 	status = "okay";
 };
 

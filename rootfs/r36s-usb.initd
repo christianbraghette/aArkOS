@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R36S: USB to a computer (the setting usb_pc) as it was saved: files (MTP),
+# console, both or off (rootfs/usb-gadget). Changes while the system runs
+# go through r36s-sysmenu or r36s-settings. No stop: going back to host at
+# shutdown would turn the port's 5 V on against a computer's.
+description="R36S: USB to a computer (files and console)"
+
+depend() {
+	after udev-settle modules localmount
+}
+
+start() {
+	local m
+	m=$(/usr/bin/r36s-settings get usb_pc)
+	ebegin "USB to a computer: $m"
+	/usr/libexec/r36s/usb-gadget "$m"
+	eend $?
+}

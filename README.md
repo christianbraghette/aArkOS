@@ -35,7 +35,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   the game pauses while it is open.
 - **Settings**: display (brightness, screen off after, dim), sound (volume,
   menu sounds), system (performance profile, sleep after, power key,
-  performance overlay, date and time), tweaks, emulation (RetroArch's
+  performance overlay, USB to a computer, date and time), tweaks, emulation (RetroArch's
   settings, reset them), about (version, kernel, card, battery, memory,
   temperature).
 - **Performance**: CPU up to 1512 MHz (the RK3326's rated maximum), GPU up
@@ -58,6 +58,12 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
   to Home), + R1/L1 save/load state, + R2 fast forward.
+- **USB to a computer** (Settings > System, off by default): with a cable
+  from the OTG port to a computer, the games card and the logs show up as
+  a phone's files do (MTP, no driver needed), and/or a console on a USB
+  serial port (a login as root). On the clone board the cable decides
+  between host and device; on the original and Soysauce boards USB
+  adapters do not work while it is on. See [USB to a computer](#usb-to-a-computer).
 - **zram** compressed swap (512 MB, lzo-rle) for the 1 GB of RAM.
 - **Logs** readable from a PC: `BOOT:/logs/boot.log` is a single timeline
   of the boot, from U-Boot to Home and the games; a kernel panic or oops
@@ -198,6 +204,24 @@ Everything is on the BOOT partition, readable from a PC:
   baud), are what show it.
 - `logs/retroarch.log`: RetroArch.
 
+## USB to a computer
+
+Settings > System > USB to a computer, then a cable from the OTG port (the
+one for adapters, not the charging port) to the computer:
+
+- **Files**: the console shows up as a portable device with two storages,
+  *Games* (the EASYROMS card, `/roms`) and *Logs* (`BOOT:/logs`, read
+  only). Windows, macOS (with an MTP app) and Linux need no driver.
+- **Console**: a USB serial port (COMx on Windows, `/dev/ttyACM0` on Linux);
+  open it with any terminal (PuTTY, `screen`, `picocom`) and press Enter
+  for the login prompt (`root`, no password).
+- **Files + console**: both, one device.
+
+The console runs `rootfs/usb-gadget` (configfs gadget, `umtprd` for MTP).
+The clone board follows its ID pin (OTG adapter = host, computer = device);
+the original and Soysauce boards have no ID pin known, so the port is a
+device while the setting is on and a host otherwise.
+
 Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
 choice, wipe data, shell), or create an empty file named `recovery` on
 BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
@@ -228,7 +252,7 @@ stated in their `SPDX-License-Identifier` header or below:
 |---|---|---|
 | `kernel/modules/panel-generic-dsi.c` | GPL-2.0 | ArchR generic MIPI-DSI panel driver, based on the Rocktech jh057n00900 driver (Purism) |
 | `kernel/modules/rk817-bsp/rk817_battery.c`, `rk817_charger.c` | GPL-2.0+, GPL-2.0-only | the Rockchip kernel's RK817 drivers (develop-6.12), changed for mainline as their headers list |
-| `kernel/modules/*.c`, `*.patch`, `rk817-bsp/rk817_bsp_core.c` | GPL-2.0 | kernel modules and patches to Linux drivers; `rtl8xxxu.patch` holds ArchR's fixes |
+| `kernel/modules/*.c`, `*.patch`, `rk817-bsp/rk817_bsp_core.c`, `usb-gadget/` | GPL-2.0 | kernel modules and patches to Linux drivers; `rtl8xxxu.patch` holds ArchR's fixes, `dwc2.patch` ROCKNIX's |
 | `kernel/dts/rk3326-r36s-*.dts*`, `kernel/dts/variants/` | GPL-2.0+ OR MIT | written for aArkOS from the factory device trees and Arch R's mainline trees, structure following mainline RK3326 trees |
 | `kernel/dts/overlays/*.dtso` | GPL-2.0+ OR MIT | generated with ArchR's panel converter from vendor device trees |
 | `bootloader/` | GPL-2.0+ (U-Boot) | U-Boot device trees and patches; `0001-*.patch` by Danil Zagoskin, recipe as in ArchR |
