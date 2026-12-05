@@ -240,6 +240,23 @@ The clone board follows its ID pin (OTG adapter = host, computer = device);
 the original and Soysauce boards have no ID pin known, so the port is a
 device while the setting is on and a host otherwise.
 
+Limitations:
+
+- **A computer does not charge the console.** Only the charging port
+  charges. A computer's 5 V on the OTG port never reaches the PMIC's
+  charger (measured on the clone: `PLUG_IN` stays 0, also with the RK817's
+  OTG switch closed by hand), so the battery keeps discharging while the
+  console is connected.
+- **Clone, USB-C to USB-C cable:** seen by the computer only when it is
+  plugged in before powering on; plugged in later, nothing happens (no
+  reset either). A USB-A to USB-C cable works at any time.
+- **Clone, 5 V out:** the port gives 5 V to a USB device only through an
+  OTG adapter (its ID pin turns the RK817's boost on); with anything else
+  on the port the boost is off, so the console's 5 V never meets a
+  computer's.
+- **Original and Soysauce:** USB adapters (Wi-Fi, gamepads) do not work
+  while USB to a computer is on.
+
 Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
 choice, wipe data, shell), or create an empty file named `recovery` on
 BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
