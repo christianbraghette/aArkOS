@@ -921,10 +921,10 @@ stage_image() {
 	ROOT and EASYROMS are created at the first boot.
 
 	Update: copy alpine-r36s-update.zip into the updates folder of the games
-	card (EASYROMS, or "Games" over USB to a computer) and restart the
-	console (or Settings > System > Update). It is checked and written to
-	the system not in use, with a copy of your changes; the console then
-	starts the new system. If it does not reach Home within 2 starts, the
+	card (EASYROMS, or "Games" over USB to a computer), then Settings >
+	System > Update > Install. It is checked and written to the system not
+	in use while you keep playing; the next restart copies your changes to
+	it and starts the new system. If it does not reach Home within 2 starts, the
 	console goes back to the system before, as it was. It leaves alone what
 	is yours: config.txt, mipi-panel.dtbo, panel-ids.txt, the logs, the
 	games. LOADER is the loader (U-Boot, in front of the partitions): at the

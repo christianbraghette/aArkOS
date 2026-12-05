@@ -1,9 +1,11 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: an update dropped in EASYROMS:/updates is written to the slot not
-# running and the console restarts into it (/usr/libexec/r36s/update).
-# Before Home, so nothing else is running while the zip is unpacked.
-description="R36S: install an update from EASYROMS:/updates"
+# R36S: an update installed from Settings (written to the slot not running
+# while this one runs) takes over at shutdown: the changes to this system
+# are copied to it and U-Boot starts it next (/usr/libexec/r36s/update
+# switch). Started before Home and USB, so it stops after them: nothing
+# else writes the overlay or the games card while it is copied.
+description="R36S: switch to an installed update at shutdown"
 
 depend() {
 	need localmount
@@ -11,7 +13,12 @@ depend() {
 }
 
 start() {
-	ebegin "Looking for an update in /roms/updates"
-	/usr/libexec/r36s/update
+	return 0
+}
+
+stop() {
+	[ -f /run/r36s/update.pending ] || return 0
+	ebegin "Switching to the installed update"
+	/usr/libexec/r36s/update switch
 	eend 0
 }
