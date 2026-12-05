@@ -10,7 +10,8 @@
 //!   List      rows: UP/DOWN move (wrapping), L1/R1 a page; LEFT/RIGHT
 //!             change a choice, a level or a switch
 //!   Grid      tiles in columns: the d-pad moves in two directions
-//!   Dialog    a row of tiles in a box over the screen below
+//!   Dialog    tiles in a box over the screen below, `cols` a row: the
+//!             d-pad moves in two directions
 //!   Keyboard  keys in rows (super::keyboard): the d-pad moves, wrapping
 //!
 //! A selects ([`Outcome::Activate`], or flips a switch / steps a choice:
@@ -123,10 +124,18 @@ pub enum Layout {
     /// `info_h`: height of the information panel above the rows
     List { info_h: i32 },
     Grid { cols: usize },
-    Dialog,
+    /// tiles in a box over the screen below, `cols` a row
+    Dialog { cols: usize },
     /// the keys of [`super::keyboard`] under a text field (the screen's
     /// [`Screen::draw_info`])
     Keyboard,
+}
+
+impl Layout {
+    /// In a box over the screen below: no status bar, no hint row
+    pub fn boxed(&self) -> bool {
+        matches!(self, Layout::Dialog { .. })
+    }
 }
 
 /// What the information panel shows for the selected item
@@ -309,7 +318,7 @@ pub fn navigate(page: &mut Page, cur: &mut Cursor, key: Key) -> Outcome {
     let before = *cur;
     let id = page.items[cur.sel].id.clone();
     let layout = page.layout.clone();
-    let horizontal = matches!(layout, Layout::Carousel { .. } | Layout::Dialog);
+    let horizontal = matches!(layout, Layout::Carousel { .. } | Layout::Dialog { .. });
     match (key, &layout) {
         (Key::B, _) => return Outcome::Back,
         (Key::A, _) => return activate(page, cur.sel),
@@ -334,12 +343,12 @@ pub fn navigate(page: &mut Page, cur: &mut Cursor, key: Key) -> Outcome {
         (Key::Right, Layout::Keyboard) => cur.sel = super::keyboard::key_move(cur.sel, 0, 1),
         (Key::Left, Layout::Grid { .. }) => step(cur, n, -1, false),
         (Key::Right, Layout::Grid { .. }) => step(cur, n, 1, false),
-        (Key::Up, Layout::Grid { cols }) => {
+        (Key::Up, Layout::Grid { cols } | Layout::Dialog { cols }) => {
             if cur.sel >= *cols {
                 cur.sel -= cols;
             }
         }
-        (Key::Down, Layout::Grid { cols }) => {
+        (Key::Down, Layout::Grid { cols } | Layout::Dialog { cols }) => {
             if cur.sel + cols < n {
                 cur.sel += cols;
             } else if cur.sel / cols < (n - 1) / cols {
@@ -677,7 +686,7 @@ impl<A> Ui<A> {
 }
 
 fn draw_at<A>(stack: &mut [(Box<dyn Screen<A>>, Cursor)], i: usize, back: &Canvas, c: &mut Canvas, st: &Status) {
-    if stack[i].0.page().layout == Layout::Dialog && i > 0 {
+    if stack[i].0.page().layout.boxed() && i > 0 {
         draw_at(stack, i - 1, back, c, st);
         // keeps the coverage right on a transparent layer (a plane)
         c.fill_blend(0, 0, W, H, NIGHT, 170);
@@ -691,7 +700,7 @@ fn draw_at<A>(stack: &mut [(Box<dyn Screen<A>>, Cursor)], i: usize, back: &Canva
 /// Draw a page (not its backdrop)
 pub fn draw_page<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, st: &Status) {
     let layout = s.page().layout.clone();
-    let full = layout != Layout::Dialog;
+    let full = !layout.boxed();
     if full {
         let title = s.page().title.clone();
         parts::status_bar(c, &title, st);
@@ -700,7 +709,7 @@ pub fn draw_page<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, st: &St
         Layout::Carousel { action } => carousel(c, s, cur, &action),
         Layout::List { info_h } => list(c, s, cur, info_h),
         Layout::Grid { cols } => grid(c, s, cur, cols),
-        Layout::Dialog => dialog(c, s, cur),
+        Layout::Dialog { cols } => dialog(c, s, cur, cols),
         Layout::Keyboard => {
             info_panel(c, s, cur, super::keyboard::KEYS_TOP - 17 - 6, false);
             super::keyboard::draw_keys(c, s.page(), cur.sel);
@@ -873,22 +882,27 @@ fn grid<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, cols: usize) {
     }
 }
 
-fn dialog<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor) {
+fn dialog<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, cols: usize) {
     let p = s.page();
-    let n = p.items.len().max(1) as i32;
-    let tw = 68;
-    let dw = n * tw + (n - 1) * 7 + 20;
-    let dh = 120;
+    let n = p.items.len().max(1);
+    let cols = cols.clamp(1, n) as i32;
+    let rows = (n as i32 + cols - 1) / cols;
+    let (tw, th, gap) = (68, 58, 7);
+    let dw = cols * tw + (cols - 1) * gap + 20;
+    let tiles_h = rows * th + (rows - 1) * gap;
+    let note_h = if p.note.is_some() { 12 } else { 0 };
+    let dh = 22 + tiles_h + 9 + note_h + 21;
     let (dx, dy) = ((W - dw) / 2, (H - dh) / 2 - 6);
     Frame::new(NIGHT, SNOW).radius(4).dots(LAKE).draw(c, dx, dy, dw, dh);
     parts::text_c(c, W / 2, dy + 7, &p.title, PEACH, Face::Bold, Some(SHADOW));
     for (k, it) in p.items.iter().enumerate() {
-        let x = dx + 10 + k as i32 * (tw + 7);
+        let (r, col) = (k as i32 / cols, k as i32 % cols);
+        let (x, y) = (dx + 10 + col * (tw + gap), dy + 22 + r * (th + gap));
         let t = TileText { label: Some(&it.label), sub: None };
-        parts::tile(c, x, dy + 22, tw, 58, it.icon.as_ref(), t, k == cur.sel, Some(dy + 30));
+        parts::tile(c, x, y, tw, th, it.icon.as_ref(), t, k == cur.sel, Some(y + 8));
     }
     if let Some(note) = &p.note {
-        parts::text_c(c, W / 2, dy + 89, note, LAVENDER, Face::Small, None);
+        parts::text_c(c, W / 2, dy + 22 + tiles_h + 9, note, LAVENDER, Face::Small, None);
     }
     if let Some(h) = p.hints.first() {
         let w = parts::pill_width(&h.key, &h.label);
@@ -949,6 +963,25 @@ mod tests {
         assert_eq!(c.sel, 4); // the short last row
         navigate(&mut p, &mut c, Key::Up);
         assert_eq!(c.sel, 1);
+    }
+
+
+    #[test]
+    fn dialogs_move_in_two_directions() {
+        // 0 1 / 2 3
+        let items = (0..4).map(|i| Item::new(&i.to_string(), "t", Control::Action)).collect();
+        let mut p = Page::new("D", Layout::Dialog { cols: 2 }, items);
+        let mut c = Cursor::default();
+        navigate(&mut p, &mut c, Key::Down);
+        assert_eq!(c.sel, 2);
+        navigate(&mut p, &mut c, Key::Right);
+        assert_eq!(c.sel, 3);
+        navigate(&mut p, &mut c, Key::Up);
+        assert_eq!(c.sel, 1);
+        navigate(&mut p, &mut c, Key::Up); // the top row
+        assert_eq!(c.sel, 1);
+        navigate(&mut p, &mut c, Key::Left);
+        assert_eq!(c.sel, 0);
     }
 
     #[test]

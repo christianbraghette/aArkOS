@@ -36,7 +36,7 @@
 #     fail naming the memory speed, no stress-ng, config.txt back
 # Frames: tweaks-settings, tweaks-test, tweaks-pass, tweaks-fail.
 . /test/lib.sh
-GO_TWEAKS="$DOWN"                   # Settings (tiles, 4 a row): from Display
+GO_TWEAKS="$DOWN"                   # Settings (tiles, 4 a row): from Network
 # Tweaks, from RAM top speed: CPU top speed, GPU top speed, CPU undervolt,
 # Logic undervolt, Apply, Apply and test, Test
 GO_CPU="$DOWN"

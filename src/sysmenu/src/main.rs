@@ -396,7 +396,7 @@ impl Sys {
 /// The registry of a session: the built-in Settings groups and the plugins
 /// (EASYROMS/plugins). Dropped when the menus close: the plugins' modules
 /// with it.
-fn registry(store: &SharedStore, in_game: bool) -> Rc<RefCell<Registry>> {
+pub fn registry(store: &SharedStore, in_game: bool) -> Rc<RefCell<Registry>> {
     let reg = Registry::new();
     reg.borrow_mut().register(Box::new(settings_ui::SystemSettings::new(store.clone(), in_game)));
     reg.borrow_mut().register(Box::new(network_ui::NetworkSettings::new(store.clone())));
@@ -469,8 +469,8 @@ fn session(sys: &mut Sys, first: First, t0: Instant) {
                         let view = menu::GameView::new(g, sys.tracker.current(g.proc));
                         Box::new(menu::GameMenu::new(view, sys.store.clone(), reg))
                     }
-                    (First::Menu, None) => Box::new(menu::QuickMenu::new(sys.store.clone(), reg)),
-                    (First::Power, _) => Box::new(power::PowerDialog::new()),
+                    (First::Menu, None) => Box::new(power::PowerMenu::new(sys.store.clone(), false, Some(reg))),
+                    (First::Power, _) => Box::new(power::PowerMenu::new(sys.store.clone(), in_game, Some(reg))),
                     (_, _) => menu::settings_screen(&reg),
                 };
                 break session::run(sys, &mut ov, root, veil, in_game);
@@ -704,7 +704,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
     let in_game = what == "game";
     let reg = registry(&store, in_game);
     let root: Box<dyn Screen<Act>> = match what {
-        "quick" => Box::new(menu::QuickMenu::new(store.clone(), reg.clone())),
+        "quick" => Box::new(power::PowerMenu::new(store.clone(), false, Some(reg.clone()))),
         "game" => {
             let t = menu::now_secs() - 1200;
             let slot = slot.unwrap_or(2);
@@ -725,7 +725,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             };
             Box::new(menu::GameMenu::new(view, store.clone(), reg.clone()))
         }
-        "power" => Box::new(power::PowerDialog::new()),
+        "power" => Box::new(power::PowerMenu::new(store.clone(), in_game, Some(reg.clone()))),
         // the on-screen keyboard (entry: the key selected), a password half typed
         "keyboard" => {
             use ui::pocket::keyboard::{InputSpec, Keyboard};

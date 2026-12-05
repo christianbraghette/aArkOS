@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the quick menu over Home (FN with no game),
+# QEMU scenario: the system menu over Home (FN with no game),
 # Settings from it and from contract C7, the volume pop-up (docs/mockups/pocket 07).
 # Home is the real aarkos-home on tty1 (as the frontend starts it); when it
 # is not built, drmapp stands in (INFO line) and the Home row part is
@@ -8,30 +8,26 @@
 # volume 60).
 #
 # Checks:
-#   quick: FN pauses Home, the menu is shown in < 300 ms; RIGHT x2 on
-#     Brightness, DOWN, LEFT x3 on Volume, B -> brightness=90, volume=45;
-#     B resumes Home
-#   wrap: DOWN x4 comes back to Brightness: LEFT -> brightness=85
-#   settings: Settings (DOWN x2, A) opens Settings: A (Display), RIGHT on
-#     Brightness -> brightness=90
+#   quick: FN pauses Home, the menu is shown in < 300 ms; B resumes Home
+#   settings: Settings (RIGHT, A) opens Settings: RIGHT, A (Display), RIGHT
+#     on Brightness -> brightness=85
 #   c7: "settings" written to /run/r36s/sysmenu.cmd opens Settings over
-#     Home (Home paused): A, LEFT -> brightness=85
+#     Home (Home paused): RIGHT, A, LEFT -> brightness=80
 #   osd: VOL+ outside a menu pauses Home briefly (the pop-up), then
-#     resumes it; volume=50
-# Frames: quick-menu-home, -menu, -menu-changed, -settings, -display,
+#     resumes it; volume=65
+# Frames: quick-menu-home, -menu, -settings, -display,
 #   -settings-c7, -volume.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - quick menu rows: Brightness, Volume, Settings, Power; it opens on
-#     Brightness; UP/DOWN wrap; LEFT/RIGHT change a slider by 5 %; B closes;
-#   - Settings tiles, 4 a row: Display, Sound, System, Network / Tweaks,
-#     Emulation, About, opening on Display; Display opens on Brightness (LEFT/RIGHT
+#   - system menu (power.rs): tiles Sleep, Settings / Restart, Power off;
+#     FN opens it on Sleep; B closes;
+#   - Settings tiles, 4 a row: Network, Display, Sound, System / Tweaks,
+#     Emulation, About, opening on Network; Display opens on Brightness (LEFT/RIGHT
 #     5 %); B goes back one level (close_menus presses B until Home runs
 #     again).
 . /test/lib.sh
-GO_VOLUME="$DOWN"
-GO_SETTINGS="$DOWN $DOWN"
-WRAP="$(repeat 4 $DOWN)"
+GO_SETTINGS="$RIGHT"
+GO_DISPLAY="$RIGHT"   # in Settings: from Network
 
 setup
 start_sysmenu
@@ -47,55 +43,41 @@ else
 fi
 grab home
 
-# --- sliders
+# --- open, close
 n=$(timings)
 keys $FN; sleep 1.5
 if expect_menu "quick: FN pauses $WHO" $APP; then
 	check "quick: a timing line" 'opened_since $n'
 	check_timing "quick"
 	grab menu
-	keys $RIGHT $RIGHT; sleep 0.3
-	keys $GO_VOLUME $LEFT $LEFT $LEFT; sleep 0.5
-	grab menu-changed
 	keys $B; sleep 1.5
 	check "quick: B closes, $WHO resumed" '! paused $APP'
 fi
 close_menus $APP
-check_setting "quick: Brightness slider" brightness 90
-check_setting "quick: Volume slider" volume 45
 
-# --- wrap
-keys $FN; sleep 1.5
-if expect_menu "wrap: menu open" $APP; then
-	keys $WRAP $LEFT; sleep 0.5
-	keys $B; sleep 1.5
-fi
-close_menus $APP
-check_setting "wrap: DOWN x4 back to Brightness" brightness 85
-
-# --- Settings from the quick menu
+# --- Settings from the system menu
 keys $FN; sleep 1.5
 if expect_menu "settings: menu open" $APP; then
 	keys $GO_SETTINGS $A; sleep 1.5
 	grab settings
-	keys $A; sleep 1.5
+	keys $GO_DISPLAY $A; sleep 1.5
 	grab display
 	keys $RIGHT; sleep 0.5
 fi
 close_menus $APP
 check "settings: closed, $WHO resumed" '! paused $APP'
-check_setting "settings: Display > Brightness" brightness 90
+check_setting "settings: Display > Brightness" brightness 85
 
 # --- C7: "settings" on the daemon's FIFO
 if sysmenu_cmd settings; then
 	sleep 1.5
 	if expect_menu "c7: \"settings\" opens Settings over $WHO" $APP; then
 		grab settings-c7
-		keys $A; sleep 1.5
+		keys $GO_DISPLAY $A; sleep 1.5
 		keys $LEFT; sleep 0.5
 	fi
 	close_menus $APP
-	check_setting "c7: Settings works" brightness 85
+	check_setting "c7: Settings works" brightness 80
 else
 	echo "FAIL c7: \"settings\" could not be written to $SYSCMD (daemon FIFO missing or not read)"
 fi
@@ -106,7 +88,7 @@ check "osd: VOL+ pauses $WHO for the pop-up" 'paused $APP'
 grab volume
 wait_for '! paused $APP' 4
 check "osd: $WHO resumed after the pop-up" '! paused $APP'
-check_setting "osd: VOL+" volume 50
+check_setting "osd: VOL+" volume 65
 close_menus $APP
 
 dump $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log /tmp/home.log

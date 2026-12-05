@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! FN's menus (docs/mockups/pocket 05): the quick menu over Home, the game
-//! menu over a game. What they know about the game, and their pages.
+//! FN's menu over a game (docs/mockups/pocket 05; over Home FN opens the
+//! system menu, power.rs). What they know about the game, and their pages.
 //!
-//!   quick menu  a list: Brightness, Volume (levels), Settings, Power; the
-//!               panel shows the clock and the battery
 //!   game menu   tiles: Resume, Save, Load, Restart, Quit game, Options,
 //!               Settings, Power; the panel shows the save slot (L1 / R1
 //!               choose it on Save and Load), volume and brightness.
@@ -202,90 +200,6 @@ fn levels(c: &mut Canvas, x: i32, y: i32, store: &SharedStore, n: i32) {
     parts::segments(c, x, y + 33, v.brightness, n, false);
 }
 
-// --- the quick menu ---------------------------------------------------------------
-
-pub struct QuickMenu {
-    page: Page,
-    store: SharedStore,
-    reg: Rc<RefCell<Registry>>,
-}
-
-impl QuickMenu {
-    pub fn new(store: SharedStore, reg: Rc<RefCell<Registry>>) -> QuickMenu {
-        let v = store.borrow().values.clone();
-        let items = vec![
-            Item::new("brightness", "Brightness", Control::Level { value: v.brightness, step: crate::STEP }).icon("display"),
-            Item::new("volume", "Volume", Control::Level { value: v.volume, step: crate::STEP }).icon("sound"),
-            Item::new("settings", "Settings", Control::Open(None)).icon("settings"),
-            Item::new("power", "Power", Control::Open(None)).icon("power"),
-        ];
-        let page = Page::new("Menu", Layout::List { info_h: 98 }, items)
-            .hint("B", "Close", Side::Left)
-            .hint("A", "Open", Side::Right);
-        QuickMenu { page, store, reg }
-    }
-
-    /// The levels as kept (the volume keys may have changed them)
-    fn sync(&mut self) {
-        let v = self.store.borrow().values.clone();
-        for it in &mut self.page.items {
-            match (it.id.as_str(), &mut it.control) {
-                ("brightness", Control::Level { value, .. }) => *value = v.brightness,
-                ("volume", Control::Level { value, .. }) => *value = v.volume,
-                _ => {}
-            }
-        }
-    }
-}
-
-impl Screen<Act> for QuickMenu {
-    fn page(&self) -> &Page {
-        &self.page
-    }
-    fn page_mut(&mut self) -> &mut Page {
-        &mut self.page
-    }
-
-    /// the clock, the battery, the levels
-    fn draw_info(&mut self, c: &mut Canvas, _sel: usize, _r: (i32, i32, i32, i32)) -> bool {
-        self.sync();
-        let st = ui::pocket::status_now();
-        parts::tile(c, 18, 26, 34, 34, Some(&Icon::named("recent")), Default::default(), false, Some(31));
-        parts::text(c, 62, 27, "AARKOS", LAVENDER, Face::Small, None);
-        parts::text(c, 62, 36, &st.clock, PEACH, Face::Bold, Some(SHADOW));
-        let bat = match st.battery {
-            Some((p, true)) => format!("Battery {p}%, charging"),
-            Some((p, false)) => format!("Battery {p}%"),
-            None => "No battery".into(),
-        };
-        parts::label(c, 62, 49, &bat, GOLD);
-        parts::label(c, 18, 70, "Volume keys: volume. FN + volume: brightness.", SNOW);
-        levels(c, 214, 26, &self.store, 14);
-        true
-    }
-
-    fn event(&mut self, o: Outcome, _: &Cursor) -> Response<Act> {
-        match o {
-            Outcome::Back => Response::Pop,
-            Outcome::Changed(id, Control::Level { value, .. }) => {
-                let mut st = self.store.borrow_mut();
-                match id.as_str() {
-                    "brightness" => st.update(|s| s.brightness = value.clamp(ui::settings::BRIGHTNESS_MIN, 100)),
-                    _ => st.update(|s| s.volume = value),
-                }
-                drop(st);
-                self.sync();
-                Response::Redraw
-            }
-            Outcome::Activate(id) if id == "settings" => Response::Push(settings_screen(&self.reg)),
-            Outcome::Activate(id) if id == "power" => Response::Push(Box::new(crate::power::PowerDialog::new())),
-            Outcome::Key(Key::Start, _) => Response::Pop,
-            Outcome::Moved => Response::Redraw,
-            _ => Response::None,
-        }
-    }
-}
-
 // --- the game menu ------------------------------------------------------------------
 
 const GAME_ITEMS: [(&str, &str, &str); 8] = [
@@ -434,7 +348,7 @@ impl Screen<Act> for GameMenu {
                     Response::Toast(format!("Press A again to {what}"), GOLD)
                 }
                 "settings" => Response::Push(settings_screen(&self.reg)),
-                "power" => Response::Push(Box::new(crate::power::PowerDialog::new())),
+                "power" => Response::Push(Box::new(crate::power::PowerMenu::new(self.store.clone(), true, Some(self.reg.clone())))),
                 _ => Response::None,
             },
             _ => Response::None,

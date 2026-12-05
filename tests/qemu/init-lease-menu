@@ -10,8 +10,7 @@
 #     overlay plane shows an ARGB fb made by r36s-sysmenu at 0,0; the
 #     primary plane still shows the app's own fb (nothing drawn into it);
 #     the timing line has no "read" stage and "shown" < LEASE_SHOWN_MS
-#   change: RIGHT x2 on Brightness while the menu is open -> brightness=90
-#     (defaults 80)
+#   change: VOL- while the menu is open -> volume=55 (default 60)
 #   close: B hides the overlay plane (no overlay plane has an fb), the app
 #     runs again and keeps flipping with no failed frame
 #   again: a second FN / B works the same (the plane is reused)
@@ -32,7 +31,7 @@ check "app: on tty1" '[ "$(ptty $APP)" = 1025 ]'
 check "app: its fb on the primary plane" 'on_plane primary lease-app'
 grab app
 
-# --- FN: the quick menu on the overlay plane
+# --- FN: the system menu on the overlay plane
 n=$(timings)
 keys $FN; sleep 1.5
 if expect_menu "quick: FN pauses the app" $APP; then
@@ -50,12 +49,12 @@ if expect_menu "quick: FN pauses the app" $APP; then
 	check "quick: no \"read\" stage in the timing line" '[ -n "$l" ] && ! echo "$l" | grep -q "read "'
 	check "quick: shown in < $LEASE_SHOWN_MS ms (${s:-no timing line})" '[ -n "$s" ] && [ "$s" -lt $LEASE_SHOWN_MS ]'
 	grab menu
-	keys $RIGHT $RIGHT; sleep 0.5
+	keys $VOLDOWN; sleep 0.5                           # the volume, under the menu
 	keys $B; sleep 1.5
 	check "close: B resumes the app" '! paused $APP'
 fi
 close_menus $APP
-check_setting "change: Brightness slider" brightness 90
+check_setting "change: VOL- in the menu" volume 55
 planes "menu closed"
 check "close: no overlay plane shown" '[ -z "$(plane_fb overlay)" ]'
 f0=$(frames /tmp/lease-app.frames); e0=$(fails /tmp/lease-app.frames)

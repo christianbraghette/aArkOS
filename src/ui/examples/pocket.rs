@@ -365,7 +365,7 @@ impl Power {
             .iter()
             .map(|(k, n)| Item::new(k, n, Control::Action).icon(k))
             .collect();
-        let mut page = Page::new("Power", Layout::Dialog, items).hint("B", "Cancel", Side::Centre);
+        let mut page = Page::new("Power", Layout::Dialog { cols: 4 }, items).hint("B", "Cancel", Side::Centre);
         page.note = Some("Hold POWER to open this menu anywhere".into());
         Power { page }
     }

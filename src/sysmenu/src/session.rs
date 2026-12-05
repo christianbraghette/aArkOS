@@ -93,10 +93,12 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u3
                     sys.suspend();
                     return After::Nothing;
                 }
-                if ui.top().state_id().as_deref() != Some(crate::power::ID) {
-                    ui.push(Box::new(crate::power::PowerDialog::new()));
-                    dirty = true;
+                if ui.top().state_id().as_deref() == Some(crate::power::ID) {
+                    ui.select(crate::power::SLEEP, false);
+                } else {
+                    ui.push(Box::new(crate::power::PowerMenu::new(sys.store.clone(), in_game, None)));
                 }
+                dirty = true;
                 continue;
             }
             Ev::Timeout => {

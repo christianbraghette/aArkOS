@@ -24,8 +24,8 @@ use crate::wifi::{self, Ctrl, Found, Saved, Status};
 
 const STAGE: &str = "sysmenu";
 pub const NAME: &str = "network";
-/// Its tile in Settings: after System (settings_ui.rs GROUPS: 10 each)
-const ORDER: i32 = 25;
+/// Its tile in Settings: the first, before Display (settings_ui.rs GROUPS: 0, 10, ...)
+const ORDER: i32 = -10;
 const SCAN_EVERY: Duration = Duration::from_secs(10);
 
 /// What the adapter says, read once per refresh

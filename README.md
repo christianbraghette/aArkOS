@@ -28,11 +28,12 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   (system info, settings reset, restart, power off, recovery) and Advanced
   (RetroArch's own menu). Games run in RetroArch with its menu hidden; a
   game is saved when it is quit and resumes from there.
-- **System menu** (press **FN**, also during a game): brightness, volume,
-  Settings and Power; in a game also continue, save and load state (slots
-  with a picture), RetroArch's options and quit game. It is drawn on a
-  hardware plane over whatever is on screen (DRM lease, no compositor), and
-  the game pauses while it is open.
+- **System menu** (press **FN**, or hold the power key anywhere): Sleep,
+  Settings, Restart and Power off (these two ask for a second A). In a game
+  FN opens the game menu: continue, save and load state (slots with a
+  picture), restart, quit game, RetroArch's options, Settings and Power
+  (the system menu). It is drawn on a hardware plane over whatever is on
+  screen (DRM lease, no compositor), and the game pauses while it is open.
 - **Settings**: display (brightness, screen off after, dim), sound (volume,
   menu sounds), system (performance profile, sleep after, power key,
   performance overlay, USB to a computer, date and time, update), network (Wi-Fi), tweaks,

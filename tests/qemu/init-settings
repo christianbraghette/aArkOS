@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # QEMU scenario: Settings (docs/mockups/pocket 03-04; settings_ui.rs),
 # opened with "settings" on the daemon's FIFO (C7;
-# init-quick-menu also opens it from the quick menu).
+# init-quick-menu also opens it from the system menu).
 # On tty1: /drmapp copied to /usr/bin/aarkos-home: the picture, and a Home
 # stand-in that logs SIGUSR1 / SIGUSR2 to /tmp/home-signals (C8, C9; see
 # drmapp.c). No settings file at the start (defaults).
@@ -29,9 +29,9 @@
 #   -network-off, -reset.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - tiles, 4 a row: Display, Sound, System, Network / Tweaks, Emulation,
+#   - tiles, 4 a row: Network, Display, Sound, System / Tweaks, Emulation,
 #     About
-#     (opens on Display; Tweaks is init-tweaks'); A opens a page, B goes
+#     (opens on Network; Tweaks is init-tweaks'); A opens a page, B goes
 #     back one level (to the same tile), B on the first level closes
 #     Settings; every page opens on its first row; DOWN moves by one;
 #   - LEFT/RIGHT change the selected value (choices in the order of the
@@ -42,11 +42,12 @@
 #   - Reset RetroArch settings asks first: A on the row, A confirms;
 #   - the daemon finds Home by its process name "aarkos-home".
 . /test/lib.sh
-GO_SOUND="$RIGHT"           # from Display, on the first level (tiles, 4 a row)
+GO_DISPLAY="$RIGHT"         # from Network, on the first level (tiles, 4 a row)
+GO_SOUND="$RIGHT"           # from Display
 GO_SYSTEM="$RIGHT"          # from Sound
 GO_EMULATION="$DOWN $LEFT"  # from System: DOWN to About, LEFT to Emulation
 GO_ABOUT="$RIGHT"           # from Emulation
-GO_NETWORK="$UP $RIGHT"     # from About: UP to System, RIGHT to Network
+GO_NETWORK="$UP $LEFT $LEFT" # from About: UP to Sound, LEFT x2 to Network
 GO_RESET="$DOWN"            # in Emulation: from RetroArch settings
 CONFIRM_RESET="$A"
 CFG=/root/.config/retroarch/retroarch.cfg
@@ -74,7 +75,7 @@ if open_settings "open"; then
 	check "open: a timing line" 'opened_since $n'
 	check_timing "open"
 	grab settings
-	keys $A; sleep 1.5
+	keys $GO_DISPLAY $A; sleep 1.5
 	grab display
 	keys $RIGHT; sleep 0.3                      # Brightness 80 -> 85
 	keys $DOWN $RIGHT; sleep 0.3                # Screen off 5 -> 10
@@ -127,7 +128,7 @@ check "c8: one SIGUSR1 to Home after the menu sounds change ($(usr1))" '[ "$(usr
 
 # --- no menu sounds change: no SIGUSR1
 if open_settings "c8 again"; then
-	keys $GO_SOUND $A; sleep 1
+	keys $GO_DISPLAY $GO_SOUND $A; sleep 1
 	keys $LEFT; sleep 0.5                       # Volume 65 -> 60
 	close_menus $APP
 	sleep 1.5
@@ -140,7 +141,7 @@ close_menus $APP
 mkdir -p "$(dirname $CFG)"
 echo 'video_driver = "test-marker"' > $CFG
 if open_settings "reset"; then
-	keys $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
+	keys $GO_DISPLAY $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
 	keys $GO_RESET $A; sleep 1.5
 	grab reset
 	keys $CONFIRM_RESET; sleep 1.5
@@ -151,7 +152,7 @@ check "reset: retroarch.cfg is the default again" 'cmp -s $CFG /usr/share/r36s/r
 # --- C9: RetroArch settings outside a game
 rm -f /run/r36s/launch
 if open_settings "c9"; then
-	keys $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
+	keys $GO_DISPLAY $GO_SOUND $GO_SYSTEM $GO_EMULATION $A; sleep 1.5
 	keys $A
 	wait_for '! alive $HOME_PID' 5
 	sleep 1

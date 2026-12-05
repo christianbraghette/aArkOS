@@ -1,18 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the quick menu (FN with no game) over a DRM app
+# QEMU scenario: the system menu (FN with no game, power.rs) over a DRM app
 # that is not a game (drmapp on tty1, see run.sh).
 # Checks: VOL+ alone changes the volume and leaves the app running (the
 # pop-up pauses it about 1 s), FN+VOL is a modifier (brightness, no menu),
 # FN opens the menu and pauses the app, the menu is shown in < 300 ms, B
 # closes and resumes, the changes are saved in the settings file (defaults
-# 60/80: VOL+ +5, FN+VOL- brightness -5, VOL- in the menu -5, RIGHT x2 on
-# Brightness +10 -> volume=60, brightness=85), boot.log has the menu lines
-# and the timing line.
-# (Phase 1's Screenshot row is gone: the quick menu is Brightness, Volume,
-# Settings, Power.)
-# ASSUMPTION: the quick menu opens on Brightness, LEFT/RIGHT change the
-# selected slider by 5 %, VOL+/- still change the volume in the menu.
+# 60/80: VOL+ +5, FN+VOL- brightness -5, VOL- in the menu -5 -> volume=60,
+# brightness=75), boot.log has the menu lines and the timing line.
+# ASSUMPTION: VOL+/- still change the volume with the menu open.
 # Frames: sysmenu-menu, sysmenu-after.
 . /test/lib.sh
 setup
@@ -31,7 +27,6 @@ if expect_menu "menu pauses the app" $APP; then
 	check "menu: a timing line" 'opened_since $n'
 	check_timing "menu"
 	keys $VOLDOWN; sleep 0.5                                  # VOL- in the menu
-	keys $RIGHT $RIGHT; sleep 1                               # Brightness +10
 	grab menu
 	keys $B; sleep 1.5                                        # B closes
 	check "app resumed" '! paused $APP'
@@ -39,7 +34,7 @@ if expect_menu "menu pauses the app" $APP; then
 fi
 grab after
 check_setting "settings saved" volume 60
-check_setting "settings saved" brightness 85
+check_setting "settings saved" brightness 75
 check "boot.log lines" 'grep -q "menu open" /boot/logs/boot.log && grep -q "menu closed" /boot/logs/boot.log'
 check "timing line" 'grep -q "menu timing (ms): pause" /boot/logs/boot.log'
 dump $SETTINGS /boot/logs/boot.log

@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The power key and the power menu (docs/mockups/pocket 06).
+//! The power key and the system menu: Sleep, Settings, Restart, Power off
+//! (FN over Home; POWER held, or pressed with "Power key: Power menu",
+//! anywhere).
 //!
 //! A short press does what the "Power key" setting says (sleep, or this
-//! menu); holding the key for a second opens the menu from anywhere. The
+//! menu, on Sleep); holding the key for a second opens it from anywhere. The
 //! press that wakes the device up is delivered after the resume: it is
 //! ignored until the uptime that /usr/libexec/r36s/suspend writes to
 //! /run/r36s-resumed.
 
-use ui::pocket::page::{Control, Cursor, Item, Layout, Outcome, Page, Response, Screen};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use ui::pocket::page::{Control, Cursor, Item, Key, Layout, Outcome, Page, Response, Screen};
 use ui::pocket::parts::Side;
+use ui::pocket::registry::Registry;
 use ui::settings::PowerKey;
+use ui::theme::GOLD;
 
 use crate::overlay::Overlay;
-use crate::session::{self, Act};
+use crate::session::{self, Act, SharedStore};
 use crate::{After, Sys};
 
 const RESUMED: &str = "/run/r36s-resumed";
-/// The power menu's place (session.rs: the power key doesn't open it twice)
+/// The system menu's place (session.rs: the power key doesn't open it twice)
 pub const ID: &str = "power";
 
 fn first_num(path: &str) -> Option<f64> {
@@ -37,32 +44,49 @@ pub fn key(sys: &mut Sys, ov: &mut Overlay, held: bool) -> After {
     if held || sys.store.borrow().values.power_key == PowerKey::Menu {
         let veil = if ov.game.is_some() { session::VEIL_GAME } else { session::VEIL_HOME };
         let in_game = ov.game.is_some();
-        session::run(sys, ov, Box::new(PowerDialog::new()), veil, in_game)
+        let menu = PowerMenu::new(sys.store.clone(), in_game, None);
+        session::run(sys, ov, Box::new(menu), veil, in_game)
     } else {
         sys.suspend();
         After::Nothing
     }
 }
 
-/// Sleep, Restart, Power off in a box over the screen below
-pub struct PowerDialog {
+/// The system menu (FN over Home, POWER anywhere): Sleep, Settings /
+/// Restart, Power off. Restart and Power off want a second A.
+pub struct PowerMenu {
     page: Page,
+    store: SharedStore,
+    in_game: bool,
+    /// made when Settings opens, if not given
+    reg: Option<Rc<RefCell<Registry>>>,
+    /// Restart / Power off pressed once
+    armed: Option<String>,
 }
 
-impl PowerDialog {
-    pub fn new() -> PowerDialog {
+/// Its first tile
+pub const SLEEP: usize = 0;
+
+impl PowerMenu {
+    pub fn new(store: SharedStore, in_game: bool, reg: Option<Rc<RefCell<Registry>>>) -> PowerMenu {
         let items = vec![
             Item::new("sleep", "Sleep", Control::Action).icon("sleep"),
+            Item::new("settings", "Settings", Control::Action).icon("settings"),
             Item::new("reboot", "Restart", Control::Action).icon("restart"),
             Item::new("poweroff", "Power off", Control::Action).icon("power"),
         ];
-        let mut page = Page::new("Power", Layout::Dialog, items).hint("B", "Cancel", Side::Centre);
-        page.note = Some("Hold POWER to open this menu anywhere".into());
-        PowerDialog { page }
+        let page = Page::new("Menu", Layout::Dialog { cols: 2 }, items).hint("B", "Close", Side::Centre);
+        PowerMenu { page, store, in_game, reg, armed: None }
+    }
+
+    fn settings(&mut self) -> Response<Act> {
+        let (store, in_game) = (self.store.clone(), self.in_game);
+        let reg = self.reg.get_or_insert_with(|| crate::registry(&store, in_game));
+        Response::Push(crate::menu::settings_screen(reg))
     }
 }
 
-impl Screen<Act> for PowerDialog {
+impl Screen<Act> for PowerMenu {
     fn page(&self) -> &Page {
         &self.page
     }
@@ -70,13 +94,25 @@ impl Screen<Act> for PowerDialog {
         &mut self.page
     }
     fn event(&mut self, o: Outcome, _: &Cursor) -> Response<Act> {
+        let armed = self.armed.take();
         match o {
             Outcome::Back => Response::Pop,
             Outcome::Moved => Response::Redraw,
+            Outcome::Key(Key::Start, _) => Response::Pop,
             // the game stays paused while the device sleeps
-            Outcome::Activate(id) if id == "sleep" => Response::App(Act::Suspend),
-            Outcome::Activate(id) if id == "reboot" => Response::App(Act::Close(After::Run("reboot"))),
-            Outcome::Activate(id) if id == "poweroff" => Response::App(Act::Close(After::Run("poweroff"))),
+            Outcome::Activate(id) => match id.as_str() {
+                "sleep" => Response::App(Act::Suspend),
+                "settings" => self.settings(),
+                "reboot" | "poweroff" if armed.as_deref() == Some(id.as_str()) => {
+                    Response::App(Act::Close(After::Run(if id == "reboot" { "reboot" } else { "poweroff" })))
+                }
+                "reboot" | "poweroff" => {
+                    let what = if id == "reboot" { "restart" } else { "power off" };
+                    self.armed = Some(id);
+                    Response::Toast(format!("Press A again to {what}"), GOLD)
+                }
+                _ => Response::None,
+            },
             _ => Response::None,
         }
     }

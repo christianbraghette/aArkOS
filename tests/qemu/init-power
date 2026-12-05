@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenario: the power key and the power menu (docs/mockups/pocket 06), handled by
+# QEMU scenario: the power key and the system menu (power.rs), handled by
 # the daemon (rootfs/powerkey is gone). The key is fakepad's "rk805 pwrkey"
 # (KEY_POWER); /usr/libexec/r36s/suspend is run.sh's stub (/tmp/suspend).
 # drmapp is the app on tty1.
@@ -9,15 +9,15 @@
 #   device: "rk805 pwrkey" is in /proc/bus/input/devices
 #   short: a short press runs the suspend helper once, opens no menu,
 #     leaves the app running
-#   long: held 1.5 s -> the power menu opens (app paused, a timing line,
+#   long: held 1.5 s -> the system menu opens on Sleep (app paused, a timing line,
 #     shown in < 300 ms), no suspend; Cancel closes it, nothing else happens
 #   b: long press again, B closes it
 #   sleep: long press, Sleep -> the suspend helper runs, the app runs again
-#   quick: FN, Power (DOWN x3), A -> the power menu: Sleep -> suspend
+#   quick: FN opens the same menu on Sleep: A -> suspend
 #   c7: "power" on /run/r36s/sysmenu.cmd opens the power menu; B closes
 #   power_key=menu: the daemon restarted with power_key=menu in the
 #     settings file: a short press opens the power menu, no suspend
-#   poweroff: Power off runs poweroff (a stub in /usr/sbin); no "console
+#   poweroff: Power off, A twice, runs poweroff (a stub in /usr/sbin); no "console
 #     splash:" error; with the daemon stopped and the app killed (what
 #     OpenRC does) the kernel's console framebuffer is on screen: the
 #     splash (NIGHT: the harness has no splash.ppm), no cursor over it
@@ -25,15 +25,13 @@
 # Frames: power-menu, power-quick, power-c7, power-poweroff.
 #
 # ASSUMPTIONS (adjust the variables below when merging):
-#   - power menu tiles (docs/mockups/pocket 06): Sleep, Restart, Power off,
-#     side by side; it opens on Sleep; A acts, B cancels;
+#   - system menu: tiles Sleep, Settings / Restart, Power off, opening on
+#     Sleep; A acts (Restart and Power off: A twice), B cancels;
 #   - the menu opens while POWER is still held (after 1 s); the release
 #     does nothing more;
-#   - quick menu: Power is the 4th row (DOWN x3 from Brightness).
 . /test/lib.sh
 GO_CANCEL="$B"             # the A after it goes to the app, which ignores it
-GO_POWEROFF="$RIGHT $RIGHT"  # from Sleep
-QUICK_GO_POWER="$(repeat 3 $DOWN)"
+GO_POWEROFF="$DOWN $RIGHT $A"  # from Sleep: DOWN to Restart, RIGHT to Power off, A (then A again)
 suspends() { nlines /tmp/suspend; }
 
 setup
@@ -100,16 +98,15 @@ if expect_menu "sleep: the power menu opens" $APP; then
 fi
 close_menus $APP
 
-# --- quick menu > Power
+# --- FN: the same menu, Sleep
 s=$(suspends)
 keys $FN; sleep 1.5
 if expect_menu "quick: menu open" $APP; then
-	keys $QUICK_GO_POWER $A; sleep 1.5
 	grab quick
 	keys $A
 	wait_for '[ $(suspends) -gt $s ]' 5
 	sleep 2 # past the 1.5 s /run/r36s-resumed window
-	check "quick: Power > Sleep runs the suspend helper" '[ $(suspends) -eq $((s + 1)) ]'
+	check "quick: Sleep runs the suspend helper" '[ $(suspends) -eq $((s + 1)) ]'
 fi
 close_menus $APP
 
