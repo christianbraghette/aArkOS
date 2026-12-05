@@ -14,7 +14,8 @@
 #      taken, the others are deleted; the build already running (its id in
 #      BOOT:/SYSTEMC.txt): deleted, nothing to do
 #   2. BOOT:/SYSTEMO.txt deleted: slot O is not bootable while it is written
-#   3. fw.img written onto FWO (the firmware partition of slot O), read back
+#   3. fw.itb (a FIT image) written raw onto FWO (the firmware partition
+#      of slot O), read back
 #   4. SYSTEM written to BOOT:/SYSTEMO
 #      (3 and 4 checked against the zip's build.txt, SHA-256)
 #   5. ROOT:/overlay-C copied to ROOT:/overlay-O: the changes to the system
@@ -108,14 +109,14 @@ say '\033[2J\033[H\n   Installing the update, do not power off...\n'
 mountpoint -q $B && mount -o remount,rw $B
 
 # 1. what the zip must hold, and room for it
-for f in SYSTEM fw.img; do
+for f in SYSTEM fw.itb; do
 	[ -n "$(zip_sum "$z" $f)" ] && [ -n "$(zip_size "$z" $f)" ] ||
 		{ failed "$z" "the zip has no $f"; exit 1; }
 done
 fw=$(part_by_name FW$O) || { failed "$z" "partition FW$O not found (card from before the A/B slots: write the image)"; exit 1; }
-fw_size=$(zip_size "$z" fw.img)
+fw_size=$(zip_size "$z" fw.itb)
 if [ "$fw_size" -gt $(( $(cat /sys/class/block/${fw##*/}/size) * 512 )) ]; then
-	failed "$z" "fw.img is larger than FW$O"; exit 1
+	failed "$z" "fw.itb is larger than FW$O"; exit 1
 fi
 sys_size=$(zip_size "$z" SYSTEM)
 old=$(stat -c %s $B/SYSTEM$O 2>/dev/null || echo 0)
@@ -140,13 +141,13 @@ rm -f $B/SYSTEM$O.txt
 sync
 
 # 3. the firmware partition
-log "writing fw.img to $fw (FW$O)"
-if ! unzip -p "$z" fw.img | dd of="$fw" bs=1M conv=fsync 2>/dev/null; then
+log "writing fw.itb to $fw (FW$O)"
+if ! unzip -p "$z" fw.itb | dd of="$fw" bs=1M conv=fsync 2>/dev/null; then
 	failed "$z" "cannot write FW$O"; exit 1
 fi
 blockdev --flushbufs "$fw" 2>/dev/null
-if [ "$(head -c "$fw_size" "$fw" | sha256sum | cut -d' ' -f1)" != "$(zip_sum "$z" fw.img)" ]; then
-	failed "$z" "FW$O does not read back as fw.img"; exit 1
+if [ "$(head -c "$fw_size" "$fw" | sha256sum | cut -d' ' -f1)" != "$(zip_sum "$z" fw.itb)" ]; then
+	failed "$z" "FW$O does not read back as fw.itb"; exit 1
 fi
 
 # 4. the system

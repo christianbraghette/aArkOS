@@ -9,8 +9,8 @@ device goes back to the old one by itself when the new one does not reach
 Home. A slot holds everything above the loader:
 
 ```
-slot A = FWA (FIRMWARE + dtbs/)  +  BOOT:/SYSTEMA  +  ROOT:/overlay-A
-slot B = FWB (FIRMWARE + dtbs/)  +  BOOT:/SYSTEMB  +  ROOT:/overlay-B
+slot A = FWA (FIRMWARE + dtbs, FIT)  +  BOOT:/SYSTEMA  +  ROOT:/overlay-A
+slot B = FWB (FIRMWARE + dtbs, FIT)  +  BOOT:/SYSTEMB  +  ROOT:/overlay-B
 ```
 
 `SYSTEMx` is one squashfs with the kernel, its initramfs, its modules and
@@ -28,7 +28,8 @@ sector 0
 ├─ GPT (sectors 1-33)
 ├─ LOADER from sector 64 (as today)
 ├─ U-Boot environment, two copies (redundant), in the gap before p1
-├─ p1 FWA   32 MB  FAT, "Linux filesystem" type: no drive letter on a PC
+├─ p1 FWA   32 MB  FIT image written raw, no file system; a type of our
+│                  own, "required": nothing mounts or opens it on a PC
 ├─ p2 FWB   32 MB  same
 ├─ p3 BOOT  2 GB   FAT, visible on a PC
 ├─ p4 ROOT  2 GB   ext4      (first boot)
@@ -43,12 +44,22 @@ at sector 64 with a GPT in front, and Windows gives FWA/FWB no letter.
 
 ### FWx (p1, p2)
 
+A FIT image (`fw.itb`, `mkimage -f`), written raw: no file system, so
+nothing on a PC opens or changes it (squashfs was considered: 7-Zip opens
+it). Images, each with its SHA-256 (U-Boot checks it in `imxtract`):
+
 ```
-FIRMWARE            firmware uImage
-dtbs/               board trees, panel overlays (overlays/), variants/,
-                    board-ids.txt
-FW.txt              build id and date of this firmware
+FIRMWARE                       firmware uImage
+rk3326-r36s-<family>.dtb       board trees
+variants,<family>-<name>.dtbo  board variants
+overlays,<panel>.dtbo          panel overlays
+board-ids.txt                  board ID resistor ranges
 ```
+
+GPT type `E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47` (ours), attribute
+`RequiredPartition`. U-Boot reads the header, then the whole image
+(`totalsize`) into RAM at `ramdisk_addr_r`; the firmware unpacks it into
+`/fw` (`firmware/fw-extract`, libfdt; `,` in a name is a directory).
 
 ### BOOT (p3)
 
@@ -138,10 +149,13 @@ the other one, logged.
 
 ## U-Boot (`bootloader/`)
 
-`CONFIG_BOOTCOMMAND`: `FIRMWARE` and the board `.dtb`/variant from
-`mmc ${d}:${fwpart}` (`fwpart` 1 for A, 2 for B), `config.txt`,
-`mipi-panel.dtbo` from `mmc ${d}:3`; `fdt apply` as today. The panel
-search's `dtbs/overlays/<panel>.dtbo` (config.txt `panel=`) from FWx. The
+`CONFIG_BOOTCOMMAND`: the FIT of FWx read raw (`part start`, `mmc read`
+of the header, then of `totalsize`; `fwpart` 1 for A, 2 for B),
+`FIRMWARE` and the board `.dtb`/variant from it with `imxtract`
+(`CONFIG_CMD_XIMG`, SHA-256 checked), `config.txt` and `mipi-panel.dtbo`
+from `mmc ${d}:3`; `fdt apply` as today. The panel search's
+`overlays,<panel>.dtbo` (config.txt `panel=`) from the FIT. Nothing
+started on trial: `reset`, so bootcount reaches the limit. The
 extlinux fallback (`bootflow scan`) is dropped: FIRMWARE is required.
 
 ## Firmware (`firmware/`)
@@ -149,8 +163,9 @@ extlinux fallback (`bootflow scan`) is dropped: FIRMWARE is required.
 - `config.fragment`: `CONFIG_BLK_DEV_LOOP`, `CONFIG_SQUASHFS`,
   `CONFIG_SQUASHFS_ZSTD`, `CONFIG_EFI_PARTITION` (GPT). busybox-static has
   `losetup` and `mount -o loop`. Note the uImage size before/after.
-- Mounts: BOOT (by label, as today) and its own FWx (read only, for the
-  panel library and board trees it uses in the panel/board search).
+- Mounts BOOT (by label, as today) and unpacks its own FWx into `/fw`
+  (`fw-extract`: the panel library and board trees of the panel/board
+  search; the time it takes is logged).
 - `load_next`: in place of the extlinux entry, the slot from `fw_printenv
   slot`: `mount -o loop,ro $B/SYSTEMx /slot`,
   `kexec -l /slot/boot/Image --initrd=/slot/boot/initramfs`, dtb as today,
@@ -197,7 +212,7 @@ few MB saved.)
 Zip, same place (`EASYROMS:/updates/*.zip`):
 
 ```
-fw.img      FAT image of a FWx partition (32 MB, FIRMWARE + dtbs/ + FW.txt)
+fw.itb      the FIT image of a FWx partition
 SYSTEM      the slot squashfs
 LOADER      the loader
 README.txt  wipe.list
@@ -211,7 +226,7 @@ In the running system, slot A running, B written:
 1. Check the zip (newest build; its id against `SYSTEMA.txt`; room on BOOT
    for SYSTEM and on ROOT for the overlay copy).
 2. `rm -f $B/SYSTEMB.txt`: B no longer bootable.
-3. `fw.img` -> `dd` onto p2 (FWB), read back, SHA-256.
+3. `fw.itb` -> `dd` onto p2 (FWB), read back, SHA-256.
 4. `SYSTEM` -> `$B/SYSTEMB`, SHA-256.
 5. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
 6. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
@@ -233,7 +248,7 @@ set.
 - `stage_rootfs`: no extlinux.conf; `rootfs/r36s-image.hook` writes
   `/boot/Image`; `/boot/initramfs`; `u-boot-tools` and `/etc/fw_env.config`.
 - `stage_image`: `mksquashfs` keeps `boot/` (no dtbs, no extlinux in it).
-  `fw.img` (FAT 32 MB) -> p1 and p2; BOOT with `SYSTEMA` + `SYSTEMA.txt`
+  `fw.itb` (FIT) -> p1 and p2; BOOT with `SYSTEMA` + `SYSTEMA.txt`
   only; GPT. `FAT_SIZE_MB=2048`.
 - U-Boot environment in the image: none (U-Boot starts from its built-in
   default, `slot=A`) or written with `mkenvimage` at both offsets.

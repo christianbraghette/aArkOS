@@ -151,7 +151,6 @@ save_logs() {
 # flag by itself: every later mount complains)
 off() {
 	save_logs
-	mountpoint -q $FW && umount $FW
 	mountpoint -q $B && umount $B
 	sync
 	"$1" -f
@@ -184,7 +183,8 @@ fw_dev() {
 	return 1
 }
 
-# BOOT (read-write) and FWx (read only)
+# BOOT (read-write), and FWx unpacked in /fw (a FIT image written raw,
+# no file system: firmware/fw-extract)
 mount_boot() {
 	if ! mountpoint -q $B; then
 		i=0
@@ -196,17 +196,17 @@ mount_boot() {
 		mount -t vfat -o rw,noatime "$dev" $B || return 1
 		[ "$1" = quiet ] || log "boot partition $dev mounted"
 	fi
-	if ! mountpoint -q $FW; then
-		if dev=$(fw_dev) && mount -t vfat -o ro "$dev" $FW; then
-			[ "$1" = quiet ] || log "firmware partition $dev (FW$SLOT) mounted"
+	if [ ! -f $FW/FIRMWARE ]; then
+		t0=$(cut -d" " -f1 /proc/uptime)
+		if dev=$(fw_dev) && out=$(fw-extract "$dev" $FW 2>> $LOG); then
+			log "firmware partition $dev (FW$SLOT): $out in $(awk -v a="$t0" -v b="$(cut -d" " -f1 /proc/uptime)" 'BEGIN { printf "%.2f", b - a }') s"
 		else
-			log "firmware partition FW$SLOT not found or not mountable"
+			log "firmware partition FW$SLOT not found or damaged"
 		fi
 	fi
 	return 0
 }
 umount_all() {
-	mountpoint -q $FW && umount $FW
 	umount $B
 }
 
@@ -522,7 +522,7 @@ wipe_menu() {
 
 # --------------------------------------------------------------------------
 # Display panel. The panel is a device tree overlay:
-#   FWx:/dtbs/overlays/<name>.dtbo     the known panels (this slot's)
+#   FWx overlays/<name>.dtbo           the known panels (this slot's)
 #   BOOT:/mipi-panel.dtbo              this device's panel (U-Boot applies it)
 # A candidate is tried by merging it into the running device tree and
 # kexec'ing this firmware again (about a second, no power cycle):
@@ -531,7 +531,7 @@ wipe_menu() {
 #                              tries the next panel; after a full round the
 #                              saved panel (mipi-panel.dtbo) comes back
 # Without panelscan, B or no key goes back to the saved panel.
-PANELS=$FW/dtbs/overlays PANEL_SAVED=$B/mipi-panel.dtbo
+PANELS=$FW/overlays PANEL_SAVED=$B/mipi-panel.dtbo
 PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
 
 panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
@@ -867,8 +867,8 @@ panel_menu() {
 # Board. The same device is sold on different boards: buttons, sticks,
 # display power and the PMIC are wired differently. Each board family has
 # its device tree on the firmware partition, smaller differences are overlays:
-#   FWx:/dtbs/rk3326-r36s-<family>.dtb               (property r36s,board)
-#   FWx:/dtbs/variants/<family>-<variant>.dtbo       (r36s,board-variant)
+#   FWx rk3326-r36s-<family>.dtb                     (property r36s,board)
+#   FWx variants/<family>-<variant>.dtbo             (r36s,board-variant)
 # U-Boot starts this firmware on the board config.txt names (board=,
 # variant=; board=auto: the default family, clone) plus the panel overlay,
 # and the system gets the same tree. A candidate is tried like a panel: its tree is
@@ -879,8 +879,8 @@ panel_menu() {
 #                                       answers is kept
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
-DTBS=$FW/dtbs VARIANTS=$FW/dtbs/variants
-BOARD_IDS=$FW/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
+DTBS=$FW VARIANTS=$FW/variants
+BOARD_IDS=$FW/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
 board_current() {
@@ -911,7 +911,7 @@ board_adc() {
 	done
 }
 
-# FWx:/dtbs/board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
+# FWx board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
 # U-Boot scripts use (shipped, never written here)
 board_by_adc() {
 	case "$1" in ""|*[!0-9]*) return ;; esac
