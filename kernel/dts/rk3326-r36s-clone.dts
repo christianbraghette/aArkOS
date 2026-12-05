@@ -70,9 +70,10 @@
 	};
 
 	/*
-	 * OTG port VBUS, gpio3 PA4: switched by dwc2 (its vbus-supply), on
-	 * only in host mode. Always on, a computer's 5 V met ours and reached
-	 * the RK817's charger input (ROCKNIX PR #3455).
+	 * OTG port VBUS, gpio3 PA4: always on, as in the vendor tree that
+	 * dArkOS runs (vbus_host, regulator-always-on). Switched by dwc2 with
+	 * the role (ROCKNIX PR #3455), a USB-C to USB-C cable to a computer
+	 * reset the console (RK817 on source RESETB); dArkOS does not reset.
 	 */
 	vcc_host: regulator-vcc-host {
 		compatible = "regulator-fixed";
@@ -81,6 +82,8 @@
 		regulator-max-microvolt = <5000000>;
 		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
 		pinctrl-names = "default";
 		pinctrl-0 = <&vcc5_usb>;
 		vin-supply = <&usb_midu>;
@@ -645,6 +648,15 @@
 			compatible = "rk817,charger";
 			/* the OTG port: anything there keeps the input at 450 mA */
 			extcon = <&u2phy>;
+			/*
+			 * The boost (USB_MID, which feeds vcc_host) follows the
+			 * port's ID pin: on with an OTG adapter, off otherwise,
+			 * so a computer's 5 V never meets ours. A computer does
+			 * not charge the console (measured: its 5 V never reaches
+			 * the charger's USB pin, PLUG_IN stays 0, even with
+			 * OTG_EN set); only the DC port charges
+			 */
+			aarkos,boost-follows-id;
 			min_input_voltage = <4500>;
 			max_input_current = <1500>;
 			max_chrg_current = <2000>;
@@ -720,10 +732,10 @@
  * ID pin: dwc2 follows it (dr_mode "otg" from px30.dtsi, no role switch),
  * host with an OTG adapter, device with a cable to a computer, as the
  * vendor kernel does; the PHY's OTG port gives it ID and VBUS. vcc_host
- * (the port's 5 V) is on in host mode only. With USB to a computer off
- * (rootfs/usb-gadget), no gadget is bound and the computer sees nothing
- * (dwc2.patch, 038). As ROCKNIX's EE clone tree, tested there on an R36S
- * clone (PR #3455).
+ * (the port's 5 V) is always on, not dwc2's vbus-supply. With USB to a
+ * computer off (rootfs/usb-gadget), no gadget is bound and the computer
+ * sees nothing (dwc2.patch, 038). Roles as ROCKNIX's EE clone tree (PR
+ * #3455), the 5 V as the vendor tree.
  */
 &u2phy {
 	status = "okay";
@@ -738,7 +750,6 @@
 };
 
 &usb20_otg {
-	vbus-supply = <&vcc_host>;
 	status = "okay";
 };
 

@@ -19,7 +19,8 @@
 #   original, Soysauce no ID pin: a role switch (/sys/class/usb_role), host
 #                      by default; device while the gadget is on, so USB
 #                      devices (dongles, gamepads) do not work then.
-# dwc2 switches the port's 5 V with the role (vbus-supply).
+# The port's 5 V: always on on the clone (kernel/dts, as the vendor tree);
+# on the original and Soysauce dwc2 switches it with the role (vbus-supply).
 #
 # Kernel side: libcomposite, u_serial (Alpine), usb_f_fs and usb_f_acm
 # (kernel/modules/usb-gadget), dwc2 (kernel/modules/dwc2.patch).
