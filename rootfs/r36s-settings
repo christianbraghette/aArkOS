@@ -47,7 +47,7 @@ DEF_VOLUME=60
 DEF_PROFILE=balanced
 # the settings that only r36s-sysmenu and Home use: key, default, values
 # (a list, or "number")
-PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 usb_pc:files:off|files|console|both wifi:1:0|1"
+PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 usb_pc:off:off|files|console|both wifi:1:0|1"
 SYSMENU_CMD=/run/r36s/sysmenu.cmd	# r36s-sysmenu's command FIFO
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 

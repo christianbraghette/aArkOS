@@ -102,7 +102,7 @@ impl Default for Settings {
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
-            usb_pc: UsbPc::Files,
+            usb_pc: UsbPc::Off,
             wifi: true,
         }
     }
