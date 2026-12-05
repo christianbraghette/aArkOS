@@ -10,7 +10,8 @@
 //!   system/system     Performance, Sleep after, Power key, Performance
 //!                     overlay, USB to a computer, Date and time, Update
 //!   system/update     the build installed, the one in EASYROMS/updates,
-//!                     "Install and restart" (update.rs)
+//!                     "Install" (written in the background), "Restart now"
+//!                     (update.rs)
 //!   system/datetime   the five fields of the clock and "Set the clock"
 //!   system/tweaks     RAM top speed, CPU top speed, GPU top speed, CPU
 //!                     undervolt, Logic undervolt, Apply, Apply and test,
@@ -316,11 +317,13 @@ pub struct SystemSettings {
     tweaks: Tweaks,
     /// how the last trial of tweaks ended
     tweaks_result: Option<String>,
-    /// the Update page: installed, found (read when it opens)
+    /// the Update page: installed, found (read when it opens), the
+    /// install going on (read while the page is shown)
     installed: Option<Build>,
     /// the other slot: its letter, its build, U-Boot came back from it
     previous: Option<(char, Build, bool)>,
-    found: Option<Build>,
+    found: Option<(std::path::PathBuf, Build)>,
+    state: update::State,
 }
 
 impl SystemSettings {
@@ -338,6 +341,7 @@ impl SystemSettings {
             installed: None,
             previous: None,
             found: None,
+            state: update::State::Idle,
         }
     }
 
@@ -384,23 +388,42 @@ impl SystemSettings {
         }
     }
 
-    /// "Install and restart": pressed twice, then the restart (the
-    /// r36s-update service installs it at boot)
+    /// "Install": pressed twice, then rootfs/r36s-update writes the zip to
+    /// the other slot in the background; the page shows how far it is
     fn install(&mut self, armed: bool) -> Reply {
-        let Some(f) = self.found.clone() else {
+        let Some((zip, f)) = self.found.clone() else {
             return Reply::Error("No update in the updates folder".into());
         };
         if self.installed.as_ref().is_some_and(|i| i.id == f.id) {
             return Reply::Toast("This build is installed".into());
         }
-        if self.in_game {
-            return Reply::Error("Quit the game first".into());
-        }
         if !armed {
             self.armed = Some("install".into());
             return Reply::Refresh;
         }
-        ui::log::log(STAGE, &format!("update: build {} found, restarting to install it", f.id));
+        match update::start(&zip) {
+            Ok(()) => {
+                ui::log::log(STAGE, &format!("update: installing build {} from {}", f.id, zip.display()));
+                Reply::Refresh
+            }
+            Err(e) => {
+                ui::log::log(STAGE, &format!("update: cannot start the install: {e}"));
+                Reply::Error("Install not started".into())
+            }
+        }
+    }
+
+    /// "Restart now", after an install: pressed twice (the r36s-update
+    /// service switches to the new slot while the system goes down)
+    fn restart(&mut self, armed: bool) -> Reply {
+        if self.in_game {
+            return Reply::Error("Quit the game first".into());
+        }
+        if !armed {
+            self.armed = Some("restart".into());
+            return Reply::Refresh;
+        }
+        ui::log::log(STAGE, "update: restarting into the new system");
         Reply::Request(Request::Action("reboot".into()))
     }
 
@@ -412,6 +435,9 @@ impl SystemSettings {
     fn help(&self, page: &str, id: &str) -> String {
         if page == "tweaks" {
             return self.tweaks_help(id);
+        }
+        if let ("update", "failed", update::State::Failed(why)) = (page, id, &self.state) {
+            return format!("Not installed: {why}. The details are in logs/boot.log.");
         }
         self.help_static(page, id).into()
     }
@@ -450,14 +476,20 @@ impl SystemSettings {
             ("system", "datetime") => "Set the clock by hand.",
             ("system", "update") => "Install an update copied into the updates folder of the games card.",
             ("update", "installed") => "The build running now.",
+            ("update", "previous") if matches!(self.state, update::State::Ready(..)) => {
+                "The update just installed: it starts at the next restart."
+            }
             ("update", "previous") => {
                 "The system before the last update, kept on the card: the recovery menu (hold VOLUME DOWN at power on) can switch back to it."
             }
             ("update", "found") => "The newest build among the zips in the updates folder of the games card.",
             ("update", "install") => {
-                "Restarts: the update is written next to this system, with your settings, and started. If it does not reach Home, this system comes back. Games and saves are kept."
+                "Writes the update next to this system while you keep playing. It starts at the next restart, with your settings. Games and saves are kept."
             }
-            ("datetime", "set") => "Sets the clock to the date and time above.",
+            ("update", "progress") => "The update is being written next to this system. You can keep playing.",
+            ("update", "restart") => {
+                "Starts the new system, with your settings. If it does not reach Home, this system comes back by itself."
+            }            ("datetime", "set") => "Sets the clock to the date and time above.",
             ("datetime", _) => "LEFT and RIGHT change it; Set the clock to keep it.",
             ("emulation", "retroarch") if self.in_game => "Opens RetroArch's own menu for this game. Leave it with Resume.",
             ("emulation", "retroarch") => "Opens RetroArch's own menu. Leave it with Quit RetroArch.",
@@ -516,12 +548,13 @@ impl SystemSettings {
                 it("update", "Update", Control::Open(None)),            ],
             "update" => {
                 let none = || "none".to_string();
-                let label = if self.armed.as_deref() == Some("install") { "Press A again to restart" } else { "Install and restart" };
-                vec![
+                let armed = |id: &str| self.armed.as_deref() == Some(id);
+                let ready = matches!(self.state, update::State::Ready(..));
+                let mut rows = vec![
                     it("installed", "Installed", Control::Info(self.installed.as_ref().map_or_else(none, Build::short))),
                     it(
                         "previous",
-                        "Previous system",
+                        if ready { "Next system" } else { "Previous system" },
                         Control::Info(self.previous.as_ref().map_or_else(none, |(s, b, rollback)| {
                             if *rollback {
                                 format!("{s}: {}, did not start", b.short())
@@ -530,9 +563,23 @@ impl SystemSettings {
                             }
                         })),
                     ),
-                    it("found", "In updates", Control::Info(self.found.as_ref().map_or_else(none, Build::short))),
-                    it("install", label, Control::Action),
-                ]
+                    it("found", "In updates", Control::Info(self.found.as_ref().map_or_else(none, |(_, b)| b.short()))),
+                ];
+                match &self.state {
+                    update::State::Busy(what) => rows.push(it("progress", "Installing", Control::Info(what.clone()))),
+                    update::State::Ready(..) => {
+                        let label = if armed("restart") { "Press A again to restart" } else { "Restart now" };
+                        rows.push(it("restart", label, Control::Action));
+                    }
+                    st => {
+                        if matches!(st, update::State::Failed(_)) {
+                            rows.push(it("failed", "Last install", Control::Info("failed".into())));
+                        }
+                        let label = if armed("install") { "Press A again to install" } else { "Install" };
+                        rows.push(it("install", label, Control::Action));
+                    }
+                }
+                rows
             }
             "datetime" => {
                 let names = ["Year", "Month", "Day", "Hour", "Minute"];
@@ -675,6 +722,11 @@ impl Provider for SystemSettings {
                 .collect();
         }
         let Some(page) = s.strip_prefix("system/") else { return vec![] };
+        if page == "update" {
+            // the install writes the other slot: its build changes too
+            self.state = update::state();
+            self.previous = update::previous();
+        }
         let icon = match page {
             "datetime" => "recent",
             "update" => "system",
@@ -716,7 +768,7 @@ impl Provider for SystemSettings {
     }
 
     fn live(&self, s: &str) -> bool {
-        s == "system/about"
+        s == "system/about" || (s == "system/update" && matches!(self.state, update::State::Busy(_)))
     }
 
     fn event(&mut self, s: &str, id: &str, ev: &Event) -> Reply {
@@ -739,10 +791,11 @@ impl Provider for SystemSettings {
             ("system", "update", Event::Activate) => {
                 self.installed = update::installed();
                 self.previous = update::previous();
-                self.found = update::found().map(|(_, b)| b);
+                self.found = update::found();
                 Self::open("update", "Update")
             }
             ("update", "install", Event::Activate) => self.install(armed),
+            ("update", "restart", Event::Activate) => self.restart(armed),
             ("datetime", "set", Event::Activate) => match self.date.apply() {
                 Ok(()) => Reply::Toast("Date and time set".into()),
                 Err(e) => {

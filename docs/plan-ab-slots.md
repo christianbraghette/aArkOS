@@ -221,22 +221,28 @@ build.txt   id, date, SHA-256 of every file above
 
 `SYSTEM` stored, not compressed again (`zip -0`, it is zstd already).
 
-In the running system, slot A running, B written:
+In the running system, slot A running, B written. No restart to install:
+Settings > System > Update > Install runs `update install <zip>` in the
+background (state in `/run/r36s/update.state`, shown live by the page):
 
-1. Check the zip (newest build; its id against `SYSTEMA.txt`; room on BOOT
-   for SYSTEM and on ROOT for the overlay copy).
+1. Check the zip (its id against `SYSTEMA.txt`; room on BOOT for SYSTEM
+   and on ROOT for the overlay copy).
 2. `rm -f $B/SYSTEMB.txt`: B no longer bootable.
 3. `fw.itb` -> `dd` onto p2 (FWB), read back, SHA-256.
 4. `SYSTEM` -> `$B/SYSTEMB`, SHA-256.
-5. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
-6. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
+5. `$B/SYSTEMB.txt` = the zip's build.txt; `/run/r36s/update.pending`.
+
+At the next shutdown (Restart now, or any restart / power off), the stop of
+the `r36s-update` service runs `update switch`, after Home and USB are
+stopped, so the changes made after the install go along too:
+
+6. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
+7. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
    loader at the next start, as today).
-7. `$B/SYSTEMB.txt` = the zip's build.txt.
-8. `fw_setenv slot B upgrade_available 1 bootcount 0`, sync, zip deleted,
-   reboot.
+8. `fw_setenv slot B upgrade_available 1 bootcount 0`, sync, zip deleted.
 
 A power cut before step 8 leaves `slot=A`: A starts as if nothing
-happened, and the next update overwrites B.
+happened, and the next install overwrites B.
 
 Settings > System > Update (`src/sysmenu/src/update.rs`): installed build
 = `SYSTEMx.txt` of the running slot. Settings > About: slot letter, the
