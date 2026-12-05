@@ -33,16 +33,20 @@ CONFIG_BOOTSTD_FULL=y
 CONFIG_BOOTSTD_BOOTCOMMAND=y
 # Boot (A/B slots, docs/plan-ab-slots.md): the slot from the environment
 # (slot=A|B, unset: A) picks the firmware partition, mmc 1:1 FWA or 1:2
-# FWB: /FIRMWARE (legacy uImage) + a device tree from that partition;
-# config.txt and this device's panel from BOOT (mmc 1:3). config.txt:
-#   board=<family>    dtbs/rk3326-r36s-<family>.dtb (auto or unset, or the
-#                     file missing: dtbs/rk3326-r36s-clone.dtb, the
-#                     default family)
-#   variant=<name>    + dtbs/variants/<family>-<name>.dtbo
-#   panel=<name>      + dtbs/overlays/<name>.dtbo (auto/search/unset:
+# FWB: a FIT image written raw (build.sh stage_image), read whole into
+# RAM (its size from its header), FIRMWARE (legacy uImage) and a device
+# tree taken from it with imxtract, which checks their SHA-256 (verify=,
+# unset: yes); config.txt and this device's panel from BOOT (mmc 1:3).
+# config.txt:
+#   board=<family>    rk3326-r36s-<family>.dtb (auto or unset, or not in
+#                     the image: rk3326-r36s-clone.dtb, the default family)
+#   variant=<name>    + variants,<family>-<name>.dtbo
+#   panel=<name>      + overlays,<name>.dtbo (auto/search/unset:
 #                     BOOT:/mipi-panel.dtbo)
 # An overlay that fails to apply reloads the board tree without it. The
-# firmware passes the resulting tree on to the system it boots.
+# firmware passes the resulting tree on to the system it boots. Nothing
+# started while a slot is on trial (upgrade_available=1): reset, so that
+# bootcount reaches bootlimit and altbootcmd goes back to the other slot.
 # Boot LED: the blue one of the clone and Soysauce boards (gpio0 PA0) is
 # U-Boot's boot-led on every board. The original board has a bicolor LED
 # on gpio2 PB5 (gpio bank C, pin 13; high red, low green, no off): it is
@@ -54,7 +58,7 @@ CONFIG_BOOTSTD_BOOTCOMMAND=y
 # A/B slot state (environment, see below) for the firmware and the system:
 # /chosen aarkos,slot (A or B), aarkos,trial (upgrade_available),
 # aarkos,bootcount, aarkos,rollback; the firmware passes the tree on.
-CONFIG_BOOTCOMMAND="led r36s:blue on; setenv bootslot A; setenv fwpart 1; if itest.s x${slot} == xB; then setenv bootslot B; setenv fwpart 2; fi; for d in 1 0; do if load mmc ${d}:${fwpart} ${kernel_addr_r} FIRMWARE; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:3 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb dtbs/rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb dtbs/rk3326-r36s-${board}.dtb; fi; if load mmc ${d}:${fwpart} ${fdt_addr_r} ${dtb}; then setenv dtbok 1; else setenv dtb dtbs/rk3326-r36s-clone.dtb; setenv variant; load mmc ${d}:${fwpart} ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && load mmc ${d}:${fwpart} ${fdtoverlay_addr_r} dtbs/variants/${board}-${variant}.dtbo; then fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:${fwpart} ${fdt_addr_r} ${dtb}; fi; setenv ovlpart 3; setenv ovl mipi-panel.dtbo; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x; then setenv ovlpart ${fwpart}; setenv ovl dtbs/overlays/${panel}.dtbo; fi; if load mmc ${d}:${ovlpart} ${fdtoverlay_addr_r} ${ovl} || load mmc ${d}:3 ${fdtoverlay_addr_r} mipi-panel.dtbo; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || load mmc ${d}:${fwpart} ${fdt_addr_r} ${dtb}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; fdt set /chosen aarkos,slot ${bootslot}; fdt set /chosen aarkos,trial ${upgrade_available}; fdt set /chosen aarkos,bootcount ${bootcount}; fdt set /chosen aarkos,rollback ${rollback}; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done"
+CONFIG_BOOTCOMMAND="led r36s:blue on; setenv bootslot A; setenv fwpart 1; if itest.s x${slot} == xB; then setenv bootslot B; setenv fwpart 2; fi; setenv fit ${ramdisk_addr_r}; for d in 1 0; do setenv fitok; if mmc dev ${d} && part start mmc ${d} ${fwpart} fwstart && mmc read ${fit} ${fwstart} 1 && fdt addr ${fit} && fdt header get fitsize totalsize; then setexpr fitblk ${fitsize} + 1ff; setexpr fitblk ${fitblk} / 200; if mmc read ${fit} ${fwstart} ${fitblk} && imxtract ${fit} FIRMWARE ${kernel_addr_r}; then setenv fitok 1; fi; fi; if itest.s x${fitok} == x1; then setenv panel auto; setenv board auto; setenv variant; if load mmc ${d}:3 ${scriptaddr} config.txt; then env import -t -r ${scriptaddr} ${filesize} panel board variant; fi; setenv ledorig; if itest.s x${board} == xoriginal; then setenv ledorig 1; fi; if itest.s x${board} == xauto && itest ${hwid_adc} -ge 140 && itest ${hwid_adc} -le 190; then setenv ledorig 1; fi; if itest.s x${ledorig} == x1; then gpio clear C13; fi; setenv dtb rk3326-r36s-clone.dtb; if itest.s x${board} != xauto && itest.s x${board} != x; then setenv dtb rk3326-r36s-${board}.dtb; fi; if imxtract ${fit} ${dtb} ${fdt_addr_r}; then setenv dtbok 1; else setenv dtb rk3326-r36s-clone.dtb; setenv variant; imxtract ${fit} ${dtb} ${fdt_addr_r}; fi; fdt addr ${fdt_addr_r}; fdt resize 8192; if itest.s x${variant} != x && imxtract ${fit} variants,${board}-${variant}.dtbo ${fdtoverlay_addr_r}; then fdt apply ${fdtoverlay_addr_r} || imxtract ${fit} ${dtb} ${fdt_addr_r}; fi; setenv ovlok; if itest.s x${panel} != xauto && itest.s x${panel} != xsearch && itest.s x${panel} != x && imxtract ${fit} overlays,${panel}.dtbo ${fdtoverlay_addr_r}; then setenv ovlok 1; fi; if itest.s x${ovlok} != x1 && load mmc ${d}:3 ${fdtoverlay_addr_r} mipi-panel.dtbo; then setenv ovlok 1; fi; if itest.s x${ovlok} == x1; then fdt addr ${fdt_addr_r}; fdt resize 8192; fdt apply ${fdtoverlay_addr_r} || imxtract ${fit} ${dtb} ${fdt_addr_r}; fi; fdt addr ${fdt_addr_r}; fdt resize 4096; fdt set /chosen aarkos,slot ${bootslot}; fdt set /chosen aarkos,trial ${upgrade_available}; fdt set /chosen aarkos,bootcount ${bootcount}; fdt set /chosen aarkos,rollback ${rollback}; bootm ${kernel_addr_r} - ${fdt_addr_r}; fi; done; if itest.s x${upgrade_available} == x1; then reset; fi"
 CONFIG_DISTRO_DEFAULTS=y
 # CONFIG_ANDROID_BOOT_IMAGE is not set
 CONFIG_FIT=y
@@ -78,7 +82,7 @@ CONFIG_SPL_ATF=y
 # CONFIG_CMD_BOOTD is not set
 # CONFIG_CMD_ELF is not set
 # CONFIG_CMD_IMI is not set
-# CONFIG_CMD_XIMG is not set
+CONFIG_CMD_XIMG=y
 # CONFIG_CMD_LZMADEC is not set
 # CONFIG_CMD_UNZIP is not set
 CONFIG_CMD_GPT=y

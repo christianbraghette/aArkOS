@@ -19,9 +19,11 @@ kernel/dts/overlays/<panel>.dtso            panels (&internal_display only:
                                             they apply to every family)
 ```
 
-On the card (the firmware partition of each system, FWA/FWB):
-`dtbs/rk3326-r36s-<family>.dtb`, `dtbs/variants/*.dtbo`,
-`dtbs/overlays/*.dtbo` (laid out as kernel/dts). `board=auto` starts clone, the default family. Which board runs is chosen on the device
+On the card: in the FIT image of each system's firmware partition
+(FWA/FWB, no file system), `rk3326-r36s-<family>.dtb`,
+`variants,<family>-<name>.dtbo`, `overlays,<panel>.dtbo` (the firmware
+unpacks them as `variants/`, `overlays/`). `board=auto` starts clone, the
+default family. Which board runs is chosen on the device
 (see "Choosing the board").
 
 Mainline bindings: `gpio-keys` (volume keys), `adc-keys`, `io-channel-mux` +
@@ -60,7 +62,7 @@ They start from rk3326-r36s-original.dts, their differences become variant
 overlays. Panels of another
 size than 640x480 also need the user interface to adapt.
 
-Variants (dtbs/variants/ in the firmware partition, chosen with config.txt variant= or recovery
+Variants (variants/ in the firmware image, chosen with config.txt variant= or recovery
 -> Board; the board ID resistor cannot tell them apart):
 
 - clone-v20: R36S V20, panel reset gpio3 PB7, panel supply gpio0 PB5,
@@ -172,9 +174,9 @@ Each family tree has `r36s,board = "<family>"` at its root, each variant
 overlay adds `r36s,board-variant`, so the running tree says what it is.
 
 **U-Boot** (bootloader/rk3326-handheld_defconfig) composes the tree from
-config.txt: `board=<family>` loads `dtbs/rk3326-r36s-<family>.dtb`
-(`auto`, unset or a missing file: `dtbs/rk3326-r36s-clone.dtb`), `variant=<name>`
-applies `dtbs/variants/<family>-<name>.dtbo`, then the panel overlay
+config.txt: `board=<family>` takes `rk3326-r36s-<family>.dtb` from the
+firmware image (`auto`, unset or not there: `rk3326-r36s-clone.dtb`),
+`variant=<name>` applies `variants,<family>-<name>.dtbo`, then the panel overlay
 (BOOT:/mipi-panel.dtbo). The device trees come from the firmware
 partition of the system being started. An overlay that fails to apply is left out. The firmware passes
 this tree on to the system, so aArkOS never needs to know the board.
@@ -186,7 +188,7 @@ this tree on to the system, so aArkOS never needs to know the board.
   reads) and the panel id: `board: clone (config.txt board=auto), board ID
   ADC 510, panel id fe:52:02/fe0000` (clone R36S V12 Variant 1).
 - With `board=auto`: the boards are searched when the resistor falls in
-  a range of `dtbs/board-ids.txt` that names another board than the
+  a range of `board-ids.txt` (firmware image) that names another board than the
   running one, or when the panel does not answer at all. The firmware
   kexecs itself with each candidate tree (family + variant + panel overlay
   + the `/memory` node U-Boot added), starting from the board the range
