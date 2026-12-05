@@ -100,7 +100,9 @@ Each file's header lists them; in short:
   regulator driver owns them and powers the OTG port with them. On the
   clone (`aarkos,boost-follows-id`) the charger turns the boost on with an
   OTG adapter on the port (extcon `USB-HOST`) and off otherwise, as the
-  port's 5 V (vcc_host) is always on there. A computer on the OTG port
+  port's 5 V (vcc_host) is always on there; the boost is also off while
+  the console sleeps, so a device on the port draws nothing then (it is
+  enumerated again at wake up). A computer on the OTG port
   never charges: its 5 V does not reach the charger's USB pin (`PLUG_IN`
   stays 0, also with OTG_EN set by hand), see the RK817 datasheet, Fig.
   4-16.

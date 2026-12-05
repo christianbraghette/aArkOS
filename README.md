@@ -260,7 +260,8 @@ Limitations:
 - **Clone, 5 V out:** the port gives 5 V to a USB device only through an
   OTG adapter (its ID pin turns the RK817's boost on); with anything else
   on the port the boost is off, so the console's 5 V never meets a
-  computer's.
+  computer's. In sleep the port gives no 5 V: a Wi-Fi dongle or gamepad
+  there connects again at wake up.
 - **Original and Soysauce:** USB adapters (Wi-Fi, gamepads) do not work
   while USB to a computer is on.
 

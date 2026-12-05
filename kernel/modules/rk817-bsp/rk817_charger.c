@@ -25,7 +25,8 @@
  * - no OTG 5 V control (OTG_EN, OTG_SLP_EN, the otg_switch regulator):
  *   the mainline regulator driver owns them and powers the R36S OTG port
  *   with them; the boost (BOOST_EN) only with aarkos,boost-follows-id,
- *   see rk817_charge_boost_follow_id();
+ *   see rk817_charge_boost_follow_id(), and off in sleep there, see
+ *   rk817_charge_suspend();
  * - the power supplies named rk817-charger and rk817-usb ("ac" and "usb");
  * - no i2c client; the driver registered by rk817_bsp_core.c as
  *   "rk817-bsp-charger".
@@ -1435,12 +1436,41 @@ static void rk817_charger_shutdown(struct platform_device *dev)
 	    charge->ac_in, charge->usb_in, charge->dc_in);
 }
 
+/*
+ * aArkOS: with aarkos,boost-follows-id (the clone) the OTG port's 5 V comes
+ * from the boost: off while the console sleeps, a USB device there (a Wi-Fi
+ * dongle, a gamepad) draws nothing from the battery. The plug worker is on a
+ * freezable workqueue, so it does not turn it on again before resume; at
+ * resume the boost follows the ID pin again and the USB host enumerates the
+ * device anew.
+ */
+static int rk817_charge_suspend(struct device *dev)
+{
+	struct rk817_charger *charge = dev_get_drvdata(dev);
+
+	if (charge->boost_follows_id && charge->boost_on)
+		rk817_charge_field_write(charge, BOOST_EN, RK817_BOOST_DISABLE);
+	return 0;
+}
+
+static int rk817_charge_resume(struct device *dev)
+{
+	struct rk817_charger *charge = dev_get_drvdata(dev);
+
+	rk817_charge_boost_follow_id(charge);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(rk817_charge_pm_ops, rk817_charge_suspend,
+				rk817_charge_resume);
+
 struct platform_driver rk817_charge_driver = {
 	.probe = rk817_charge_probe,
 	.shutdown = rk817_charger_shutdown,
 	.driver = {
 		.name = "rk817-bsp-charger",
 		.of_match_table = of_match_ptr(rk817_charge_of_match),
+		.pm = pm_sleep_ptr(&rk817_charge_pm_ops),
 	},
 };
 
