@@ -144,6 +144,11 @@ if [ -n "$trial" ] && [ -f /boot/tweaks-trial ]; then
 	esac
 fi
 
+# A/B slots: Home comes up, this system works. Ends the trial of the slot
+# after an update (without it, U-Boot goes back to the other slot after 2
+# starts) and logs a rollback U-Boot made (rootfs/slot)
+/usr/libexec/r36s/slot confirm
+
 quick=0
 while :; do
 	stopping && going_down

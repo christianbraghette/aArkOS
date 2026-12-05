@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-3.0-or-later
-# R36S: an update dropped in EASYROMS:/updates is staged on BOOT and the
-# console restarts for the firmware to install it (/usr/libexec/r36s/update).
+# R36S: an update dropped in EASYROMS:/updates is written to the slot not
+# running and the console restarts into it (/usr/libexec/r36s/update).
 # Before Home, so nothing else is running while the zip is unpacked.
 description="R36S: install an update from EASYROMS:/updates"
 

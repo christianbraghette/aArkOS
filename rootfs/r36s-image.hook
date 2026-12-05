@@ -1,8 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # kernel-hooks: extract the raw arm64 Image of Alpine's EFI zboot vmlinuz
-# as /boot/SYSTEM after every kernel install: the firmware kexecs it
-# (faster than gunzipping vmlinuz) and U-Boot can boot it as a fallback.
+# as /boot/Image after every kernel install. The firmware kexecs it from the
+# system slot (BOOT:/SYSTEMx, docs/plan-ab-slots.md): faster than gunzipping
+# vmlinuz. The kernel is pinned (build.sh): it changes only with a new
+# system image, together with its modules.
 # Arguments: <flavor> <new version> [<old version>]
 flavor="$1"
 new="$2"
@@ -10,7 +12,7 @@ new="$2"
 [ -n "$new" ] || exit 0
 
 src="/boot/vmlinuz-$flavor"
-dst="/boot/SYSTEM"
+dst="/boot/Image"
 [ -f "$src" ] || exit 0
 
 if [ "$(dd if="$src" bs=1 skip=4 count=4 2>/dev/null)" = "zimg" ]; then
@@ -21,5 +23,4 @@ else
 	gunzip -c "$src" > "$dst.tmp" 2>/dev/null || cp "$src" "$dst.tmp"
 fi
 mv "$dst.tmp" "$dst"
-rm -f /boot/Image	# name used before 2026-11
 echo "r36s: extracted $dst from $src ($new)"

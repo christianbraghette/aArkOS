@@ -146,7 +146,7 @@
 	 * (kernel/modules/panel-generic-dsi.c), because
 	 * mainline has no entry for these panels. Its panel_description
 	 * (timings, DSI flags, init sequence) comes from a panel overlay,
-	 * e.g. overlays/r36s-panel8.dtso, applied as /dtbs/mipi-panel.dtbo.
+	 * e.g. overlays/r36s-panel8.dtso, applied as BOOT:/mipi-panel.dtbo.
 	 */
 	internal_display: panel@0 {
 		compatible = "aarkos,generic-dsi";

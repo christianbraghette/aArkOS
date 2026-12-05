@@ -172,7 +172,7 @@ for a in "$@"; do
 	fi
 done
 
-for f in "$R/boot/SYSTEM" "$R/bin/busybox" "$B/kver"; do
+for f in "$R/boot/Image" "$R/bin/busybox" "$B/kver"; do
 	[ -e "$f" ] || die "$f missing: run build.sh once first"
 done
 for c in qemu-system-aarch64 ${CROSS}gcc python3 cpio; do
@@ -185,7 +185,7 @@ rm -rf "$W"
 IR="$W/ir"
 mkdir -p "$IR"/{bin,sbin,usr/sbin,lib,usr/bin,usr/lib/libretro,usr/libexec/r36s,usr/share/r36s} \
 	"$IR"/{dev,proc,sys,test,etc} "$OUT"
-cp "$R/boot/SYSTEM" "$W/Image"
+cp "$R/boot/Image" "$W/Image"
 cp "$R/bin/busybox" "$IR/bin/"
 ln -s busybox "$IR/bin/sh"
 cp "$R/lib/ld-musl-aarch64.so.1" "$IR/lib/"

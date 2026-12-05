@@ -82,6 +82,16 @@ CONFIG_PINCTRL_RK805=y
 # SD card + FAT
 CONFIG_BLOCK=y
 CONFIG_MSDOS_PARTITION=y
+# GPT (FWA, FWB, BOOT, ROOT, EASYROMS: docs/plan-ab-slots.md)
+CONFIG_PARTITION_ADVANCED=y
+CONFIG_EFI_PARTITION=y
+# The system slot BOOT:/SYSTEMx, a squashfs (zstd) the kernel and its
+# initramfs are loaded from, mounted through a loop device
+CONFIG_BLK_DEV=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_MISC_FILESYSTEMS=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_ZSTD=y
 CONFIG_MMC=y
 CONFIG_MMC_BLOCK=y
 CONFIG_MMC_DW=y

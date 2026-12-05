@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Settings › System › Update: the build installed (BOOT:/build.txt) and the
-//! newest one dropped in EASYROMS:/updates (the build.txt inside each zip),
-//! as rootfs/r36s-update picks it. Installing is a restart: the r36s-update
-//! service stages the zip at boot and the firmware moves it into place.
+//! Settings › System › Update: the build running (BOOT:/SYSTEMX.txt of the
+//! slot the firmware started, r36s.system=X), the one in the other slot, and
+//! the newest one dropped in EASYROMS:/updates (the build.txt inside each
+//! zip), as rootfs/r36s-update picks it. Installing is a restart: the
+//! r36s-update service writes the zip to the other slot at boot and starts
+//! it on trial (docs/plan-ab-slots.md).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const DIR: &str = "/roms/updates";
-const INSTALLED: &str = "/boot/build.txt";
 
 /// A build: its id and its date ("2026-12-04 15:30 UTC")
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,8 +39,36 @@ impl Build {
     }
 }
 
+/// The slot running: r36s.system= on the command line (A or B)
+pub fn slot() -> Option<char> {
+    let cmdline = std::fs::read_to_string("/proc/cmdline").ok()?;
+    cmdline.split_whitespace().find_map(|o| o.strip_prefix("r36s.system=")).and_then(|s| s.chars().next())
+}
+
+fn other(slot: char) -> char {
+    if slot == 'A' {
+        'B'
+    } else {
+        'A'
+    }
+}
+
+fn slot_build(slot: char) -> Option<Build> {
+    Build::parse(&std::fs::read_to_string(format!("/boot/SYSTEM{slot}.txt")).ok()?)
+}
+
+/// The build running
 pub fn installed() -> Option<Build> {
-    Build::parse(&std::fs::read_to_string(INSTALLED).ok()?)
+    slot_build(slot()?)
+}
+
+/// The build in the other slot (the system before the last update) and
+/// whether U-Boot came back from it at this start (it did not reach Home)
+pub fn previous() -> Option<(char, Build, bool)> {
+    let o = other(slot()?);
+    let rollback = std::fs::read("/proc/device-tree/chosen/aarkos,rollback")
+        .is_ok_and(|v| v.first() == Some(&(o as u8)));
+    Some((o, slot_build(o)?, rollback))
 }
 
 /// The build.txt of a zip (busybox unzip, as rootfs/r36s-update)
