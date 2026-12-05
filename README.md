@@ -59,7 +59,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
   to Home), + R1/L1 save/load state, + R2 fast forward.
-- **USB to a computer** (Settings > System, off by default): with a cable
+- **USB to a computer** (Settings > System, Files by default): with a cable
   from the OTG port to a computer, the games card and the logs show up as
   a phone's files do (MTP, no driver needed), and/or a console on a USB
   serial port (a login as root). On the clone board the cable decides
