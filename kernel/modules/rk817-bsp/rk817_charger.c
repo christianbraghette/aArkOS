@@ -22,9 +22,10 @@
  *   detection is the (dedicated) charger, see rk817_charge_plug_worker();
  *   anything on the OTG port (the mainline USB PHY's extcon) keeps the
  *   input at 450 mA, see rk817_charge_otg_port_in();
- * - no OTG 5 V or boost control (OTG_EN, BOOST_EN, OTG_SLP_EN, the
- *   otg_switch regulator): the mainline regulator driver owns them and
- *   powers the R36S OTG port with them;
+ * - no OTG 5 V control (OTG_EN, OTG_SLP_EN, the otg_switch regulator):
+ *   the mainline regulator driver owns them and powers the R36S OTG port
+ *   with them; the boost (BOOST_EN) only with aarkos,boost-follows-id,
+ *   see rk817_charge_boost_follow_id();
  * - the power supplies named rk817-charger and rk817-usb ("ac" and "usb");
  * - no i2c client; the driver registered by rk817_bsp_core.c as
  *   "rk817-bsp-charger".
@@ -335,6 +336,9 @@ struct rk817_charger {
 	unsigned long plug_jiffies;
 	bool logged_plug;
 	int logged_limit;
+	/* aArkOS: the boost follows the OTG port's ID pin (boost_follow_id) */
+	bool boost_follows_id;
+	bool boost_on;
 	u8 dc_in;
 	u8 prop_status;
 
@@ -952,6 +956,37 @@ static int rk817_charge_otg_port_evt(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+/*
+ * aArkOS: the boost (BOOST_EN) follows the OTG port's ID pin, on boards
+ * with aarkos,boost-follows-id (the R36S clone). There the port's 5 V
+ * (vcc_host) is always on and comes from the boost's node (USB_MID), which
+ * is also the charger's input: with the boost on, a computer's 5 V meets
+ * ours. A computer never charges the console: its 5 V does not reach the
+ * charger's USB pin (PLUG_IN stays 0, measured also with OTG_EN set), only
+ * the DC port charges. So the boost is on only with an OTG adapter
+ * on the port (ID low, the PHY's USB-HOST cable): a USB device gets 5 V,
+ * anything else (a computer, a charger, nothing) none from us. The RK817
+ * turns the boost off by itself when a charger comes on its own port: it is
+ * written again on every pass, as the vendor driver does once the charger
+ * is gone. The PHY reports nothing else that tells a computer from no
+ * cable: on the clone VBUS stays valid with nothing plugged in.
+ */
+static void rk817_charge_boost_follow_id(struct rk817_charger *charge)
+{
+	bool host;
+
+	if (!charge->boost_follows_id || !charge->cable_edev)
+		return;
+	host = extcon_get_state(charge->cable_edev, EXTCON_USB_HOST) > 0;
+	rk817_charge_field_write(charge, BOOST_EN,
+				 host ? RK817_BOOST_ENABLE : RK817_BOOST_DISABLE);
+	if (host != charge->boost_on)
+		dev_info(charge->dev, "OTG port: %s\n", host ?
+			 "OTG adapter, boost on (5 V out)" :
+			 "no OTG adapter, boost off");
+	charge->boost_on = host;
+}
+
 static void rk817_charge_plug_worker(struct work_struct *work)
 {
 	struct rk817_charger *charge = container_of(work,
@@ -961,6 +996,8 @@ static void rk817_charge_plug_worker(struct work_struct *work)
 	bool checking = false;
 	unsigned long end;
 	int limit;
+
+	rk817_charge_boost_follow_id(charge);
 
 	if (plug && !charge->dc_in)
 		charge->plug_jiffies = jiffies;
@@ -1130,6 +1167,10 @@ static int rk817_charge_parse_dt(struct rk817_charger *charge)
 	charge->res_div = (charge->pdata->sample_res == SAMPLE_RES_10MR) ?
 		       SAMPLE_RES_DIV1 : SAMPLE_RES_DIV2;
 
+	/* aArkOS: see rk817_charge_boost_follow_id(); on (always-on) until then */
+	charge->boost_follows_id = of_property_read_bool(np, "aarkos,boost-follows-id");
+	charge->boost_on = true;
+
 	pdata->dc_det_pin = devm_gpiod_get_optional(dev, "dc-det", GPIOD_IN);
 	if (IS_ERR_OR_NULL(pdata->dc_det_pin)) {
 		pdata->support_dc_det = false;
@@ -1178,6 +1219,10 @@ static void rk817_charge_irq_delay_work(struct work_struct *work)
 		charge->plugout_trigger = 0;
 		rk817_charge_set_chrg_param(charge, USB_TYPE_NONE_CHARGER);
 		rk817_charge_set_chrg_param(charge, DC_TYPE_NONE_CHARGER);
+		/* aArkOS: a charger on the DC port turned the boost off */
+		if (charge->boost_follows_id)
+			mod_delayed_work(charge->usb_charger_wq, &charge->usb_work,
+					 msecs_to_jiffies(10));
 	} else {
 		DBG("pmic: unknown irq\n");
 	}

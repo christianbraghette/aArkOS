@@ -95,9 +95,15 @@ Each file's header lists them; in short:
   the log). A charger plugged in starts at 450 mA (`(OTG port check)`) and
   gets `max_input_current` once the OTG port stayed free for 5 seconds: the
   PHY looks at the port every 2 s and its detection takes up to 0.7 s.
-- **No OTG or boost control.** The factory charger switches the RK817's
-  5 V boost and OTG switch; on mainline the regulator driver owns them and
-  powers the OTG port with them.
+- **No OTG switch control; boost control on the clone only.** The factory
+  charger switches the RK817's 5 V boost and OTG switch; on mainline the
+  regulator driver owns them and powers the OTG port with them. On the
+  clone (`aarkos,boost-follows-id`) the charger turns the boost on with an
+  OTG adapter on the port (extcon `USB-HOST`) and off otherwise, as the
+  port's 5 V (vcc_host) is always on there. A computer on the OTG port
+  never charges: its 5 V does not reach the charger's USB pin (`PLUG_IN`
+  stays 0, also with OTG_EN set by hand), see the RK817 datasheet, Fig.
+  4-16.
 - **Sleep length** from the boot time clock instead of the RTC.
 - **The gauge off at power off** (GG_EN, ADC_CONFIG0 bit 7; not for a
   reboot or the kexec into Alpine), on again at the next probe: with the
