@@ -102,18 +102,10 @@ impl Default for Settings {
             power_key: PowerKey::Sleep,
             perf_overlay: PerfOverlay::Off,
             menu_sounds: true,
-            usb_pc: if usb_role_switch_board() { UsbPc::Off } else { UsbPc::Files },
+            usb_pc: UsbPc::Off,
             wifi: true,
         }
     }
-}
-
-/// The OTG port has a role switch (original, Soysauce: no ID pin): there a
-/// gadget makes the port a device and USB adapters stop working, so USB to
-/// a computer is off by default; elsewhere (the clone) the ID pin decides
-/// and the default is files. From the device tree, as r36s-settings reads it.
-pub fn usb_role_switch_board() -> bool {
-    Path::new("/proc/device-tree/usb@ff300000/usb-role-switch").exists()
 }
 
 macro_rules! names {
@@ -551,7 +543,7 @@ mod tests {
         assert_eq!(d.with("perf_overlay", "compact").unwrap().perf_overlay, PerfOverlay::Compact);
         assert_eq!(d.with("screen_off", "2").unwrap().screen_off, 2);
         assert_eq!(d.with("dim", "0").unwrap().dim, false);
-        assert_eq!(d.with("usb_pc", "console").unwrap().usb_pc, UsbPc::Console);
+        assert_eq!(d.with("usb_pc", "files").unwrap().usb_pc, UsbPc::Files);
         assert!(d.with("usb_pc", "network").is_none());
         // clamped or unknown: refused, nothing changes
         assert!(d.with("brightness", "1").is_none());

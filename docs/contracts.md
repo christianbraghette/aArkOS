@@ -56,8 +56,7 @@ changed it, each time a menu opens. `r36s-settings` is for the boot and
 for scripts; while the daemon runs, its `set` goes through C7. Keys:
 volume, brightness, profile, screen_off, dim, sleep_after, power_key,
 perf_overlay, menu_sounds, usb_pc (off | files | console | both: applied by
-`/usr/libexec/r36s/usb-gadget`, at boot by the r36s-usb service; files by
-default, off on the boards whose OTG port has a role switch), wifi (1 | 0:
+`/usr/libexec/r36s/usb-gadget`, at boot by the r36s-usb service), wifi (1 | 0:
 Wi-Fi on USB adapters, applied by `/usr/libexec/r36s/wifi`; udev starts an
 adapter when it comes, if on; on by default).
 

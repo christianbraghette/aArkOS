@@ -2,8 +2,7 @@ dwc2 (CONFIG_USB_DWC2) for the R36S's OTG port as host and as a USB device
 (the gadget: files and console to a computer, rootfs/usb-gadget). ROCKNIX's
 RK3326 dwc2 patches (projects/ROCKNIX/devices/RK3326/patches/linux), tested
 there on an R36S clone in host and device mode (ROCKNIX PR #3455), rebased on
-the kernel aArkOS builds against, and one of ours; paths relative to
-drivers/usb/dwc2:
+the kernel aArkOS builds against; paths relative to drivers/usb/dwc2:
 
 003  gadget: fix a NULL pointer dereference restoring the device registers
      (resume from suspend in device mode)
@@ -14,11 +13,6 @@ drivers/usb/dwc2:
      go off before the computer's arrive (original and Soysauce boards)
 038  after an ID pin change, enable the D+ pull-up only once a gadget is
      bound: with USB to a computer off, the computer sees nothing (clone)
-ours a suspended bus shows as "suspended" in the gadget state
-     (/sys/class/udc/<udc>/state), as chipidea's udc does: on the clone
-     the OTG port's VBUS stays valid with nothing plugged in, so a cable
-     pulled out is only seen as the computer stopping the bus (r36s-sysmenu
-     sleeps then)
 
 SPDX-License-Identifier: GPL-2.0-only
 
@@ -84,33 +78,7 @@ diff -ruN dwc2.orig/core.h dwc2/core.h
  	struct regulator *usb33d;
  
  	spinlock_t lock;
-@@ -1223,6 +1226,7 @@
- 	unsigned int enabled:1;
- 	unsigned int connected:1;
- 	unsigned int remote_wakeup_allowed:1;
-+	enum usb_device_state resume_state;
- 	struct dwc2_hsotg_ep *eps_in[MAX_EPS_CHANNELS];
- 	struct dwc2_hsotg_ep *eps_out[MAX_EPS_CHANNELS];
- #endif /* CONFIG_USB_DWC2_PERIPHERAL || CONFIG_USB_DWC2_DUAL_ROLE */
-@@ -1436,6 +1440,8 @@
- void dwc2_gadget_enter_clock_gating(struct dwc2_hsotg *hsotg);
- void dwc2_gadget_exit_clock_gating(struct dwc2_hsotg *hsotg,
- 				   int rem_wakeup);
-+void dwc2_gadget_bus_suspended(struct dwc2_hsotg *hsotg);
-+void dwc2_gadget_bus_resumed(struct dwc2_hsotg *hsotg);
- int dwc2_hsotg_tx_fifo_count(struct dwc2_hsotg *hsotg);
- int dwc2_hsotg_tx_fifo_total_depth(struct dwc2_hsotg *hsotg);
- int dwc2_hsotg_tx_fifo_average_depth(struct dwc2_hsotg *hsotg);
-@@ -1483,6 +1489,8 @@
- static inline void dwc2_gadget_enter_clock_gating(struct dwc2_hsotg *hsotg) {}
- static inline void dwc2_gadget_exit_clock_gating(struct dwc2_hsotg *hsotg,
- 						 int rem_wakeup) {}
-+static inline void dwc2_gadget_bus_suspended(struct dwc2_hsotg *hsotg) {}
-+static inline void dwc2_gadget_bus_resumed(struct dwc2_hsotg *hsotg) {}
- static inline int dwc2_hsotg_tx_fifo_count(struct dwc2_hsotg *hsotg)
- { return 0; }
- static inline int dwc2_hsotg_tx_fifo_total_depth(struct dwc2_hsotg *hsotg)
-@@ -1504,6 +1512,7 @@
+@@ -1504,6 +1507,7 @@
  int dwc2_hcd_get_future_frame_number(struct dwc2_hsotg *hsotg, int us);
  void dwc2_hcd_connect(struct dwc2_hsotg *hsotg);
  void dwc2_hcd_disconnect(struct dwc2_hsotg *hsotg, bool force);
@@ -118,7 +86,7 @@ diff -ruN dwc2.orig/core.h dwc2/core.h
  void dwc2_hcd_start(struct dwc2_hsotg *hsotg);
  int dwc2_core_init(struct dwc2_hsotg *hsotg, bool initial_setup);
  int dwc2_port_suspend(struct dwc2_hsotg *hsotg, u16 windex);
-@@ -1531,6 +1540,7 @@
+@@ -1531,6 +1535,7 @@
  { return 0; }
  static inline void dwc2_hcd_connect(struct dwc2_hsotg *hsotg) {}
  static inline void dwc2_hcd_disconnect(struct dwc2_hsotg *hsotg, bool force) {}
@@ -126,37 +94,6 @@ diff -ruN dwc2.orig/core.h dwc2/core.h
  static inline void dwc2_hcd_start(struct dwc2_hsotg *hsotg) {}
  static inline void dwc2_hcd_remove(struct dwc2_hsotg *hsotg) {}
  static inline int dwc2_core_init(struct dwc2_hsotg *hsotg, bool initial_setup)
-diff -ruN dwc2.orig/core_intr.c dwc2/core_intr.c
---- a/core_intr.c
-+++ b/core_intr.c
-@@ -447,6 +447,9 @@
- 			    DWC2_POWER_DOWN_PARAM_NONE && hsotg->bus_suspended &&
- 			    !hsotg->params.no_clock_gating)
- 				dwc2_gadget_exit_clock_gating(hsotg, 0);
-+
-+			/* The bus runs again, whichever power-down was in use */
-+			dwc2_gadget_bus_resumed(hsotg);
- 		} else {
- 			/* Change to L0 state */
- 			hsotg->lx_state = DWC2_L0;
-@@ -574,6 +577,9 @@
- 			 */
- 			hsotg->lx_state = DWC2_L2;
- 
-+			/* "suspended" in the gadget state */
-+			dwc2_gadget_bus_suspended(hsotg);
-+
- 			/* Call gadget suspend callback */
- 			call_gadget(hsotg, suspend);
- 		}
-@@ -795,6 +801,7 @@
- 				if (ret)
- 					dev_err(hsotg->dev,
- 						"exit hibernation failed.\n");
-+				dwc2_gadget_bus_resumed(hsotg);
- 				call_gadget(hsotg, resume);
- 			} else {
- 				ret = dwc2_exit_hibernation(hsotg, 1, 0, 1);
 diff -ruN dwc2.orig/drd.c dwc2/drd.c
 --- a/drd.c
 +++ b/drd.c
@@ -208,45 +145,6 @@ diff -ruN dwc2.orig/gadget.c dwc2/gadget.c
  		    (dr->doepctl[i] & DXEPCTL_EPENA))
  			dr->doepdma[i] = hsotg->eps_out[i]->desc_list_dma;
  		dwc2_writel(hsotg, dr->doepdma[i], DOEPDMA(i));
-@@ -5742,7 +5742,38 @@
- 	}
- 
- 	/* Change to L0 state */
-+	dwc2_gadget_bus_resumed(hsotg);
- 	call_gadget(hsotg, resume);
- 	hsotg->lx_state = DWC2_L0;
- 	hsotg->bus_suspended = false;
- }
-+
-+/*
-+ * dwc2_gadget_bus_suspended() - The host stopped the bus: the gadget state
-+ * (/sys/class/udc/<udc>/state) goes to "suspended", as chipidea's udc does.
-+ * A computer that sleeps, and a cable pulled out where VBUS does not drop
-+ * (the R36S clone: its OTG port keeps a voltage with nothing plugged in),
-+ * look the same.
-+ *
-+ * @hsotg: Programming view of the DWC_otg controller
-+ */
-+void dwc2_gadget_bus_suspended(struct dwc2_hsotg *hsotg)
-+{
-+	if (hsotg->gadget.state == USB_STATE_SUSPENDED)
-+		return;
-+	hsotg->resume_state = hsotg->gadget.state;
-+	usb_gadget_set_state(&hsotg->gadget, USB_STATE_SUSPENDED);
-+}
-+
-+/*
-+ * dwc2_gadget_bus_resumed() - The bus runs again: the state from before
-+ * the suspend. A bus reset (the cable back in) goes through
-+ * dwc2_hsotg_disconnect: "not attached", then the new configuration.
-+ *
-+ * @hsotg: Programming view of the DWC_otg controller
-+ */
-+void dwc2_gadget_bus_resumed(struct dwc2_hsotg *hsotg)
-+{
-+	if (hsotg->gadget.state == USB_STATE_SUSPENDED)
-+		usb_gadget_set_state(&hsotg->gadget, hsotg->resume_state);
-+}
 diff -ruN dwc2.orig/hcd.c dwc2/hcd.c
 --- a/hcd.c
 +++ b/hcd.c

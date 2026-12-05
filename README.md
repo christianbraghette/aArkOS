@@ -58,8 +58,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
   to Home), + R1/L1 save/load state, + R2 fast forward.
-- **USB to a computer** (Settings > System, Files by default; off on the
-  original and Soysauce boards): with a cable
+- **USB to a computer** (Settings > System, off by default): with a cable
   from the OTG port to a computer, the games card and the logs show up as
   a phone's files do (MTP, no driver needed), and/or a console on a USB
   serial port (a login as root). On the clone board the cable decides
@@ -234,15 +233,7 @@ one for adapters, not the charging port) to the computer:
 The console runs `rootfs/usb-gadget` (configfs gadget, `umtprd` for MTP).
 The clone board follows its ID pin (OTG adapter = host, computer = device);
 the original and Soysauce boards have no ID pin known, so the port is a
-device while the setting is on and a host otherwise. That is why the
-setting is Files by default on the clone and off on the other two.
-
-While a computer uses it, the console does not sleep (that would cut the
-computer off, mid-copy): sleep, from the power key, the power menu or the
-idle timer, only turns the screen off, and the console sleeps as soon as
-the cable comes out or the computer goes to sleep (both stop the USB bus;
-on the clone the port's VBUS stays up with nothing plugged in, so the bus
-is what tells). A press before that turns the screen back on.
+device while the setting is on and a host otherwise.
 
 Recovery: hold VOLUME DOWN while powering on (boot menu, board and panel
 choice, wipe data, shell), or create an empty file named `recovery` on
