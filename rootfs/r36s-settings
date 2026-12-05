@@ -47,12 +47,7 @@ DEF_VOLUME=60
 DEF_PROFILE=balanced
 # the settings that only r36s-sysmenu and Home use: key, default, values
 # (a list, or "number")
-# USB to a computer: files, but off where the OTG port has a role switch
-# (original, Soysauce: a gadget makes it a device, USB adapters stop
-# working); as ui::settings::usb_role_switch_board
-DEF_USB_PC=files
-[ -e /proc/device-tree/usb@ff300000/usb-role-switch ] && DEF_USB_PC=off
-PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 usb_pc:$DEF_USB_PC:off|files|console|both wifi:1:0|1"
+PLAIN="screen_off:5:number dim:1:0|1 sleep_after:10:number power_key:sleep:sleep|menu perf_overlay:off:off|compact|full menu_sounds:1:0|1 usb_pc:off:off|files|console|both wifi:1:0|1"
 SYSMENU_CMD=/run/r36s/sysmenu.cmd	# r36s-sysmenu's command FIFO
 BL=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
 
