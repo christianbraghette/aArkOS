@@ -2,20 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # R36S firmware init
 #
-# U-Boot starts this kernel (/FIRMWARE on the FAT partition) directly; it is
-# the base/recovery system of the device.
+# U-Boot starts this kernel (/FIRMWARE on the firmware partition of the
+# slot, FWA or FWB) directly; it is the base/recovery system of the device.
+# A/B slots (docs/plan-ab-slots.md): slot X = FWX (this firmware and the
+# device trees) + BOOT:/SYSTEMX (the system: squashfs with its kernel,
+# initramfs, modules and rootfs) + ROOT:/overlay-X. U-Boot picks the slot
+# (its environment) and tells it in /chosen/aarkos,slot.
 #
-#   normal boot : splash "R36S" -> kexec into the DEFAULT entry of
-#                 extlinux/extlinux.conf on the FAT partition
+#   normal boot : splash "R36S" -> kexec into the kernel of BOOT:/SYSTEMX
 #   charging    : powered on by plugging the charger (RK817 ON_SOURCE bit 6)
 #                 -> charge screen; power key boots, unplugging powers off
-#   boot menu   : VOLUME UP held during boot -> list of the extlinux entries
+#   boot menu   : VOLUME UP held during boot -> system A or B, once
 #   recovery    : VOLUME DOWN held during boot -> menu
-#                 (boot menu, continue, display panel, board, wipe data,
-#                 shell, restart, power off)
+#                 (boot menu, continue, switch system, display panel,
+#                 board, wipe data, shell, restart, power off)
 #
-# Kernel options: r36s.next=<label>  extlinux entry to chain-load
-#                                    (default: DEFAULT of extlinux.conf)
+# Kernel options: r36s.next=A|B      system to start (default: the slot)
 #                 r36s.bootmenu      always show the boot menu
 #                 r36s.recovery      always show the recovery menu
 #                 r36s.charge        always enter the charge screen
@@ -35,11 +37,21 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 
-B=/boot LOG=/firmware.log NEXT=""
-CONF=$B/extlinux/extlinux.conf
+B=/boot FW=/fw LOG=/firmware.log NEXT=""
+# The system's command line (+ config.txt cmdline_extra=, r36s.system=X,
+# r36s.firmware and the tweaks)
+SYSTEM_CMDLINE="log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 fbcon=nodefer fbcon=logo-count:0 console=ttyS5,1500000"
+# U-Boot's environment (fw_env.config): the loader must end before it
+ENV_SECTOR=$((0x1F00000 / 512))
 FORCE_RECOVERY=no FORCE_BOOTMENU=no FORCE_CHARGE=no SHELL_ONLY=no PANEL_TRY="" PANEL_SCAN=""
 BOARD_TRY="" BOARD_SCAN=""
-mkdir -p $B
+mkdir -p $B $FW /slot
+# A/B slots: the state U-Boot started with, in the device tree it gave us
+# (/chosen/aarkos,*, see the bootloader defconfig). Without it (QEMU): A
+chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
+SLOT=$(chosen slot)
+[ "$SLOT" = B ] || SLOT=A
+other() { if [ "$1" = A ]; then echo B; else echo A; fi; }
 for opt in $(cat /proc/cmdline); do
 	case "$opt" in
 	r36s.next=*) NEXT="${opt#r36s.next=}" ;;
@@ -139,6 +151,7 @@ save_logs() {
 # flag by itself: every later mount complains)
 off() {
 	save_logs
+	mountpoint -q $FW && umount $FW
 	mountpoint -q $B && umount $B
 	sync
 	"$1" -f
@@ -158,17 +171,49 @@ boot_dev() {
 	return 1
 }
 
-mount_boot() {
-	mountpoint -q $B && return 0
-	i=0
-	while ! dev=$(boot_dev); do
-		[ $i -ge 100 ] && return 1
-		sleep 0.05
-		i=$((i + 1))
+# The firmware partition of this slot (FWA, FWB: the GPT partition name) on
+# the card BOOT is on: this firmware (for the panel and board searches,
+# which restart it) and the device trees
+fw_dev() {
+	local b disk p
+	b=$(boot_dev) || return 1
+	disk=$(basename "$(readlink -f "/sys/class/block/${b##*/}/..")")
+	for p in /sys/block/$disk/$disk*; do
+		grep -qx "PARTNAME=FW$SLOT" $p/uevent 2>/dev/null && { echo /dev/${p##*/}; return 0; }
 	done
-	mount -t vfat -o rw,noatime "$dev" $B || return 1
-	[ "$1" = quiet ] || log "boot partition $dev mounted"
+	return 1
 }
+
+# BOOT (read-write) and FWx (read only)
+mount_boot() {
+	if ! mountpoint -q $B; then
+		i=0
+		while ! dev=$(boot_dev); do
+			[ $i -ge 100 ] && return 1
+			sleep 0.05
+			i=$((i + 1))
+		done
+		mount -t vfat -o rw,noatime "$dev" $B || return 1
+		[ "$1" = quiet ] || log "boot partition $dev mounted"
+	fi
+	if ! mountpoint -q $FW; then
+		if dev=$(fw_dev) && mount -t vfat -o ro "$dev" $FW; then
+			[ "$1" = quiet ] || log "firmware partition $dev (FW$SLOT) mounted"
+		else
+			log "firmware partition FW$SLOT not found or not mountable"
+		fi
+	fi
+	return 0
+}
+umount_all() {
+	mountpoint -q $FW && umount $FW
+	umount $B
+}
+
+# The systems on BOOT: SYSTEMX, complete once SYSTEMX.txt (its build.txt)
+# is there: an update writes it last and deletes it first
+slot_ok() { [ -f $B/SYSTEM$1 ] && [ -f $B/SYSTEM$1.txt ]; }
+slot_field() { tr -d '\r' < $B/SYSTEM$1.txt 2>/dev/null | sed -n "s/^$2=//p"; }
 
 fail() {
 	log "FAILED: $*"
@@ -179,7 +224,7 @@ fail() {
 		echo "--- dmesg (tail)"
 		dmesg | tail -n 20 | cut -c1-79
 		echo
-		echo "Set DEFAULT alpine in extlinux/extlinux.conf to boot without it."
+		echo "Hold VOLUME UP at power on to start the other system (boot menu)."
 	} | tty1
 	recovery_menu
 }
@@ -197,58 +242,27 @@ show() {	# show <image> : redraw a full-screen PPM
 }
 
 # --------------------------------------------------------------------------
-# extlinux.conf helpers (the file may have CRLF line ends: edited on Windows)
-
-default_label() {
-	awk '{ sub(/\r$/, "") } tolower($1) == "default" { print $2; exit }' "$CONF"
-}
-
-# One line per bootable entry: "<label><TAB><menu label>". Entries that
-# start /FIRMWARE (this firmware) are left out: kexec into itself loops.
-list_entries() {
-	awk '
-		function out() {
-			if (cur != "" && lin != "" && tolower(lin) !~ /firmware$/)
-				print cur "\t" (name != "" ? name : cur)
-		}
-		{ sub(/\r$/, ""); k = tolower($1) }
-		k == "label" { out(); cur = $2; name = ""; lin = ""; next }
-		k == "menu" && tolower($2) == "label" {
-			s = $0; sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", s); name = s; next
-		}
-		k == "linux" || k == "kernel" { lin = $2 }
-		END { out() }
-	' "$CONF"
-}
-
-# Value of <key> in entry $NEXT
-entry_get() {
-	awk -v want="$NEXT" -v key="$1" '
-		{ sub(/\r$/, ""); k = tolower($1) }
-		k == "label" { cur = $2; next }
-		cur == want && k == key { sub(/^[ \t]*[^ \t]+[ \t]*/, ""); print; exit }
-	' "$CONF"
-}
-
-# --------------------------------------------------------------------------
-# load_next: resolve the entry to boot and "kexec -l" it. On error prints
-# the reason on stdout and returns 1 (no menus: it may run in the background)
+# load_next: resolve the system to start and "kexec -l" its kernel. On error
+# prints the reason on stdout and returns 1 (no menus: it may run in the
+# background). The system: r36s.next= or the boot menu's choice, else the
+# slot U-Boot started; one that is not complete on BOOT gives way to the
+# other one. Its kernel and initramfs are read from the squashfs
+# (BOOT:/SYSTEMX, mounted on /slot just for "kexec -l": kexec keeps them in
+# RAM).
 load_next() {
 	mount_boot || { echo "partition LABEL=BOOT not found"; return 1; }
-	[ -f "$CONF" ] || { echo "$CONF not found"; return 1; }
-
-	# Entry: r36s.next= / boot menu choice, else DEFAULT, else the first one
-	[ -n "$NEXT" ] || NEXT=$(default_label)
-	if ! list_entries | cut -f1 | grep -qxF "$NEXT"; then
-		[ -n "$NEXT" ] && log "entry '$NEXT' not bootable, using the first one"
-		NEXT=$(list_entries | head -n 1 | cut -f1)
+	[ -n "$NEXT" ] || NEXT=$SLOT
+	if ! slot_ok $NEXT; then
+		slot_ok $(other $NEXT) || { echo "no system on BOOT (SYSTEMA, SYSTEMB)"; return 1; }
+		log "system $NEXT missing or incomplete on BOOT, starting $(other $NEXT)"
+		NEXT=$(other $NEXT)
 	fi
-	[ -n "$NEXT" ] || { echo "no bootable entry in $CONF"; return 1; }
-
-	kernel=$(entry_get linux)
-	[ -n "$kernel" ] || kernel=$(entry_get kernel)
-	initrd=$(entry_get initrd) fdt=$(entry_get fdt) append=$(entry_get append)
-	log "next: $NEXT kernel=$kernel initrd=$initrd fdt=$fdt"
+	kernel=/slot/boot/Image initrd=/slot/boot/initramfs-stable
+	append="$SYSTEM_CMDLINE"
+	v=$(config_get cmdline_extra)
+	[ -n "$v" ] && append="$append $v"
+	append="$append r36s.system=$NEXT"
+	log "next: system $NEXT, build $(slot_field $NEXT id)"
 
 	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
 	# r36s.firmware: tells the system it was started by us (its times in
@@ -263,17 +277,13 @@ load_next() {
 	# the system confirms the trial once started, or runs its test
 	# (rootfs/frontend, tweak-test): r36s.tweak_trial=boot|test
 	[ $TWEAK_ON != no ] && append="$append r36s.tweak_trial=$TWEAK_ON"
-	set -- kexec --no-checks -l "$B$kernel" --append="$append r36s.firmware"
-	[ -n "$initrd" ] && set -- "$@" --initrd="$B$initrd"
-	# Device tree for the next kernel: the one U-Boot gave us. The .dtb file
-	# alone has no /memory node (U-Boot adds it), and a kernel started
+	set -- kexec --no-checks -l "$kernel" --initrd="$initrd" --append="$append r36s.firmware"
+	# Device tree for the next kernel: the one U-Boot gave us (the slot's
+	# board tree with this device's panel, and /chosen/aarkos,*). A .dtb
+	# file alone has no /memory node (U-Boot adds it), and a kernel started
 	# without it cannot find its RAM and hangs immediately.
 	if [ -r /sys/firmware/fdt ]; then
 		cp /sys/firmware/fdt /next.dtb
-	elif [ -n "$fdt" ]; then
-		cp "$B$fdt" /next.dtb
-	fi
-	if [ -f /next.dtb ]; then
 		# config.txt cpu_max=1512 (1560/1608: overclock): the CPU's top
 		# speed; anything else or no line, 1512
 		v=$(config_get cpu_max)
@@ -292,18 +302,26 @@ load_next() {
 		set -- "$@" --dtb=/next.dtb
 	fi
 	t0=$(cut -d' ' -f1 /proc/uptime)
-	"$@" 2>> $LOG || { echo "kexec -l failed ($NEXT: $kernel)"; return 1; }
+	mountpoint -q /slot && umount /slot
+	mount -t squashfs -o loop,ro $B/SYSTEM$NEXT /slot 2>> $LOG ||
+		{ echo "cannot mount SYSTEM$NEXT"; return 1; }
+	if ! "$@" 2>> $LOG; then
+		umount /slot
+		echo "kexec -l failed (system $NEXT)"
+		return 1
+	fi
+	umount /slot
 	t1=$(cut -d' ' -f1 /proc/uptime)
-	log "kexec -l $kernel took $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }') s"
+	log "kexec -l of system $NEXT took $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }') s"
 	echo "$NEXT" > /next.label
 }
 
 # run_next: start the kernel loaded by load_next
 run_next() {
 	NEXT=$(cat /next.label 2>/dev/null)
-	log "kexec -e: starting $NEXT"
+	log "kexec -e: starting system $NEXT"
 	save_logs
-	umount $B
+	umount_all
 
 	if [ "$SHELL_ONLY" = yes ]; then
 		echo "r36s.shell: run 'kexec -e' to continue" > /dev/console
@@ -374,53 +392,76 @@ menu() {
 
 HINT='   Up/Down or Vol+/Vol-: move\n   A, Start or Power: select'
 
-# Boot menu: the entries of extlinux.conf. Returns 1 on "Back".
+# Boot menu: the systems on BOOT; the one chosen starts once (the slot in
+# U-Boot's environment does not change). It starts with this firmware and
+# this slot's device trees. Returns 1 on "Back".
 boot_menu() {
 	log "boot menu"
 	mount_boot || fail "partition LABEL=BOOT not found"
-	[ -f "$CONF" ] || fail "$CONF not found"
-	def=$(default_label)
-	labels=""
+	slots=""
 	set --
-	while IFS='	' read -r label name; do
-		[ -n "$label" ] || continue
-		[ "$label" = "$def" ] && name="$name (default)"
-		set -- "$@" "$name"
-		labels="$labels$label
-"
-	done <<-EOT
-	$(list_entries)
-	EOT
-	[ -n "$labels" ] || fail "no bootable entry in $CONF"
+	for s in A B; do
+		slot_ok $s || continue
+		label="System $s - $(slot_field $s id) $(slot_field $s date | sed 's/ UTC$//')"
+		[ $s = $SLOT ] && label="$label (in use)"
+		set -- "$@" "$label"
+		slots="$slots$s"
+	done
+	[ -n "$slots" ] || fail "no system on BOOT (SYSTEMA, SYSTEMB)"
 	set -- "$@" "Back"
 	c=$(menu "R36S - BOOT MENU" "$HINT\n   B: back" "$@")
 	if [ "$c" = 0 ] || [ "$c" -eq $# ]; then
 		log "boot menu: back"
 		return 1
 	fi
-	NEXT=$(printf '%s' "$labels" | sed -n "${c}p")
-	log "boot menu: $NEXT"
+	NEXT=$(echo "$slots" | cut -c"$c")
+	log "boot menu: system $NEXT"
 	printf '\033[2J\033[H' | tty1
 	boot_next
+}
+
+# Switch system: the other slot starts from now on (U-Boot's environment:
+# slot=, no trial). A restart, so that U-Boot starts the other slot's
+# firmware too.
+switch_system() {
+	mount_boot || { log "switch system: BOOT partition not found"; return; }
+	o=$(other $SLOT)
+	if ! slot_ok $o; then
+		log "switch system: no system $o"
+		menu "R36S - SWITCH SYSTEM" \
+			"   There is no system $o on this card.\n\n   A or B: back" "Back" >/dev/null
+		return
+	fi
+	c=$(menu "R36S - SWITCH TO SYSTEM $o?" \
+		"   System $o: build $(slot_field $o id), $(slot_field $o date).\n   It starts from now on; system $SLOT stays on the card.\n\n$HINT\n   B: back" \
+		"No, go back" "Yes, switch to system $o")
+	[ "$c" = 2 ] || { log "switch system: cancelled"; return; }
+	if ! printf 'slot %s\nupgrade_available 0\nbootcount 0\nrollback\n' $o | fw_setenv -s - 2>> $LOG; then
+		log "switch system: fw_setenv failed"
+		return
+	fi
+	log "switch system: $SLOT -> $o, restarting"
+	off reboot
 }
 
 recovery_menu() {
 	log "recovery menu"
 	while :; do
 		c=$(menu "R36S - RECOVERY" "$HINT" \
-			"Boot menu" "Continue boot" "Display panel" "Board" "Wipe data" "Shell" "Restart" "Power off")
+			"Boot menu" "Continue boot" "Switch system (now $SLOT)" "Display panel" "Board" "Wipe data" "Shell" "Restart" "Power off")
 		case $c in
 		1) boot_menu ;;
 		2) printf '\033[2J\033[H' | tty1; log "recovery: continue"
 		   NEXT=$CMD_NEXT; boot_next ;;
-		3) log "recovery: display panel"; panel_menu ;;
-		4) log "recovery: board"; board_menu ;;
-		5) log "recovery: wipe data"; wipe_menu ;;
-		6) log "recovery: shell"
+		3) log "recovery: switch system"; switch_system ;;
+		4) log "recovery: display panel"; panel_menu ;;
+		5) log "recovery: board"; board_menu ;;
+		6) log "recovery: wipe data"; wipe_menu ;;
+		7) log "recovery: shell"
 		   printf '\033[2J\033[H\033[?25hShell (USB keyboard). Type "exit" to return to the menu.\n\n' | tty1
 		   sh </dev/tty1 >/dev/tty1 2>&1 ;;
-		7) log "recovery: restart"; off reboot ;;
-		8) log "recovery: power off"; off poweroff ;;
+		8) log "recovery: restart"; off reboot ;;
+		9) log "recovery: power off"; off poweroff ;;
 		esac
 	done
 }
@@ -480,9 +521,9 @@ wipe_menu() {
 }
 
 # --------------------------------------------------------------------------
-# Display panel. The panel is a device tree overlay on the FAT partition:
-#   /boot/dtbs/overlays/<name>.dtbo     the known panels
-#   /boot/dtbs/mipi-panel.dtbo          this device's panel (U-Boot applies it)
+# Display panel. The panel is a device tree overlay:
+#   FWx:/dtbs/overlays/<name>.dtbo     the known panels (this slot's)
+#   BOOT:/mipi-panel.dtbo              this device's panel (U-Boot applies it)
 # A candidate is tried by merging it into the running device tree and
 # kexec'ing this firmware again (about a second, no power cycle):
 #   r36s.paneltry=<name>       this boot shows panel <name>: A keeps it
@@ -490,7 +531,7 @@ wipe_menu() {
 #                              tries the next panel; after a full round the
 #                              saved panel (mipi-panel.dtbo) comes back
 # Without panelscan, B or no key goes back to the saved panel.
-PANELS=$B/dtbs/overlays PANEL_SAVED=$B/dtbs/mipi-panel.dtbo
+PANELS=$FW/dtbs/overlays PANEL_SAVED=$B/mipi-panel.dtbo
 PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
 
 panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
@@ -662,9 +703,9 @@ tweak_dtb() {
 panel_config() { v=$(config_get panel); echo "${v:-auto}"; }
 panel_forced() { case "$(panel_config)" in auto|search) return 1 ;; esac; }
 
-# dtbs/overlays/panel-ids.txt: "<panel_id> <panel>" lines, learnt when a panel is
+# BOOT:/panel-ids.txt: "<panel_id> <panel>" lines, learnt when a panel is
 # confirmed with A (and shipped for the panels we know)
-PANEL_IDS=$B/dtbs/overlays/panel-ids.txt
+PANEL_IDS=$B/panel-ids.txt
 panel_by_id() {
 	[ -f $PANEL_IDS ] && tr -d '\r' < $PANEL_IDS | awk -v id="$1" '$1 == id { print $2; exit }'
 }
@@ -727,10 +768,10 @@ panel_kexec() {
 	log "panel: restarting the firmware with panel $1${2:+ (search from $2)}"
 	preload_cancel
 	# -c: kexec_load; kexec_file_load (tried first) does not take uImage
-	kexec -c --no-checks -l $B/FIRMWARE --dtb=/panel.dtb --append="$args" 2>> $LOG ||
+	kexec -c --no-checks -l $FW/FIRMWARE --dtb=/panel.dtb --append="$args" 2>> $LOG ||
 		{ log "panel: kexec -l failed"; return 1; }
 	save_logs
-	umount $B
+	umount_all
 	kexec -e
 	log "panel: kexec -e returned"
 	return 1
@@ -825,9 +866,9 @@ panel_menu() {
 # --------------------------------------------------------------------------
 # Board. The same device is sold on different boards: buttons, sticks,
 # display power and the PMIC are wired differently. Each board family has
-# its device tree on the FAT partition, smaller differences are overlays:
-#   /boot/dtbs/rk3326-r36s-<family>.dtb              (property r36s,board)
-#   /boot/dtbs/variants/<family>-<variant>.dtbo      (r36s,board-variant)
+# its device tree on the firmware partition, smaller differences are overlays:
+#   FWx:/dtbs/rk3326-r36s-<family>.dtb               (property r36s,board)
+#   FWx:/dtbs/variants/<family>-<variant>.dtbo       (r36s,board-variant)
 # U-Boot starts this firmware on the board config.txt names (board=,
 # variant=; board=auto: the default family, clone) plus the panel overlay,
 # and the system gets the same tree. A candidate is tried like a panel: its tree is
@@ -838,8 +879,8 @@ panel_menu() {
 #                                       answers is kept
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
-DTBS=$B/dtbs VARIANTS=$B/dtbs/variants
-BOARD_IDS=$B/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
+DTBS=$FW/dtbs VARIANTS=$FW/dtbs/variants
+BOARD_IDS=$FW/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
 board_current() {
@@ -870,7 +911,7 @@ board_adc() {
 	done
 }
 
-# dtbs/board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
+# FWx:/dtbs/board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
 # U-Boot scripts use (shipped, never written here)
 board_by_adc() {
 	case "$1" in ""|*[!0-9]*) return ;; esac
@@ -927,16 +968,21 @@ board_kexec() {
 			awk '{ for (i = 1; i + 3 <= NF; i += 4) printf "%s%s%s%s ", $i, $(i + 1), $(i + 2), $(i + 3) }') ||
 			{ log "board: cannot copy $n"; return 1; }
 	done
+	# and the A/B slot state U-Boot started with (the system reads it too)
+	fdtput -c /board.dtb /chosen 2>/dev/null
+	for p in slot trial bootcount rollback; do
+		fdtput -t s /board.dtb /chosen aarkos,$p "$(chosen $p)" 2>> $LOG
+	done
 	args=$(firmware_cmdline | tr ' ' '\n' | grep -v -e '^r36s\.board' -e '^$' | tr '\n' ' ')
 	args=${args% }
 	[ $mode = try ] && args="$args r36s.boardtry=$want"
 	[ -n "$scan" ] && args="$args r36s.boardscan=$scan"
 	log "board: restarting the firmware on $want${scan:+ (search from $scan)}"
 	preload_cancel
-	kexec -c --no-checks -l $B/FIRMWARE --dtb=/board.dtb --append="$args" 2>> $LOG ||
+	kexec -c --no-checks -l $FW/FIRMWARE --dtb=/board.dtb --append="$args" 2>> $LOG ||
 		{ log "board: kexec -l failed"; return 1; }
 	save_logs
-	umount $B
+	umount_all
 	kexec -e
 	log "board: kexec -e returned"
 	return 1
@@ -1052,50 +1098,8 @@ board_menu() {
 }
 
 # --------------------------------------------------------------------------
-# System update staged by Alpine (rootfs/r36s-update, from an update zip in
-# EASYROMS:/updates): BOOT:/.update holds the new files laid out as on
-# BOOT, all of them checked against the build's SHA-256 list once .ready is
-# there. Here nothing on BOOT is in use: the files are moved into place,
-# build.txt last, then a restart, so the new firmware runs (and writes the
-# new LOADER, below). Power lost in the middle: what is left is moved at
-# the next start. A staging without .ready was cut short: removed (the zip
-# is still there, Alpine stages it again).
-UPDATE_DIR=$B/.update
-apply_update() {
-	local id f bad=0
-	[ -d $UPDATE_DIR ] || return 0
-	if [ ! -f $UPDATE_DIR/.ready ]; then
-		log "update: unfinished staging, removed"
-		rm -rf $UPDATE_DIR; sync
-		return 0
-	fi
-	id=$(sed -n 's/^id=//p' $UPDATE_DIR/build.txt 2>/dev/null | tr -d '\r')
-	log "update: installing build $id"
-	printf '\033[2J\033[H\n   Installing the update, do not power off...\n' | tty1
-	( cd $UPDATE_DIR && find . -type f ! -name .ready ! -name build.txt ) > /update.list
-	while read -r f; do
-		f=${f#./}
-		mkdir -p "$B/$(dirname "$f")"
-		mv -f "$UPDATE_DIR/$f" "$B/$f" || { log "update: cannot move $f"; bad=1; }
-	done < /update.list
-	if [ $bad = 1 ]; then
-		# kept: tried again at the next start
-		log "update: FAILED, build $id not complete"
-		printf '   FAILED: see logs/system.log.\n' | tty1
-		sync; sleep 5
-		return 0
-	fi
-	mv -f $UPDATE_DIR/build.txt $B/build.txt
-	rm -rf $UPDATE_DIR
-	sync
-	log "update: build $id installed, restarting"
-	printf '   Done, restarting.\n' | tty1
-	off reboot
-}
-
-# --------------------------------------------------------------------------
 # Loader update: BOOT:/LOADER (from the update zip) is the loader that sits
-# in front of BOOT on the same card, from sector 64 (TPL + miniloader,
+# in front of the partitions on the same card, from sector 64 (TPL + miniloader,
 # U-Boot, BL31; build.sh stage_uboot). When it differs from the one there it
 # is written, flushed and read back; the file is then deleted. Only onto a
 # card whose loader starts as this one does (the same TPL header, the first
@@ -1111,8 +1115,8 @@ loader_update() {
 	size=$(stat -c %s "$new")
 	n=$(( (size + 511) / 512 ))
 	if [ ! -b "$disk" ] || [ $((size % 512)) -ne 0 ] ||
-		[ $((LOADER_SECTOR + n)) -ge $(cat /sys/class/block/${dev##*/}/start) ]; then
-		log "loader: LOADER does not fit in front of BOOT on $disk, left alone"
+		[ $((LOADER_SECTOR + n)) -gt $ENV_SECTOR ]; then
+		log "loader: LOADER does not fit in front of U-Boot's environment on $disk, left alone"
 		rm -f "$new"; sync
 		return 0
 	fi
@@ -1274,9 +1278,7 @@ charge_screen() {
 # --------------------------------------------------------------------------
 log_timeline
 log "init started"
-# A/B slots (docs/plan-ab-slots.md): the state U-Boot started with, in the
-# device tree it gave us (/chosen/aarkos,*, see the bootloader defconfig)
-chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
+# A/B slots: the state U-Boot started with (chosen(), at the top)
 if [ -e /proc/device-tree/chosen/aarkos,slot ]; then
 	if [ "$(chosen trial)" = 1 ]; then
 		log "slot $(chosen slot), on trial: start $(chosen bootcount)"
@@ -1312,9 +1314,7 @@ esac
 # Board: a candidate being tried (r36s.boardtry), else log it and, with
 # board=auto, recognise it
 mount_boot quiet
-# A system update staged by Alpine (BOOT:/.update), then a new loader from
-# the update (BOOT:/LOADER), before anything else
-apply_update
+# A new loader from an update (BOOT:/LOADER), before anything else
 loader_update
 if [ -n "$BOARD_TRY" ]; then
 	board_try

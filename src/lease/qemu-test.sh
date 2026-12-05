@@ -5,7 +5,7 @@
 #
 # Boots the aArkOS kernel (aarch64 "virt") with the vkms virtual KMS driver
 # (enable_overlay=1: primary + overlay + cursor plane per CRTC, like the
-# R36S VOP), the real build rootfs.squashfs as a read-only disk (overlay +
+# R36S VOP), the real build SYSTEM squashfs as a read-only disk (overlay +
 # tmpfs on top, chroot), and runs in the guest:
 #   T1  lease-demo + lease-client (RetroArch's KMS calls, no GPU) via the shim
 #   T2  the same without the shim (-n): the client must NOT get the display
@@ -20,7 +20,7 @@
 #
 # Environment:
 #   WORKDIR      build.sh's folder (default /root/r36s-build), read only:
-#                kernel (rootfs/boot/SYSTEM), modules, busybox, rootfs.squashfs
+#                kernel (rootfs/boot/Image), modules, busybox, SYSTEM
 #   LEASE_CHROOT Alpine edge aarch64 chroot used to compile against musl
 #                (default /root/aarkos-lease-alpine, created when missing:
 #                needs network and qemu-aarch64 binfmt, as build.sh)
@@ -35,7 +35,7 @@ W="${LEASE_WORK:-/root/aarkos-lease-qemu}"
 TIMEOUT="${QEMU_TIMEOUT:-900}"
 die() { echo "qemu-test.sh: $*" >&2; exit 2; }
 
-for f in "$R/boot/SYSTEM" "$R/bin/busybox" "$B/kver" "$B/rootfs.squashfs"; do
+for f in "$R/boot/Image" "$R/bin/busybox" "$B/kver" "$B/SYSTEM"; do
 	[ -e "$f" ] || die "$f missing: run build.sh once first"
 done
 command -v qemu-system-aarch64 >/dev/null || die "qemu-system-aarch64 not installed"
@@ -62,7 +62,7 @@ chroot "$A" /bin/sh -c "cd /build && make"
 rm -rf "$W"
 IR="$W/ir"
 mkdir -p "$IR"/{bin,sbin,usr/bin,usr/sbin,lib,dev,proc,sys,sq,up,nr,lease}
-cp "$R/boot/SYSTEM" "$W/Image"
+cp "$R/boot/Image" "$W/Image"
 cp "$R/bin/busybox" "$IR/bin/"
 ln -s busybox "$IR/bin/sh"
 cp "$R/lib/ld-musl-aarch64.so.1" "$IR/lib/"
@@ -91,7 +91,7 @@ modprobe vkms enable_overlay=1 enable_cursor=1
 n=0; while [ ! -e /dev/vda ] || [ ! -e /dev/dri/card0 ]; do
 	n=$((n + 1)); [ $n -gt 100 ] && break; sleep 0.1
 done
-mount -t squashfs -o ro /dev/vda /sq || echo "FAIL mount rootfs.squashfs"
+mount -t squashfs -o ro /dev/vda /sq || echo "FAIL mount SYSTEM"
 mount -t tmpfs up /up
 mkdir -p /up/u /up/w
 mount -t overlay overlay -o lowerdir=/sq,upperdir=/up/u,workdir=/up/w /nr
@@ -191,7 +191,7 @@ EOF
 echo "qemu-test.sh: booting (log: $W/serial.log)"
 timeout "$TIMEOUT" qemu-system-aarch64 -M virt -cpu cortex-a53 -m 2048 -smp 4 \
 	-kernel "$W/Image" -initrd "$W/initrd.gz" -append "console=ttyAMA0 rdinit=/init quiet" \
-	-drive "file=$B/rootfs.squashfs,if=none,format=raw,readonly=on,id=rootfs" \
+	-drive "file=$B/SYSTEM,if=none,format=raw,readonly=on,id=rootfs" \
 	-device virtio-blk-device,drive=rootfs \
 	-display none -serial "file:$W/serial.log" -no-reboot || true
 tr -d '\r' < "$W/serial.log" > "$W/guest.log"

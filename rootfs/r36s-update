@@ -4,22 +4,34 @@
 # computer, Files, or with the card in a PC): alpine-r36s-update.zip as
 # build.sh makes it, any name ending in .zip.
 #
-#   /usr/libexec/r36s/update   look for an update, stage it, restart (the
-#                              r36s-update service, at boot)
+#   /usr/libexec/r36s/update   look for an update, install it in the other
+#                              slot, restart into it (the r36s-update
+#                              service, at boot)
 #
-# The newest build among the zips (the date in their build.txt) is taken,
-# the others are deleted. Its build already on BOOT (the same id in
-# build.txt): deleted, nothing to do. Otherwise it is unpacked into
-# BOOT:/.update, every file checked against the zip's build.txt (SHA-256),
-# then BOOT:/.update/.ready written and the zip deleted, and the console
-# restarts: the firmware moves the files into place, where nothing on BOOT
-# is in use (firmware/init, apply_update). A zip that cannot be used
-# (damaged, no build.txt, no room on BOOT) is renamed to .zip.failed, so
-# it is not tried at every start; the reason is in the boot log.
+# A/B slots (docs/plan-ab-slots.md): the update goes to the slot that is not
+# running, O, while this one, C, keeps working:
+#   1. the newest build among the zips (the date in their build.txt) is
+#      taken, the others are deleted; the build already running (its id in
+#      BOOT:/SYSTEMC.txt): deleted, nothing to do
+#   2. BOOT:/SYSTEMO.txt deleted: slot O is not bootable while it is written
+#   3. fw.img written onto FWO (the firmware partition of slot O), read back
+#   4. SYSTEM written to BOOT:/SYSTEMO
+#      (3 and 4 checked against the zip's build.txt, SHA-256)
+#   5. ROOT:/overlay-C copied to ROOT:/overlay-O: the changes to the system
+#      (settings, Wi-Fi networks, packages) go along
+#   6. LOADER, README.txt, wipe.list onto BOOT (the firmware writes the
+#      loader at the next start)
+#   7. BOOT:/SYSTEMO.txt = the zip's build.txt: slot O complete
+#   8. U-Boot's environment: slot=O on trial (rootfs/slot), the zip deleted,
+#      restart. If Home does not come up in 2 starts, U-Boot goes back to C,
+#      which is as it was.
+# A power cut before 8 leaves slot C starting as before. A zip that cannot
+# be used (damaged, no build.txt, no room) is renamed to .zip.failed, so it
+# is not tried at every start; the reason is in the boot log.
 
 DIR=/roms/updates
 B=/boot
-STAGE=$B/.update
+D=/data
 
 log() { /usr/libexec/r36s/log update "$*"; }
 say() { printf '%b' "$*" > /dev/tty1 2>/dev/null; }
@@ -28,13 +40,32 @@ say() { printf '%b' "$*" > /dev/tty1 2>/dev/null; }
 zip_field() {
 	unzip -p "$1" build.txt 2>/dev/null | tr -d '\r' | sed -n "s/^$2=//p"
 }
+# the SHA-256 build.txt lists for <file>
+zip_sum() {
+	unzip -p "$1" build.txt 2>/dev/null | tr -d '\r' | awk -v f="$2" '$2 == f { print $1; exit }'
+}
+# the size of <file> in the zip
+zip_size() {
+	unzip -l "$1" 2>/dev/null | awk -v f="$2" '$NF == f { print $1; exit }'
+}
 
 failed() {
 	log "$(basename "$1"): $2, renamed to .failed"
 	say "   $2: not installed.\n"
-	rm -rf "$STAGE"; sync
+	sync
 	mv -f "$1" "$1.failed"
 	sleep 5
+}
+
+# The partition named <name> (GPT) on the card BOOT is on
+part_by_name() {
+	local b disk p
+	b=$(awk -v m=$B '$2 == m { print $1; exit }' /proc/mounts)
+	disk=$(basename "$(readlink -f "/sys/class/block/${b##*/}/..")")
+	for p in /sys/block/$disk/$disk*; do
+		grep -qx "PARTNAME=$1" $p/uevent 2>/dev/null && { echo /dev/${p##*/}; return 0; }
+	done
+	return 1
 }
 
 mkdir -p "$DIR" 2>/dev/null || exit 0
@@ -58,40 +89,116 @@ done
 [ -n "$newest" ] || exit 0
 z=$newest
 id=$(zip_field "$z" id)
-cur=$(tr -d '\r' < $B/build.txt 2>/dev/null | sed -n 's/^id=//p')
+
+C=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^r36s\.system=//p' | tail -n 1)
+case "$C" in
+A) O=B ;;
+B) O=A ;;
+*) log "$(basename "$z"): not started by the firmware (no r36s.system=), left for later"; exit 0 ;;
+esac
+cur=$(tr -d '\r' < $B/SYSTEM$C.txt 2>/dev/null | sed -n 's/^id=//p')
 if [ "$id" = "$cur" ]; then
-	log "$(basename "$z"): build $id is the one installed, deleted"
+	log "$(basename "$z"): build $id is the one running, deleted"
 	rm -f "$z"; sync
 	exit 0
 fi
 
-log "$(basename "$z"): build $id ($newest_date), installed $cur: staging"
+log "$(basename "$z"): build $id ($newest_date), running $cur in slot $C: installing in slot $O"
 say '\033[2J\033[H\n   Installing the update, do not power off...\n'
 mountpoint -q $B && mount -o remount,rw $B
-rm -rf "$STAGE"
-# room on BOOT for the unpacked files (the old ones stay until the firmware
-# moves the new ones over them), with 16 MB to spare
-need=$(unzip -l "$z" 2>/dev/null | tail -n 1 | awk '{ print int($1 / 1048576) + 16 }')
-free=$(df -m $B | awk 'NR == 2 { print $4 }')
-if [ -z "$need" ] || [ "$need" -le 16 ]; then
-	failed "$z" "the zip cannot be read"; exit 1
+
+# 1. what the zip must hold, and room for it
+for f in SYSTEM fw.img; do
+	[ -n "$(zip_sum "$z" $f)" ] && [ -n "$(zip_size "$z" $f)" ] ||
+		{ failed "$z" "the zip has no $f"; exit 1; }
+done
+fw=$(part_by_name FW$O) || { failed "$z" "partition FW$O not found (card from before the A/B slots: write the image)"; exit 1; }
+fw_size=$(zip_size "$z" fw.img)
+if [ "$fw_size" -gt $(( $(cat /sys/class/block/${fw##*/}/size) * 512 )) ]; then
+	failed "$z" "fw.img is larger than FW$O"; exit 1
 fi
+sys_size=$(zip_size "$z" SYSTEM)
+old=$(stat -c %s $B/SYSTEM$O 2>/dev/null || echo 0)
+need=$(( (sys_size - old) / 1048576 + 16 ))
+free=$(df -m $B | awk 'NR == 2 { print $4 }')
 if [ "$free" -lt "$need" ]; then
 	failed "$z" "not enough room on BOOT ($free MB free, $need MB needed)"; exit 1
 fi
-mkdir -p "$STAGE"
-if ! unzip -q -o "$z" -d "$STAGE" 2>> /tmp/r36s-update.err; then
-	log "unzip: $(tail -n 1 /tmp/r36s-update.err)"
+copy_overlay=no
+if mountpoint -q $D && [ "$(awk -v m=$D '$2 == m { print $3; exit }' /proc/mounts)" = ext4 ]; then
+	copy_overlay=yes
+	used=$(du -sm $D/overlay-$C/upper 2>/dev/null | cut -f1)
+	oldo=$(du -sm $D/overlay-$O 2>/dev/null | cut -f1)
+	free=$(df -m $D | awk 'NR == 2 { print $4 }')
+	if [ $(( free + ${oldo:-0} )) -lt $(( ${used:-0} + 16 )) ]; then
+		failed "$z" "not enough room on ROOT for your changes ($free MB free, ${used:-0} MB needed)"; exit 1
+	fi
+fi
+
+# 2. slot O no longer bootable
+rm -f $B/SYSTEM$O.txt
+sync
+
+# 3. the firmware partition
+log "writing fw.img to $fw (FW$O)"
+if ! unzip -p "$z" fw.img | dd of="$fw" bs=1M conv=fsync 2>/dev/null; then
+	failed "$z" "cannot write FW$O"; exit 1
+fi
+blockdev --flushbufs "$fw" 2>/dev/null
+if [ "$(head -c "$fw_size" "$fw" | sha256sum | cut -d' ' -f1)" != "$(zip_sum "$z" fw.img)" ]; then
+	failed "$z" "FW$O does not read back as fw.img"; exit 1
+fi
+
+# 4. the system
+log "writing SYSTEM to BOOT:/SYSTEM$O ($((sys_size / 1048576)) MB)"
+if ! unzip -p "$z" SYSTEM > $B/SYSTEM$O; then
+	rm -f $B/SYSTEM$O
 	failed "$z" "the zip is damaged"; exit 1
 fi
-# every file of the build, as build.txt lists it
-if ! ( cd "$STAGE" && tr -d '\r' < build.txt | grep -E '^[0-9a-f]{64}  ' |
-	sha256sum -c -s ); then
-	failed "$z" "files in the zip do not match its build.txt"; exit 1
-fi
-: > "$STAGE/.ready"
 sync
+if [ "$(sha256sum < $B/SYSTEM$O | cut -d' ' -f1)" != "$(zip_sum "$z" SYSTEM)" ]; then
+	rm -f $B/SYSTEM$O; sync
+	failed "$z" "SYSTEM in the zip does not match its build.txt"; exit 1
+fi
+
+# 5. the changes to the system go along. busybox cp keeps owners, modes,
+# times, links and the whiteouts (device nodes); the xattrs are copied
+# after it: trusted.overlay.opaque (a directory replaced as a whole) and
+# security.capability. The other trusted.overlay.* name things of this
+# overlay that the new one does not have.
+if [ $copy_overlay = yes ]; then
+	log "copying ROOT:/overlay-$C to overlay-$O ($(du -sm $D/overlay-$C/upper | cut -f1) MB)"
+	rm -rf $D/overlay-$O
+	mkdir -p $D/overlay-$O/work
+	if ! cp -a $D/overlay-$C/upper $D/overlay-$O/upper; then
+		rm -rf $D/overlay-$O
+		failed "$z" "cannot copy your changes to ROOT:/overlay-$O"; exit 1
+	fi
+	getfattr -R -d -m '^(trusted\.overlay\.opaque|security\.capability)$' -e hex --absolute-names \
+		$D/overlay-$C/upper 2>/dev/null |
+		sed "s|^# file: $D/overlay-$C/upper|# file: $D/overlay-$O/upper|" |
+		setfattr --restore=- 2>> /tmp/r36s-update.err ||
+		log "setfattr: $(tail -n 1 /tmp/r36s-update.err)"
+	sync
+else
+	log "no ROOT partition: nothing to copy"
+fi
+
+# 6. the shared files of BOOT
+for f in LOADER README.txt wipe.list; do
+	unzip -p "$z" $f > $B/$f.new 2>/dev/null && [ -s $B/$f.new ] && mv -f $B/$f.new $B/$f || rm -f $B/$f.new
+done
+
+# 7. slot O complete
+unzip -p "$z" build.txt > $B/SYSTEM$O.txt
+sync
+
+# 8. start it, on trial
+if ! printf 'slot %s\nupgrade_available 1\nbootcount 0\nrollback\n' $O | fw_setenv -s - 2>> /tmp/r36s-update.err; then
+	log "fw_setenv: $(tail -n 1 /tmp/r36s-update.err)"
+	failed "$z" "cannot switch to slot $O (U-Boot environment)"; exit 1
+fi
 rm -f "$z"; sync
-log "build $id staged, restarting to install it"
-say '   Restarting to finish...\n'
+log "build $id installed in slot $O, restarting into it (on trial)"
+say '   Restarting into the new system...\n'
 reboot

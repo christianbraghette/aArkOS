@@ -4,14 +4,13 @@
 # panel: the display panel
 #
 #   auto     (default) the panel is recognised by its controller id
-#            (dtbs/overlays/panel-ids.txt) or chosen with the panel search;
-#            the choice is kept in dtbs/mipi-panel.dtbo
+#            (panel-ids.txt) or chosen with the panel search; the choice
+#            is kept in mipi-panel.dtbo
 #   search   at the next power on, try the known panels one after the other:
 #            press A when the picture is right (B = next panel). Afterwards
 #            this goes back to "auto" by itself.
-#   <name>   always use this panel, already from the first frame: the name
-#            of a file in dtbs/overlays/ without ".dtbo", for example
-#            panel=r36s-panel4
+#   <name>   always use this panel, already from the first frame: a name
+#            the panel search shows, for example panel=r36s-panel4
 #
 # Black screen and no way to edit this file? Hold VOLUME UP + VOLUME DOWN
 # while powering on: that starts the panel search too.
@@ -21,17 +20,17 @@ panel=auto
 # are wired differently on each)
 #
 #   auto      (default) the board is recognised: if its ID resistor
-#             (dtbs/board-ids.txt) names another board, or the display
-#             does not answer at all, the boards are tried one after the
-#             other (starting from the one the resistor names) and the
-#             first one whose display answers is kept here
+#             names another board, or the display does not answer at
+#             all, the boards are tried one after the other (starting
+#             from the one the resistor names) and the first one whose
+#             display answers is kept here
 #   clone     G80C, G80CA, R36S-POWER, V20 boards (LPDDR3)
 #   original  R36S V12, V21, V22, V30 (and boards like them)
 #   soysauce  Y3506 boards
 #
 # variant: a smaller difference inside the family, empty for none. The
-# name of a file in dtbs/variants/ without "<board>-" and ".dtbo", for
-# example board=clone with variant=v20 for the R36S V20 board.
+# names known are those of the recovery menu's Board item, for example
+# board=clone with variant=v20 for the R36S V20 board.
 #
 # Recovery menu (hold VOLUME DOWN while powering on) -> Board tries a board
 # and keeps it when you press A.
@@ -85,3 +84,8 @@ gpu_max=600
 # this partition).
 cpu_uv=0
 logic_uv=0
+
+# cmdline_extra: more kernel parameters for the system, added to its
+# command line (for debugging; empty for none), for example
+# cmdline_extra=loglevel=7
+cmdline_extra=

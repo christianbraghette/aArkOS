@@ -169,15 +169,19 @@ sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
      BIOS files in `/roms/bios`, saves next to the games.
 3. To update a card, put `alpine-r36s-update.zip` in the `updates` folder
    of EASYROMS (*Games* over [USB to a computer](#usb-to-a-computer), or the
-   card in a PC) and restart: at the boot the system checks the zip against
-   its `build.txt` (SHA-256 of every file), unpacks it on BOOT, deletes it
-   and restarts; the firmware then moves the new files into place, with
-   nothing in use. A zip of the build already installed is just deleted;
-   one that cannot be used is renamed `.zip.failed` (the reason is in
-   `logs/boot.log`). Settings > System > Update shows the build installed
-   and the one in `updates`, and restarts to install it. Or copy the content of the zip onto the BOOT
-   partition, replacing the files. Either way your `config.txt`, boot
-   entries, panel choice and logs are kept.
+   card in a PC) and restart. The card holds two systems, A and B (each a
+   firmware partition and a `SYSTEMA`/`SYSTEMB` image on BOOT): the update
+   is written to the one not in use, checked against the zip's `build.txt`
+   (SHA-256 of every file), your changes to the system (`ROOT:/overlay-A`
+   or `-B`) are copied to it, and it is started on trial. If it does not
+   reach Home within two starts, U-Boot goes back to the previous system by
+   itself. A zip of the build already installed is just deleted; one that
+   cannot be used is renamed `.zip.failed` (the reason is in
+   `logs/boot.log`). Settings > System > Update shows the build in use, the
+   previous one and the one in `updates`, and restarts to install it; the
+   recovery menu (hold VOLUME DOWN at power on) can switch between the two
+   systems. Your `config.txt`, panel choice, logs, games and saves are kept.
+   Only the loader is a single copy, rewritten when it changes.
 
 The `README.txt` on the BOOT partition explains its files, the boot and
 recovery menus and the reset options (`wipe-system`, `wipe-games`).

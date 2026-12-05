@@ -19,9 +19,9 @@ kernel/dts/overlays/<panel>.dtso            panels (&internal_display only:
                                             they apply to every family)
 ```
 
-On the card (BOOT partition): `dtbs/rk3326-r36s-<family>.dtb`,
-`dtbs/variants/*.dtbo`, `dtbs/overlays/*.dtbo` (laid out as kernel/dts). `board=auto`
-starts clone, the default family. Which board runs is chosen on the device
+On the card (the firmware partition of each system, FWA/FWB):
+`dtbs/rk3326-r36s-<family>.dtb`, `dtbs/variants/*.dtbo`,
+`dtbs/overlays/*.dtbo` (laid out as kernel/dts). `board=auto` starts clone, the default family. Which board runs is chosen on the device
 (see "Choosing the board").
 
 Mainline bindings: `gpio-keys` (volume keys), `adc-keys`, `io-channel-mux` +
@@ -60,7 +60,7 @@ They start from rk3326-r36s-original.dts, their differences become variant
 overlays. Panels of another
 size than 640x480 also need the user interface to adapt.
 
-Variants (dtbs/variants/ on the card, chosen with config.txt variant= or recovery
+Variants (dtbs/variants/ in the firmware partition, chosen with config.txt variant= or recovery
 -> Board; the board ID resistor cannot tell them apart):
 
 - clone-v20: R36S V20, panel reset gpio3 PB7, panel supply gpio0 PB5,
@@ -175,7 +175,8 @@ overlay adds `r36s,board-variant`, so the running tree says what it is.
 config.txt: `board=<family>` loads `dtbs/rk3326-r36s-<family>.dtb`
 (`auto`, unset or a missing file: `dtbs/rk3326-r36s-clone.dtb`), `variant=<name>`
 applies `dtbs/variants/<family>-<name>.dtbo`, then the panel overlay
-as before. An overlay that fails to apply is left out. The firmware passes
+(BOOT:/mipi-panel.dtbo). The device trees come from the firmware
+partition of the system being started. An overlay that fails to apply is left out. The firmware passes
 this tree on to the system, so aArkOS never needs to know the board.
 
 **The firmware** (firmware/init, "Board"):
@@ -204,7 +205,7 @@ this tree on to the system, so aArkOS never needs to know the board.
   from the next power on). Nothing is written while a board is only being
   tried, so a power cycle always goes back to the board that worked.
 
-The list that grows with devices is the panels' (dtbs/overlays/panel-ids.txt:
+The list that grows with devices is the panels' (BOOT:/panel-ids.txt:
 controller id -> panel overlay, learnt when a panel is kept), not the
 boards'.
 

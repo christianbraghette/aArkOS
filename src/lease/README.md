@@ -80,7 +80,7 @@ ls $A/build/{libaarkos-lease.so,lease-demo,lease-client}
 sudo bash src/lease/qemu-test.sh       # from the repository, as root (WSL2 or Linux)
 ```
 
-Needs a previous build.sh (kernel, modules, `rootfs.squashfs`). The script
+Needs a previous build.sh (kernel, modules, `SYSTEM`). The script
 boots the aArkOS kernel with `vkms enable_overlay=1`, mounts the real
 rootfs, and runs T1 to T4 (see the script header). It prints PASS/FAIL. The
 full log is in `/root/aarkos-lease-qemu/guest.log`.

@@ -125,12 +125,11 @@ impl About {
         let release = std::fs::read_to_string("/etc/aarkos-release")
             .ok()
             .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from));
-        let build = std::fs::read_to_string("/boot/build.txt")
-            .ok()
-            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("id=")).map(|s| s.trim().to_string()));
+        let build = update::installed().map(|b| b.id);
+        let slot = update::slot().map(|s| format!(", system {s}")).unwrap_or_default();
         let (version, short) = match (release, build) {
             (Some(r), _) => (r.clone(), r),
-            (None, Some(id)) => (format!("aArkOS {id}"), format!("aArkOS {}", &id[..id.len().min(7)])),
+            (None, Some(id)) => (format!("aArkOS {id}{slot}"), format!("aArkOS {}", &id[..id.len().min(7)])),
             (None, None) => ("unknown".into(), "aArkOS".into()),
         };
         let mut a = About {
@@ -319,6 +318,8 @@ pub struct SystemSettings {
     tweaks_result: Option<String>,
     /// the Update page: installed, found (read when it opens)
     installed: Option<Build>,
+    /// the other slot: its letter, its build, U-Boot came back from it
+    previous: Option<(char, Build, bool)>,
     found: Option<Build>,
 }
 
@@ -335,6 +336,7 @@ impl SystemSettings {
             tweaks: t,
             tweaks_result: tweaks::last_result(),
             installed: None,
+            previous: None,
             found: None,
         }
     }
@@ -448,8 +450,13 @@ impl SystemSettings {
             ("system", "datetime") => "Set the clock by hand.",
             ("system", "update") => "Install an update copied into the updates folder of the games card.",
             ("update", "installed") => "The build running now.",
+            ("update", "previous") => {
+                "The system before the last update, kept on the card: the recovery menu (hold VOLUME DOWN at power on) can switch back to it."
+            }
             ("update", "found") => "The newest build among the zips in the updates folder of the games card.",
-            ("update", "install") => "Restarts: the update is unpacked and checked, then installed. Games, saves and settings are kept.",
+            ("update", "install") => {
+                "Restarts: the update is written next to this system, with your settings, and started. If it does not reach Home, this system comes back. Games and saves are kept."
+            }
             ("datetime", "set") => "Sets the clock to the date and time above.",
             ("datetime", _) => "LEFT and RIGHT change it; Set the clock to keep it.",
             ("emulation", "retroarch") if self.in_game => "Opens RetroArch's own menu for this game. Leave it with Resume.",
@@ -512,6 +519,17 @@ impl SystemSettings {
                 let label = if self.armed.as_deref() == Some("install") { "Press A again to restart" } else { "Install and restart" };
                 vec![
                     it("installed", "Installed", Control::Info(self.installed.as_ref().map_or_else(none, Build::short))),
+                    it(
+                        "previous",
+                        "Previous system",
+                        Control::Info(self.previous.as_ref().map_or_else(none, |(s, b, rollback)| {
+                            if *rollback {
+                                format!("{s}: {}, did not start", b.short())
+                            } else {
+                                format!("{s}: {}", b.short())
+                            }
+                        })),
+                    ),
                     it("found", "In updates", Control::Info(self.found.as_ref().map_or_else(none, Build::short))),
                     it("install", label, Control::Action),
                 ]
@@ -720,6 +738,7 @@ impl Provider for SystemSettings {
             }
             ("system", "update", Event::Activate) => {
                 self.installed = update::installed();
+                self.previous = update::previous();
                 self.found = update::found().map(|(_, b)| b);
                 Self::open("update", "Update")
             }

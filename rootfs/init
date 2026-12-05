@@ -3,19 +3,21 @@
 # SPDX-FileCopyrightText: 2026 Christian Braghette
 # R36S initramfs init
 #
-#   p1 FAT   "BOOT"       firmware, kernel, initramfs, dtb, extlinux,
-#                         rootfs.squashfs, logs/
-#   p2 ext4  "ROOT"       overlay upper layer: every change to the system
-#   p3 exFAT "EASYROMS"   games, BIOS files, saves (mounted at /roms by fstab)
+#   p1, p2   FWA, FWB     firmware slots (the firmware, the device trees)
+#   p3 FAT   "BOOT"       system slots SYSTEMA, SYSTEMB (squashfs), config.txt,
+#                         logs/
+#   p4 ext4  "ROOT"       overlay-A, overlay-B: every change to each system
+#   p5 exFAT "EASYROMS"   games, BIOS files, saves (mounted at /roms by fstab)
 #
-#   /  = overlay( squashfs ro  +  ROOT/overlay/upper )
+#   /  = overlay( BOOT:/SYSTEMX ro  +  ROOT/overlay-X/upper ), X = the slot
+#        the firmware started (r36s.system=X, docs/plan-ab-slots.md)
 #   /boot = FAT, /data = ROOT, /media/root-ro = squashfs
 #
 # ROOT and EASYROMS are only looked for on the card BOOT is on (a second
 # card in the other slot may use the same labels).
 #
-# The image only contains p1: p2 and p3 are created here at the first boot,
-# p2 with a fixed size and p3 with the rest of the card.
+# The image only contains p1-p3: p4 and p5 are created here at the first
+# boot, p4 with a fixed size and p5 with the rest of the card.
 #
 # Kernel command line options:
 #   r36s.splash     start the display in the initramfs and show the splash
@@ -42,21 +44,25 @@ ln -sf /proc/mounts /etc/mtab	# e2fsck and mke2fs check that the partition is no
 
 BOOT_LABEL=BOOT DATA_LABEL=ROOT ROMS_LABEL=EASYROMS
 DATA_SIZE_MB=2048		# ROOT size, set at the first boot
-SQUASHFS=rootfs.squashfs
 B=/media/boot D=/media/data RO=/media/root-ro NEW=/newroot
 LOG=/initlog.txt LOGS=logs	# log in RAM, appended to BOOT:/logs/boot.log
 mkdir -p $B $D $RO $NEW
 
-SPLASH=no SHELL_BEFORE=no OVERLAY=yes DDR=no
+SPLASH=no SHELL_BEFORE=no OVERLAY=yes DDR=no SLOT=
 for opt in $(cat /proc/cmdline); do
 	case "$opt" in
 	r36s.splash) SPLASH=yes ;;
 	nosplash) SPLASH=no ;;
 	r36s.shell) SHELL_BEFORE=yes ;;
 	r36s.nooverlay) OVERLAY=no ;;
+	r36s.system=A|r36s.system=B) SLOT=${opt#r36s.system=} ;;
 	r36s.ddr=528|r36s.ddr=666|r36s.ddr=786|r36s.ddr=924|r36s.ddr=1032) DDR=${opt#r36s.ddr=} ;;
 	esac
 done
+
+# The system slot: BOOT:/SYSTEMX, its build in SYSTEMX.txt
+SQUASHFS=SYSTEM$SLOT
+slot_field() { tr -d '\r' < $B/$SQUASHFS.txt 2>/dev/null | sed -n "s/^$1=//p"; }
 
 # $LOG lines: "@<uptime> <event>", or output of a command (mkfs...)
 log() {
@@ -85,11 +91,11 @@ logsync() {
 				[ -e $L/$f ] && mv -f $L/$f $L/previous/$f
 			done
 			{ printf '# aArkOS boot log, build %s (%s)\n' \
-				"$(sed -n 's/^id=//p' $B/build.txt 2>/dev/null)" \
-				"$(sed -n 's/^date=//p' $B/build.txt 2>/dev/null)"
+				"$(slot_field id)" \
+				"$(slot_field date)"
 			  echo "# seconds since the kernel started (no firmware) | stage | event"; } > $L/boot.log
 		fi
-		printf '%9.3f  %-9s  %s\n' "$K" kernel "Alpine kernel started (aArkOS build $(sed -n 's/^id=//p' $B/build.txt 2>/dev/null))" >> $L/boot.log
+		printf '%9.3f  %-9s  %s\n' "$K" kernel "Alpine kernel started (aArkOS build $(slot_field id))" >> $L/boot.log
 	fi
 	tail -n +$((SYNCED + 1)) $LOG | awk -v k="$K" '
 		/^@/ { t = substr($1, 2); $1 = ""; sub(/^ /, ""); printf "%9.3f  initramfs  %s\n", k + t, $0; next }
@@ -174,39 +180,42 @@ mkfs_root() {
 }
 
 # First boot: create ROOT (ext4, $DATA_SIZE_MB) and EASYROMS (exFAT, rest
-# of the card) after the FAT partition. Runs before anything on the card is
-# mounted, so that the kernel can re-read the partition table.
+# of the card) after BOOT (p3; GPT: p1 FWA, p2 FWB). The image's backup GPT
+# is moved to the end of the card first. Runs before anything on the card
+# is mounted, so that the kernel can re-read the partition table.
 first_boot() {
 	blk=${1#/dev/}
 	disk=$(basename "$(readlink -f /sys/class/block/$blk/..)")
 	case "$disk" in
-	*[0-9]) pfx=/dev/${disk}p ;;	# mmcblk0 -> mmcblk0p2
-	*) pfx=/dev/$disk ;;		# vda -> vda2 (QEMU)
+	*[0-9]) pfx=/dev/${disk}p ;;	# mmcblk0 -> mmcblk0p4
+	*) pfx=/dev/$disk ;;		# vda -> vda4 (QEMU)
 	esac
-	if [ "$(cat /sys/class/block/$blk/partition)" != 1 ] || [ -e ${pfx}2 ]; then
+	if [ "$(cat /sys/class/block/$blk/partition)" != 3 ] || [ -e ${pfx}4 ]; then
 		log "first boot: unexpected partitions on /dev/$disk, not touching them"
 		return 1
 	fi
-	# Explicit start sectors (1 MiB aligned) right after p1: the free space
-	# BEFORE p1 holds the bootloader and must never become a partition
-	p1_end=$(( $(cat /sys/class/block/$blk/start) + $(cat /sys/class/block/$blk/size) ))
-	p2_start=$(( (p1_end + 2047) / 2048 * 2048 ))
-	p2_size=$(( DATA_SIZE_MB * 2048 ))
-	p3_start=$(( p2_start + p2_size ))
+	# Explicit start sectors (1 MiB aligned) right after BOOT
+	p3_end=$(( $(cat /sys/class/block/$blk/start) + $(cat /sys/class/block/$blk/size) ))
+	p4_start=$(( (p3_end + 2047) / 2048 * 2048 ))
+	p4_size=$(( DATA_SIZE_MB * 2048 ))
+	p5_start=$(( p4_start + p4_size ))
 	total=$(cat /sys/class/block/$disk/size)
-	if [ $(( total - p3_start )) -lt $(( 256 * 2048 )) ]; then
+	if [ $(( total - p5_start )) -lt $(( 256 * 2048 )) ]; then
 		log "first boot: card too small for $DATA_SIZE_MB MB of data + games"
 		return 1
 	fi
 	log "first boot: creating $DATA_LABEL ($DATA_SIZE_MB MB, ext4) and $ROMS_LABEL (exFAT)"
 	logsync
-	printf 'start=%d, size=%d, type=83\nstart=%d, type=7\n' $p2_start $p2_size $p3_start |
+	sfdisk --relocate gpt-bak-std /dev/$disk >> $LOG 2>&1 ||
+		{ log "first boot: moving the backup GPT failed"; return 1; }
+	printf 'start=%d, size=%d, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="ROOT"\nstart=%d, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="EASYROMS"\n' \
+		$p4_start $p4_size $p5_start |
 		sfdisk --append --quiet /dev/$disk >> $LOG 2>&1 ||
 		{ log "first boot: sfdisk failed"; return 1; }
 	i=0
-	while [ ! -e ${pfx}3 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-	mkfs_root ${pfx}2 || { log "first boot: mkfs.ext4 failed"; return 1; }
-	mkfs.exfat -L $ROMS_LABEL ${pfx}3 >> $LOG 2>&1 || { log "first boot: mkfs.exfat failed"; return 1; }
+	while [ ! -e ${pfx}5 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	mkfs_root ${pfx}4 || { log "first boot: mkfs.ext4 failed"; return 1; }
+	mkfs.exfat -L $ROMS_LABEL ${pfx}5 >> $LOG 2>&1 || { log "first boot: mkfs.exfat failed"; return 1; }
 	log "first boot: partitions created"
 }
 
@@ -377,10 +386,11 @@ if [ -n "$splash_job" ] && [ -f $B/splash.ppm ]; then
 	[ -e /dev/fb0 ] && fbsplash -s $B/splash.ppm -d /dev/fb0 && log "custom splash shown"
 fi
 
-# 4. Read-only system image
+# 4. Read-only system image: the slot the firmware started (r36s.system=)
+[ -n "$SLOT" ] || fail "no r36s.system= on the command line (the firmware starts the system)"
 [ -f $B/$SQUASHFS ] || fail "$SQUASHFS missing on the $BOOT_LABEL partition"
 mount -t squashfs -o loop,ro $B/$SQUASHFS $RO || fail "cannot mount $SQUASHFS"
-log "squashfs mounted"
+log "system $SLOT mounted (build $(slot_field id))"
 logsync
 
 # 5. Writable layer
@@ -443,7 +453,7 @@ if [ "$OVERLAY" = yes ] && datadev=$(wait_label "$card" $DATA_LABEL); then
 	if mount -t ext4 -o rw,noatime "$datadev" $D; then
 		log "data partition $datadev mounted ($last)"
 		logsync
-		mkdir -p $D/overlay/upper $D/overlay/work && upper=$D/overlay
+		mkdir -p $D/overlay-$SLOT/upper $D/overlay-$SLOT/work && upper=$D/overlay-$SLOT
 	else
 		log "cannot mount $datadev, changes will NOT be saved"
 	fi
@@ -452,8 +462,8 @@ else
 fi
 if [ -z "$upper" ]; then
 	mount -t tmpfs -o mode=0755 tmpfs $D
-	mkdir -p $D/overlay/upper $D/overlay/work
-	upper=$D/overlay
+	mkdir -p $D/overlay-$SLOT/upper $D/overlay-$SLOT/work
+	upper=$D/overlay-$SLOT
 fi
 
 mount -t overlay overlay \

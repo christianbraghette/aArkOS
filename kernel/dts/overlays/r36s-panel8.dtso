@@ -15,8 +15,8 @@
  * 0.0025% off, well inside its dynamic rate control.
  *
  * Panel overlay: the base device tree (rk3326-r36s.dts) has the panel node
- * without its description; U-Boot applies /dtbs/mipi-panel.dtbo from
- * the FAT partition before starting the micro kernel, which hands the
+ * without its description; U-Boot applies mipi-panel.dtbo from
+ * the BOOT partition before starting the micro kernel, which hands the
  * merged tree on to Alpine.
  */
 

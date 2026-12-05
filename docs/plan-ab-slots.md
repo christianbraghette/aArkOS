@@ -1,6 +1,6 @@
 # Plan: A/B slots
 
-Status (2026-12-04), branch `worktree-ab-slots`: step 1 done and checked on the device (build dabd81b3a670): trial passed, trial failed -> rollback to B at the 3rd start, rollback logged at Home; U-Boot times unchanged (main_loop 0.99 s, kernel 1.43 s).
+Status (2026-12-05), branch `worktree-ab-slots`: step 1 done and checked on the device (build dabd81b3a670): trial passed, trial failed -> rollback to B at the 3rd start, rollback logged at Home; U-Boot times unchanged (main_loop 0.99 s, kernel 1.43 s). Steps 2-6 written (GPT + FWA/FWB, system slots, overlay per slot, update, menus and Settings); step 7, the device tests, open. Open question for step 2: whether the boot ROM / miniloader minds a GPT without "uboot"/"trust" partitions.
 
 ## Goal
 
