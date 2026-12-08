@@ -1,0 +1,246 @@
+aArkOS: the OTG port of the PHY stays on when dwc2 needs it. Without its
+clock dwc2's core reset times out when a gadget connects ("dwc2_core_reset:
+HANG!"), the controller stays without its setup, and nothing does it again
+when the cable comes: the computer does not see the console.
+
+1. Charger detection suspended a port in use. At every start the PHY
+   reports a VBUS that is not there and the detection begins. When it runs
+   to its timeout (0.65 s) dwc2 has switched the port on in the meantime,
+   and the detection's last step, back to the normal opmode, also sets the
+   suspend bit: off, with the driver taking it for on. The opmode is now
+   written only to a port that is off. Measured on the R36S clone
+   (2026-12-08): with the value that step leaves (GRF 0x100 = 1) the reset
+   timed out 3 times of 3, with 0 it worked 3 of 3.
+2. The OTG state machine switches the port off when the cable goes (or for
+   a charger), although the controller asked for it (phy_power_on). It
+   leaves it on while a gadget is bound: dwc2 says so with phy_set_mode()
+   (dwc2.patch).
+
+The power switches also get a lock: the controller and the state machine
+used them at the same time.
+
+SPDX-FileCopyrightText: 2026 Christian Braghette
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/phy-rockchip-inno-usb2.c
++++ b/phy-rockchip-inno-usb2.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2016 Fuzhou Rockchip Electronics Co., Ltd
+  */
+ 
++#include <linux/cleanup.h>
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/delay.h>
+@@ -205,6 +206,10 @@
+  * @event_nb: hold event notification callback.
+  * @state: define OTG enumeration states before device reset.
+  * @mode: the dr_mode of the controller.
++ * @power_lock: for @suspended and @gadget: the controller, its gadget and
++ *		the state machine all switch the port.
++ * @gadget: a gadget is bound (PHY_MODE_USB_DEVICE): the OTG state machine
++ *	    leaves the port on.
+  */
+ struct rockchip_usb2phy_port {
+ 	struct phy	*phy;
+@@ -224,6 +229,8 @@
+ 	struct notifier_block	event_nb;
+ 	enum usb_otg_state	state;
+ 	enum usb_dr_mode	mode;
++	struct mutex	power_lock;
++	bool		gadget;
+ };
+ 
+ /**
+@@ -586,10 +593,10 @@
+ 	return ret;
+ }
+ 
+-static int rockchip_usb2phy_power_on(struct phy *phy)
++/* Called with power_lock held */
++static int __rockchip_usb2phy_power_on(struct rockchip_usb2phy_port *rport)
+ {
+-	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
+-	struct rockchip_usb2phy *rphy = dev_get_drvdata(phy->dev.parent);
++	struct rockchip_usb2phy *rphy = dev_get_drvdata(rport->phy->dev.parent);
+ 	int ret;
+ 
+ 	dev_dbg(&rport->phy->dev, "port power on\n");
+@@ -626,10 +633,10 @@
+ 	return 0;
+ }
+ 
+-static int rockchip_usb2phy_power_off(struct phy *phy)
++/* Called with power_lock held */
++static int __rockchip_usb2phy_power_off(struct rockchip_usb2phy_port *rport)
+ {
+-	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
+-	struct rockchip_usb2phy *rphy = dev_get_drvdata(phy->dev.parent);
++	struct rockchip_usb2phy *rphy = dev_get_drvdata(rport->phy->dev.parent);
+ 	int ret;
+ 
+ 	dev_dbg(&rport->phy->dev, "port power off\n");
+@@ -647,6 +654,60 @@
+ 	return 0;
+ }
+ 
++static int rockchip_usb2phy_power_on(struct phy *phy)
++{
++	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
++
++	guard(mutex)(&rport->power_lock);
++	return __rockchip_usb2phy_power_on(rport);
++}
++
++static int rockchip_usb2phy_power_off(struct phy *phy)
++{
++	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
++
++	guard(mutex)(&rport->power_lock);
++	return __rockchip_usb2phy_power_off(rport);
++}
++
++/*
++ * The OTG state machine has no use for the port (no VBUS, a charger): off,
++ * unless a gadget is bound
++ */
++static void rockchip_usb2phy_otg_idle(struct rockchip_usb2phy_port *rport)
++{
++	guard(mutex)(&rport->power_lock);
++	if (!rport->gadget)
++		__rockchip_usb2phy_power_off(rport);
++}
++
++/*
++ * PHY_MODE_USB_DEVICE while the controller has a gadget bound: its core
++ * reset needs the port's clock, with or without a cable. Any other mode
++ * hands the port back to the state machine, which switches it off at its
++ * next change.
++ */
++static int rockchip_usb2phy_set_mode(struct phy *phy, enum phy_mode mode,
++				     int submode)
++{
++	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
++	bool off;
++	int ret;
++
++	if (rport->port_id != USB2PHY_PORT_OTG)
++		return 0;
++
++	guard(mutex)(&rport->power_lock);
++	rport->gadget = mode == PHY_MODE_USB_DEVICE;
++	if (!rport->gadget)
++		return 0;
++
++	off = rport->suspended;
++	ret = __rockchip_usb2phy_power_on(rport);
++	dev_info(&phy->dev, "gadget bound, port was %s\n", off ? "off" : "on");
++	return ret;
++}
++
+ static int rockchip_usb2phy_exit(struct phy *phy)
+ {
+ 	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
+@@ -667,6 +728,7 @@
+ 	.exit		= rockchip_usb2phy_exit,
+ 	.power_on	= rockchip_usb2phy_power_on,
+ 	.power_off	= rockchip_usb2phy_power_off,
++	.set_mode	= rockchip_usb2phy_set_mode,
+ 	.owner		= THIS_MODULE,
+ };
+ 
+@@ -693,7 +755,7 @@
+ 	case OTG_STATE_UNDEFINED:
+ 		rport->state = OTG_STATE_B_IDLE;
+ 		if (!vbus_attach)
+-			rockchip_usb2phy_power_off(rport->phy);
++			rockchip_usb2phy_otg_idle(rport);
+ 		fallthrough;
+ 	case OTG_STATE_B_IDLE:
+ 		if (extcon_get_state(rphy->edev, EXTCON_USB_HOST) > 0) {
+@@ -719,7 +781,7 @@
+ 					break;
+ 				case POWER_SUPPLY_TYPE_USB_DCP:
+ 					dev_dbg(&rport->phy->dev, "dcp cable is connected\n");
+-					rockchip_usb2phy_power_off(rport->phy);
++					rockchip_usb2phy_otg_idle(rport);
+ 					notify_charger = true;
+ 					sch_work = true;
+ 					cable = EXTCON_CHG_USB_DCP;
+@@ -765,7 +827,7 @@
+ 			rphy->chg_type = POWER_SUPPLY_TYPE_UNKNOWN;
+ 			rport->state = OTG_STATE_B_IDLE;
+ 			delay = 0;
+-			rockchip_usb2phy_power_off(rport->phy);
++			rockchip_usb2phy_otg_idle(rport);
+ 		}
+ 		sch_work = true;
+ 		break;
+@@ -773,7 +835,7 @@
+ 		if (extcon_get_state(rphy->edev, EXTCON_USB_HOST) == 0) {
+ 			dev_dbg(&rport->phy->dev, "usb otg host disconnect\n");
+ 			rport->state = OTG_STATE_B_IDLE;
+-			rockchip_usb2phy_power_off(rport->phy);
++			rockchip_usb2phy_otg_idle(rport);
+ 		}
+ 		break;
+ 	default:
+@@ -823,6 +885,20 @@
+ #define CHG_DCD_MAX_RETRIES	6
+ #define CHG_PRIMARY_DET_TIME	(40 * HZ / 1000)
+ #define CHG_SECONDARY_DET_TIME	(40 * HZ / 1000)
++/*
++ * Both opmode values also hold the port in suspend: only for a port that is
++ * off. The controller may have switched it on since the detection began.
++ */
++static void rockchip_chg_set_opmode(struct rockchip_usb2phy_port *rport,
++				    bool normal)
++{
++	struct rockchip_usb2phy *rphy = dev_get_drvdata(rport->phy->dev.parent);
++
++	guard(mutex)(&rport->power_lock);
++	if (rport->suspended)
++		property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, normal);
++}
++
+ static void rockchip_chg_detect_work(struct work_struct *work)
+ {
+ 	struct rockchip_usb2phy_port *rport =
+@@ -838,10 +914,10 @@
+ 	switch (rphy->chg_state) {
+ 	case USB_CHG_STATE_UNDEFINED:
+ 		if (!rport->suspended && !vbus_attach)
+-			rockchip_usb2phy_power_off(rport->phy);
++			rockchip_usb2phy_otg_idle(rport);
+ 		/* put the controller in non-driving mode */
+ 		if (!vbus_attach)
+-			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, false);
++			rockchip_chg_set_opmode(rport, false);
+ 		/* Start DCD processing stage 1 */
+ 		rockchip_chg_enable_dcd(rphy, true);
+ 		rphy->chg_state = USB_CHG_STATE_WAIT_FOR_DCD;
+@@ -905,7 +981,7 @@
+ 	case USB_CHG_STATE_DETECTED:
+ 		/* put the controller in normal mode */
+ 		if (!vbus_attach)
+-			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, true);
++			rockchip_chg_set_opmode(rport, true);
+ 		rockchip_usb2phy_otg_sm_work(&rport->otg_sm_work.work);
+ 		dev_dbg(&rport->phy->dev, "charger = %s\n",
+ 			 chg_to_string(rphy->chg_type));
+@@ -1265,6 +1341,7 @@
+ 	rport->suspended = true;
+ 
+ 	mutex_init(&rport->mutex);
++	mutex_init(&rport->power_lock);
+ 	INIT_DELAYED_WORK(&rport->sm_work, rockchip_usb2phy_sm_work);
+ 
+ 	ret = rockchip_usb2phy_port_irq_init(rphy, rport, child_np);
+@@ -1307,6 +1384,7 @@
+ 	rport->vbus_attached = false;
+ 
+ 	mutex_init(&rport->mutex);
++	mutex_init(&rport->power_lock);
+ 
+ 	rport->mode = of_usb_get_dr_mode_by_phy(child_np, -1);
+ 	if (rport->mode == USB_DR_MODE_HOST ||

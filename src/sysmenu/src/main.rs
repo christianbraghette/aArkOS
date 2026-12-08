@@ -159,6 +159,29 @@ pub struct Sys {
     pub gui: ui::gui::Gui,
 }
 
+/// While sleep is put off: how often to look whether the computer went
+const USB_POLL_MS: i32 = 2000;
+/// Below this battery level (%) a computer no longer puts sleep off: it does
+/// not charge the console
+const USB_MIN_BATTERY: i32 = 20;
+
+/// A computer is using the R36S over USB (rootfs/usb-gadget): a gadget is
+/// bound and its controller sees the computer. AARKOS_UDC: another directory
+/// than /sys/class/udc (the QEMU tests).
+fn computer_on_usb() -> bool {
+    let dir = std::env::var("AARKOS_UDC").unwrap_or_else(|_| "/sys/class/udc".into());
+    let Ok(dir) = std::fs::read_dir(dir) else { return false };
+    dir.flatten().any(|e| {
+        let s = std::fs::read_to_string(e.path().join("state")).unwrap_or_default();
+        !matches!(s.trim(), "" | "not attached")
+    })
+}
+
+/// Sleep has to wait: it would cut the computer off, mid-copy for the files
+fn sleep_waits() -> bool {
+    computer_on_usb() && ui::status::battery().is_none_or(|b| b.charging || b.percent >= USB_MIN_BATTERY)
+}
+
 impl Sys {
     /// Next event. Every press goes through the idle timer first (a press
     /// that wakes the screen is swallowed), the press that woke the device
@@ -317,17 +340,67 @@ impl Sys {
         }
     }
 
-    /// Suspend to RAM now (whatever is paused stays paused)
+    /// Suspend to RAM now (whatever is paused stays paused). With a computer
+    /// on USB the screen goes off and the game pauses instead, until the
+    /// computer is gone (then it suspends) or a press.
     pub fn suspend(&mut self) {
-        log::log(STAGE, "sleep");
         self.disp.popup_off();
-        if let Err(e) = Command::new(SUSPEND).status() {
-            log::log(STAGE, &format!("{SUSPEND}: {e}"));
+        if sleep_waits() {
+            self.wait_for_usb();
+        } else {
+            self.suspend_now();
         }
         // waking up counts as a press: the idle timers start again
         let now = Instant::now();
         let _ = self.idle.input(now);
         self.idle_tick(now);
+    }
+
+    fn suspend_now(&self) {
+        log::log(STAGE, "sleep");
+        if let Err(e) = Command::new(SUSPEND).status() {
+            log::log(STAGE, &format!("{SUSPEND}: {e}"));
+        }
+    }
+
+    /// Sleep put off for the computer on USB: see [`Sys::suspend`]
+    fn wait_for_usb(&mut self) {
+        log::log(STAGE, "sleep: a computer is on USB, only the screen goes off until it is unplugged");
+        // an open menu has paused tty1 and grabbed the gamepad already
+        let paused = if self.busy { Vec::new() } else { procs::pause_tty1(false) };
+        self.inp.grab(true);
+        self.store.borrow().apply_now(Apply::Backlight(false));
+        self.inp.wait_released();
+        loop {
+            match self.inp.next_or_fd(USB_POLL_MS, self.disp.wake_fd(false, None)) {
+                Event::Timeout if quitting() => break,
+                // also the display socket: a client must not hang
+                Event::Timeout => self.disp.tick(),
+                Event::Gone => {
+                    self.gone = true;
+                    break;
+                }
+                _ => {
+                    log::log(STAGE, "sleep: a press, screen on");
+                    break;
+                }
+            }
+            if !sleep_waits() {
+                self.suspend_now();
+                break;
+            }
+        }
+        // off before (idle): the wake after this turns everything back on
+        if !self.screen_off {
+            let b = self.store.borrow().values.brightness;
+            self.store.borrow().apply_now(Apply::Backlight(true));
+            self.store.borrow().apply_now(Apply::Brightness(b));
+            if !self.busy {
+                self.inp.wait_released();
+                self.inp.grab(false);
+            }
+        }
+        procs::resume_tty1(&paused);
     }
 
     /// VOLUME UP / DOWN: volume, or brightness with FN held. In lease mode

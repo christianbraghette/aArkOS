@@ -12,6 +12,8 @@
 #   long: held 1.5 s -> the system menu opens on Sleep (app paused, a timing line,
 #     shown in < 300 ms), no suspend; Cancel closes it, nothing else happens
 #   b: long press again, B closes it
+#   usb: with a computer on USB a short press pauses the app instead; a
+#     press ends it, the computer gone suspends
 #   sleep: long press, Sleep -> the suspend helper runs, the app runs again
 #   quick: FN opens the same menu on Sleep: A -> suspend
 #   c7: "power" on /run/r36s/sysmenu.cmd opens the power menu; B closes
@@ -35,6 +37,7 @@ GO_POWEROFF="$DOWN $RIGHT $A"  # from Sleep: DOWN to Restart, RIGHT to Power off
 suspends() { nlines /tmp/suspend; }
 
 setup
+export AARKOS_UDC=/tmp/udc
 /drmapp > /tmp/drmapp.log 2>&1 &
 sleep 2
 APP=$(pidof drmapp)
@@ -62,6 +65,25 @@ sleep 2 # past the 1.5 s /run/r36s-resumed window
 check "short: suspend helper ran once" '[ $(suspends) -eq $((s + 1)) ]'
 check "short: no menu opened" '! opened_since $n'
 check "short: the app runs" '! paused $APP'
+close_menus $APP
+
+# --- a computer on USB (a stand-in for /sys/class/udc): sleep waits
+mkdir -p $AARKOS_UDC/udc0
+echo configured > $AARKOS_UDC/udc0/state
+s=$(suspends)
+power_short; sleep 3
+check "usb: a short press does not suspend" '[ $(suspends) -eq $s ]'
+check "usb: the app is paused" 'paused $APP'
+keys $A; sleep 1
+check "usb: a press ends it, the app runs" '! paused $APP'
+check "usb: still no suspend" '[ $(suspends) -eq $s ]'
+power_short; sleep 1
+check "usb: paused again" 'paused $APP'
+echo "not attached" > $AARKOS_UDC/udc0/state
+wait_for '[ $(suspends) -gt $s ]' 5
+sleep 2 # past the 1.5 s /run/r36s-resumed window
+check "usb: the computer gone, suspend helper ran once" '[ $(suspends) -eq $((s + 1)) ]'
+check "usb: the app runs after it" '! paused $APP'
 close_menus $APP
 
 # --- long press: power menu, Cancel
