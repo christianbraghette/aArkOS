@@ -32,7 +32,6 @@ ALPINE_BRANCH="${ALPINE_BRANCH:-edge}"
 ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}"
 BOOTSTRAP_VER="3.24.4"                  # minirootfs only used to bootstrap apk
 UBOOT_VER="v2025.10"                    # same as ArchR
-FW_COMP="${FW_COMP:-gzip}"        # uImage compression: gzip, none or lz4
 RKBIN_REV="74213af1e952c4683d2e35952507133b61394862"
 # Layout (GPT, docs/plan-ab-slots.md):
 #   loader @ sector 64 (to 16 MiB) | U-Boot environment, 2 copies @ 31 MiB
@@ -739,36 +738,26 @@ build_dtb() {
 stage_kernel() {
 	log "Kernel"
 	local MW="$W/firmware" K="$W/kernel"
-	bash "$HERE/kernel/build-kernel.sh" "$R" "$K" "$MW/initramfs $MW/initramfs.list"
+	bash "$HERE/kernel/build-kernel.sh" "$R" "$K" "$MW/images/splash.ppm" \
+		"$MW/initramfs $MW/initramfs.list"
 	build_dtb
 	# No device Alpine's kernel drives may be lost
 	python3 "$HERE/kernel/check-aliases" "$R/lib/modules/$(cat "$W/kver")" \
 		"$K/out/lib/modules/"* "$R"/boot/dtbs/*.dtb
 	# uImage: one file with kernel + initramfs in a U-Boot legacy header;
-	# U-Boot starts it with bootm. FW_COMP=gzip (default): U-Boot unpacks it
-	#   to the load address. The only compression that both U-Boot and
-	#   kexec-tools' uImage loader handle (the firmware restarts itself when
-	#   it searches for the display panel).
-	# FW_COMP=none: plain Image, nothing to unpack, U-Boot just moves it.
-	# FW_COMP=lz4: fastest to unpack, but U-Boot only: no restarts.
+	# U-Boot starts it with bootm, kexec when the firmware restarts itself.
+	# gzip: kexec-tools' uImage loader takes no other compression, and U-Boot
+	# is slower with LZ4 (measured on the clone: 0.84 s against 0.64).
 	# Load address 0x00200000 (bottom of RAM after BL31): the kernel must end
 	# below the dtb (fdt_addr_r 0x01e00000)
 	local src="$K/out/Image" end
 	end=$((0x200000 + $(od -An -tu8 -j16 -N8 "$src")))
 	[ $end -le $((0x1e00000)) ] || { echo "the kernel ($end) reaches U-Boot's device tree"; exit 1; }
-	case "$FW_COMP" in
-	none) ;;
-	gzip) gzip -9 -n -c "$src" > "$MW/Image.z"; src="$MW/Image.z" ;;
-	lz4)
-		command -v lz4 >/dev/null || apt-get install -y -qq lz4 >/dev/null
-		lz4 -12 -f -q "$src" "$MW/Image.z"
-		src="$MW/Image.z" ;;
-	*) echo "FW_COMP must be gzip, none or lz4"; exit 1 ;;
-	esac
-	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -A arm64 -O linux -T kernel -C "$FW_COMP" \
+	gzip -9 -n -c "$src" > "$MW/Image.gz"
+	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -A arm64 -O linux -T kernel -C gzip \
 		-a 0x00200000 -e 0x00200000 -n "aArkOS $(cat "$W/kver")" \
-		-d "$src" "$MW/FIRMWARE" >/dev/null
-	rm -f "$MW/Image.z"
+		-d "$MW/Image.gz" "$MW/FIRMWARE" >/dev/null
+	rm -f "$MW/Image.gz"
 	ls -lh "$K/out/Image" "$MW/FIRMWARE"
 }
 
@@ -1025,8 +1014,7 @@ stage_firmware() {
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
 	# static against musl inside the chroot (glibc static binaries are
 	# ~10x bigger):
-	#   kexec-tools without lzma/zstd, zlib only: vmlinuz-stable is a
-	#     gzip EFI zboot image, Image and uImage need no decompressor
+	#   kexec-tools without lzma/zstd, zlib only: the uImage is gzip
 	#   fdtoverlay, fdtput, fdtget from dtc (the kernel's copy of fdtput and
 	#     fdtget is stale: it no longer builds against its own util.h)
 	local IR="$MW/initramfs" KXV=2.0.32 DTCV=1.7.2 S="$R/tmp/r36s-firmware"
@@ -1076,6 +1064,12 @@ stage_firmware() {
 	"
 	cp "$R/bin/busybox.static" "$IR/bin/busybox"
 	cp "$S/kexec-tools-$KXV/build/sbin/kexec" "$IR/sbin/kexec"
+	# its commands, here and not at every start (~0.2 s); modprobe also where
+	# the kernel looks for it
+	in_chroot "/bin/busybox.static --list" | while read -r c; do
+		[ "$c" = busybox ] || ln -s busybox "$IR/bin/$c"
+	done
+	ln -s ../bin/busybox "$IR/sbin/modprobe"
 	cp "$S/dtc/fdtoverlay" "$S/dtc/fdtput" "$S/dtc/fdtget" "$S/r36s-input" "$S/fw-extract" "$IR/bin/"
 	cp "$S/uenv/fw_printenv" "$IR/bin/"
 	ln -s fw_printenv "$IR/bin/fw_setenv"
@@ -1099,7 +1093,7 @@ stage_firmware() {
 	cp "$MW/firmware.txt" "$IR/firmware.txt"
 	log "firmware $(sed -n 's/^id=//p' "$MW/firmware.txt")"
 	printf 'dir /dev 0755 0 0\nnod /dev/console 0600 0 0 c 5 1\n' > "$MW/initramfs.list"
-	ls -lR "$IR" | head -30
+	find "$IR" -type f -exec ls -l {} +
 }
 
 # --------------------------------------------------------------------------

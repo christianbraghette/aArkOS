@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/i2c-dev.h>
+#include <linux/i2c.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <stdio.h>
@@ -179,10 +180,17 @@ static int cmd_onsource(void)
 {
 	int fd = open("/dev/i2c-0", O_RDWR);
 	unsigned char reg = 0xf5, val;
+	/*
+	 * One transfer: between a write() and a read() the PMIC's drivers (the
+	 * gauge, starting at the same time) can select another register
+	 */
+	struct i2c_msg msg[] = {
+		{ .addr = 0x20, .len = 1, .buf = &reg },
+		{ .addr = 0x20, .flags = I2C_M_RD, .len = 1, .buf = &val },
+	};
+	struct i2c_rdwr_ioctl_data xfer = { .msgs = msg, .nmsgs = 2 };
 
-	/* The rk8xx driver owns 0x20: force access for this one read */
-	if (fd < 0 || ioctl(fd, I2C_SLAVE_FORCE, 0x20) < 0 ||
-	    write(fd, &reg, 1) != 1 || read(fd, &val, 1) != 1) {
+	if (fd < 0 || ioctl(fd, I2C_RDWR, &xfer) != 2) {
 		puts("unknown");
 		return 1;
 	}
