@@ -28,15 +28,17 @@
 #                 r36s.charge        always enter the charge screen
 #                 r36s.shell         shell just before the system (debug)
 
-# Splash first: the framebuffer is usually ready before init runs, and
-# everything else here (busybox links, the log header) takes ~0.2 s
+# The splash is on screen already: the kernel's boot logo (kernel/config/
+# boot.config), drawn when the panel came on. Drawn again here, the same
+# picture, for a framebuffer that had no console
 /bin/busybox mount -t devtmpfs devtmpfs /dev
 EARLY_SPLASH=no
 [ -e /dev/fb0 ] && /bin/busybox fbsplash -s /splash.ppm -d /dev/fb0 && EARLY_SPLASH=yes &&
 	EARLY_CLK=$(/bin/r36s-input clock)
 
-/bin/busybox --install -s /bin
 export PATH=/bin:/sbin
+# the logo keeps the console's text to the last line: the whole screen again
+printf '\033[r' > /dev/tty1
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -1107,7 +1109,10 @@ charge_screen() {
 	# Screen turns off by itself after 30 s; unplugging powers off.
 	log "charge screen"
 	usb_on
-	bat=$(ls -d /sys/class/power_supply/*battery* 2>/dev/null | head -1)
+	# the gauge takes a second to start (rk817_bat_start)
+	i=0
+	while bat=$(ls -d /sys/class/power_supply/*battery* 2>/dev/null | head -1)
+	      [ -z "$bat" ] && [ $i -lt 40 ]; do sleep 0.1; i=$((i + 1)); done
 	chg=$(ls -d /sys/class/power_supply/*charger* 2>/dev/null | head -1)
 	bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -1)
 	screen=on idle=0 frame=0 bg="" state=charging logged="" bad=0

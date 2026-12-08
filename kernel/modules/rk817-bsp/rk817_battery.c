@@ -524,6 +524,7 @@ struct rk817_battery_device {
 	struct regmap_field		*rmap_fields[F_MAX_FIELDS];
 	struct battery_platform_data	*pdata;
 	struct workqueue_struct		*bat_monitor_wq;
+	struct work_struct		start_work;	/* aArkOS */
 	struct delayed_work		bat_delay_work;
 	struct delayed_work		calib_delay_work;
 	struct timer_list		caltimer;
@@ -3495,6 +3496,59 @@ static const struct of_device_id rk817_bat_of_match[] = {
 };
 #endif
 
+/*
+ * aArkOS: the rest of the probe, in the background. A gauge that was off
+ * takes a second to give its first sample (rk817_bat_wait_first_sample()),
+ * which the start of the console does not have to wait for: the battery
+ * shows up in /sys/class/power_supply when it is done.
+ */
+static void rk817_bat_start(struct work_struct *work)
+{
+	struct rk817_battery_device *battery =
+		container_of(work, struct rk817_battery_device, start_work);
+
+	rk817_bat_init_info(battery);
+	rk817_bat_init_fg(battery);
+
+	rk817_battery_debug_info(battery);
+	rk817_bat_update_fg_info(battery);
+
+	/* aArkOS: where the gauge started, for the boot log */
+	dev_info(battery->dev,
+		 "boot: dsoc %d rsoc %d, counter %d mAh, fcc %d mAh, first %d, halt %d (%d), off %d min, power-on %d mV, now %d mV %d mA\n",
+		 battery->dsoc, battery->rsoc, battery->remain_cap / 1000,
+		 battery->fcc, battery->is_first_power_on, battery->is_halt,
+		 battery->halt_cnt, battery->pwroff_min, battery->pwron_voltage,
+		 battery->voltage_avg, battery->current_avg);
+
+	rk817_bat_output_info(battery);
+	battery->bat_monitor_wq = alloc_ordered_workqueue("%s",
+			WQ_MEM_RECLAIM | WQ_FREEZABLE, "rk817-bat-monitor-wq");
+	INIT_DELAYED_WORK(&battery->bat_delay_work, rk817_battery_work);
+	queue_delayed_work(battery->bat_monitor_wq, &battery->bat_delay_work,
+			   msecs_to_jiffies(TIMER_MS_COUNTS * 5));
+
+	if (rk817_bat_init_power_supply(battery)) {
+		dev_err(battery->dev, "rk817 power supply register failed!\n");
+		return;
+	}
+	if (battery->is_register_chg_psy) {
+		if (rk809_chg_init_power_supply(battery)) {
+			dev_err(battery->dev, "rk809 chg psy init failed!\n");
+			return;
+		}
+	}
+
+	if (battery->chip_id == RK809_ID)
+		rk809_charge_init_irqs(battery);
+
+	device_init_wakeup(battery->dev, true);
+
+	DBG("name: 0x%x", rk817_bat_field_read(battery, CHIP_NAME_H));
+	DBG("%x\n", rk817_bat_field_read(battery, CHIP_NAME_L));
+	BAT_INFO("driver version %s\n", DRIVER_VERSION);
+}
+
 static int rk817_battery_probe(struct platform_device *pdev)
 {
 	const struct of_device_id *of_id =
@@ -3564,48 +3618,8 @@ static int rk817_battery_probe(struct platform_device *pdev)
 			 rk817_bat_get_pwron_current(battery), adc0, ggcon);
 	}
 
-	rk817_bat_init_info(battery);
-	rk817_bat_init_fg(battery);
-
-	rk817_battery_debug_info(battery);
-	rk817_bat_update_fg_info(battery);
-
-	/* aArkOS: where the gauge started, for the boot log */
-	dev_info(battery->dev,
-		 "boot: dsoc %d rsoc %d, counter %d mAh, fcc %d mAh, first %d, halt %d (%d), off %d min, power-on %d mV, now %d mV %d mA\n",
-		 battery->dsoc, battery->rsoc, battery->remain_cap / 1000,
-		 battery->fcc, battery->is_first_power_on, battery->is_halt,
-		 battery->halt_cnt, battery->pwroff_min, battery->pwron_voltage,
-		 battery->voltage_avg, battery->current_avg);
-
-	rk817_bat_output_info(battery);
-	battery->bat_monitor_wq = alloc_ordered_workqueue("%s",
-			WQ_MEM_RECLAIM | WQ_FREEZABLE, "rk817-bat-monitor-wq");
-	INIT_DELAYED_WORK(&battery->bat_delay_work, rk817_battery_work);
-	queue_delayed_work(battery->bat_monitor_wq, &battery->bat_delay_work,
-			   msecs_to_jiffies(TIMER_MS_COUNTS * 5));
-
-	ret = rk817_bat_init_power_supply(battery);
-	if (ret) {
-		dev_err(battery->dev, "rk817 power supply register failed!\n");
-		return ret;
-	}
-	if (battery->is_register_chg_psy) {
-		ret = rk809_chg_init_power_supply(battery);
-		if (ret) {
-			dev_err(battery->dev, "rk809 chg psy init failed!\n");
-			return ret;
-		}
-	}
-
-	if (battery->chip_id == RK809_ID)
-		rk809_charge_init_irqs(battery);
-
-	device_init_wakeup(battery->dev, true);
-
-	DBG("name: 0x%x", rk817_bat_field_read(battery, CHIP_NAME_H));
-	DBG("%x\n", rk817_bat_field_read(battery, CHIP_NAME_L));
-	BAT_INFO("driver version %s\n", DRIVER_VERSION);
+	INIT_WORK(&battery->start_work, rk817_bat_start);
+	queue_work(system_dfl_wq, &battery->start_work);
 
 	return 0;
 }
@@ -3625,7 +3639,10 @@ static void rk817_battery_shutdown(struct platform_device *dev)
 	 * reboot keep it counting. An experiment: the "power on:", "probe:"
 	 * and "gauge was off:" lines show if it holds.
 	 */
-	if (battery && system_state == SYSTEM_POWER_OFF)
+	if (!battery)
+		return;
+	flush_work(&battery->start_work);
+	if (system_state == SYSTEM_POWER_OFF)
 		rk817_bat_field_write(battery, GG_EN, DISABLE);
 }
 
@@ -3645,6 +3662,7 @@ static int rk817_bat_pm_suspend(struct device *dev)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct rk817_battery_device *battery = dev_get_drvdata(&pdev->dev);
 
+	flush_work(&battery->start_work);
 	cancel_delayed_work_sync(&battery->bat_delay_work);
 	rk817_bat_update_fg_info(battery);
 

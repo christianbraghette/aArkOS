@@ -5,8 +5,9 @@
 # the boot needs, and every other driver of Alpine's linux-stable that this
 # hardware can use as a module, from Alpine's own config.
 #
-#   kernel/build-kernel.sh <alpine rootfs> <work dir> [<initramfs sources>]
+#   kernel/build-kernel.sh <alpine rootfs> <work dir> <splash.ppm> [<initramfs sources>]
 #
+# <splash.ppm>: the boot logo, at most 224 colours.
 # <initramfs sources>: CONFIG_INITRAMFS_SOURCE, the initramfs in the Image.
 # The config, in this order (the last one wins):
 #   Alpine's /boot/config-*, the other SoC families off, config/trim.config,
@@ -15,7 +16,7 @@
 # <work dir>/linux (the tree, also for the device trees)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-R="$1" W="$2"
+R="$1" W="$2" LOGO="$3"
 CROSS=aarch64-linux-gnu-
 KVER="$(ls "$R/lib/modules" | head -1)"
 V="${KVER%%-*}"
@@ -61,6 +62,17 @@ if [ "$(cat "$KS/.aarkos" 2>/dev/null)" != "$SUM" ]; then
 	grep -q "rk817-bsp/" "$D/power/supply/Makefile"
 	echo "$SUM" > "$KS/.aarkos"
 fi
+# The logo, as text (P3), which is what the kernel's converter reads; only
+# when it changed, not to build it again
+python3 - "$LOGO" > "$W/logo.ppm" <<-'EOF'
+	import sys
+	from PIL import Image
+	i = Image.open(sys.argv[1]).convert("RGB")
+	print("P3\n%d %d\n255" % i.size)
+	print("\n".join("%d %d %d" % p for p in i.getdata()))
+EOF
+cmp -s "$W/logo.ppm" "$KS/drivers/video/logo/logo_aarkos.ppm" ||
+	cp "$W/logo.ppm" "$KS/drivers/video/logo/logo_aarkos.ppm"
 
 {
 	cat "$R/boot/config-$KVER"
@@ -69,7 +81,7 @@ fi
 	sed -n 's/^config \(CLK_R[KV][0-9A-Z]*\)$/# CONFIG_\1 is not set/p' "$KS/drivers/clk/rockchip/Kconfig"
 	cat "$HERE/kernel/config/trim.config"
 	cat "$HERE/kernel/config/boot.config"
-	echo "CONFIG_INITRAMFS_SOURCE=\"${3:-}\""
+	echo "CONFIG_INITRAMFS_SOURCE=\"${4:-}\""
 } > "$W/wanted.config"
 cp "$W/wanted.config" "$KS/.config"
 "${MAKE[@]}" olddefconfig > "$W/config.log" 2>&1

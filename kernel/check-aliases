@@ -15,12 +15,15 @@ import sys
 
 BUSES = ("usb:", "hid:", "sdio:", "bluetooth:", "serio:", "input:", "scsi:", "mmc:")
 
-# Lost on purpose: TechnoTrend USB DVB receivers, whose drivers depend on PCI
-LOST = {"dvb_ttusb_budget", "ttusb_dec"}
+# Lost on purpose: TechnoTrend USB DVB receivers, whose drivers depend on PCI;
+# USB ADSL modems (ATM)
+LOST = {"dvb_ttusb_budget", "ttusb_dec", "cxacru", "speedtch", "ueagle_atm", "xusbatm"}
 
 # Every string of the board trees, the "compatible" ones among them
 COMPATIBLE = {m.decode() for f in sys.argv[3:]
               for m in re.findall(rb"[a-z0-9][A-Za-z0-9,._+-]+(?=\x00)", open(f, "rb").read())}
+# Parts of the SoC that no board uses (disabled in the trees): Ethernet, LVDS
+COMPATIBLE -= {"rockchip,px30-gmac", "rockchip,px30-lvds"}
 
 
 def wanted(alias):

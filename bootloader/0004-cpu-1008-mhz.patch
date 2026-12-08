@@ -1,0 +1,66 @@
+aArkOS: the CPU at 1008 MHz before the kernel is unpacked
+
+--- a/board/hardkernel/odroid_go2/go2.c	2026-12-09 00:29:50.105559526 +0100
++++ b/board/hardkernel/odroid_go2/go2.c	2026-12-09 00:29:50.118006470 +0100
+@@ -5,9 +5,13 @@
+ 
+ #include <linux/stddef.h>
+ #include <adc.h>
++#include <asm/arch-rockchip/clock.h>
+ #include <asm/io.h>
++#include <clk.h>
+ #include <dm.h>
++#include <dt-bindings/clock/px30-cru.h>
+ #include <env.h>
++#include <power/regulator.h>
+ #include <stdlib.h>
+ 
+ #define DTB_DIR			"rockchip/"
+@@ -101,10 +105,47 @@
+ 	return 0;
+ }
+ 
++#define CPU_HZ	1008000000
++#define CPU_UV	1175000
++
++/*
++ * The CPU from 600 MHz (clk_px30's probe) to 1008, for unpacking the kernel
++ * and for the kernel's own start, up to cpufreq. vdd_arm first, at the
++ * voltage of that rate in the kernel's device tree, and never lowered.
++ * 1008 MHz is the highest rate that needs no more than the minimum on
++ * vdd_logic (px30-bus). Any error: 600 MHz.
++ */
++static int cpu_speed_up(void)
++{
++	struct clk clk = { .id = ARMCLK };
++	struct udevice *vdd_arm;
++	int ret;
++
++	ret = regulator_get_by_platname("vdd_arm", &vdd_arm);
++	if (ret)
++		return ret;
++	if (regulator_get_value(vdd_arm) < CPU_UV) {
++		ret = regulator_set_value(vdd_arm, CPU_UV);
++		if (ret)
++			return ret;
++		if (regulator_get_value(vdd_arm) < CPU_UV)
++			return -EIO;
++	}
++	ret = rockchip_get_clk(&clk.dev);
++	if (ret)
++		return ret;
++
++	return clk_set_rate(&clk, CPU_HZ) == CPU_HZ ? 0 : -EIO;
++}
++
+ int rk_board_late_init(void)
+ {
+ 	int ret;
+ 
++	ret = cpu_speed_up();
++	if (ret)
++		printf("CPU speed-up failed: %d\n", ret);
++
+ 	ret = oga_detect_device();
+ 	if (ret) {
+ 		printf("Unable to detect device type: %d\n", ret);
