@@ -833,7 +833,7 @@ stage_modules() {
 	done
 	patch -d "$M/dwc2" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/dwc2.patch"
 	sed -i -E '/^(obj-\$\(CONFIG_USB_DWC2_PCI\)|dwc2_pci-y)/d' "$M/dwc2/Makefile"
-	# Its PHY, whose OTG port stays on while a gadget is bound (see the
+	# Its PHY, whose OTG port stays on when dwc2 needs it (see the
 	# patch), replacing Alpine's below. Not in the firmware: no gadget there.
 	curl -fsSL "$B/drivers/phy/rockchip/phy-rockchip-inno-usb2.c?h=$TAG" -o "$M/phy-rockchip-inno-usb2.c"
 	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/phy-rockchip-inno-usb2.patch"

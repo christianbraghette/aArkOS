@@ -1,15 +1,23 @@
-aArkOS: the OTG port of the PHY stays on while a gadget is bound.
+aArkOS: the OTG port of the PHY stays on when dwc2 needs it. Without its
+clock dwc2's core reset times out when a gadget connects ("dwc2_core_reset:
+HANG!"), the controller stays without its setup, and nothing does it again
+when the cable comes: the computer does not see the console.
 
-The driver's OTG state machine switches the port off when it sees no VBUS
-(or a charger), although the controller asked for it (phy_power_on). dwc2
-then has no clock: the core reset when a gadget connects times out
-("dwc2_core_reset: HANG!"), the controller stays without its setup, and
-nothing does it again when the cable comes. Measured on the R36S clone
-(2026-12-08, no cable at power on): 2 starts of 3, and the computer did not
-see the console until USB to a computer was set again with the cable in.
-dwc2 tells the PHY with phy_set_mode() (dwc2.patch). With no gadget nothing
-changes. The power switches also get a lock: the controller and the state
-machine used them at the same time.
+1. Charger detection suspended a port in use. At every start the PHY
+   reports a VBUS that is not there and the detection begins. When it runs
+   to its timeout (0.65 s) dwc2 has switched the port on in the meantime,
+   and the detection's last step, back to the normal opmode, also sets the
+   suspend bit: off, with the driver taking it for on. The opmode is now
+   written only to a port that is off. Measured on the R36S clone
+   (2026-12-08): with the value that step leaves (GRF 0x100 = 1) the reset
+   timed out 3 times of 3, with 0 it worked 3 of 3.
+2. The OTG state machine switches the port off when the cable goes (or for
+   a charger), although the controller asked for it (phy_power_on). It
+   leaves it on while a gadget is bound: dwc2 says so with phy_set_mode()
+   (dwc2.patch).
+
+The power switches also get a lock: the controller and the state machine
+used them at the same time.
 
 SPDX-FileCopyrightText: 2026 Christian Braghette
 SPDX-License-Identifier: GPL-2.0-only
@@ -177,7 +185,28 @@ SPDX-License-Identifier: GPL-2.0-only
  		}
  		break;
  	default:
-@@ -838,7 +900,7 @@
+@@ -823,6 +885,20 @@
+ #define CHG_DCD_MAX_RETRIES	6
+ #define CHG_PRIMARY_DET_TIME	(40 * HZ / 1000)
+ #define CHG_SECONDARY_DET_TIME	(40 * HZ / 1000)
++/*
++ * Both opmode values also hold the port in suspend: only for a port that is
++ * off. The controller may have switched it on since the detection began.
++ */
++static void rockchip_chg_set_opmode(struct rockchip_usb2phy_port *rport,
++				    bool normal)
++{
++	struct rockchip_usb2phy *rphy = dev_get_drvdata(rport->phy->dev.parent);
++
++	guard(mutex)(&rport->power_lock);
++	if (rport->suspended)
++		property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, normal);
++}
++
+ static void rockchip_chg_detect_work(struct work_struct *work)
+ {
+ 	struct rockchip_usb2phy_port *rport =
+@@ -838,10 +914,10 @@
  	switch (rphy->chg_state) {
  	case USB_CHG_STATE_UNDEFINED:
  		if (!rport->suspended && !vbus_attach)
@@ -185,8 +214,21 @@ SPDX-License-Identifier: GPL-2.0-only
 +			rockchip_usb2phy_otg_idle(rport);
  		/* put the controller in non-driving mode */
  		if (!vbus_attach)
- 			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, false);
-@@ -1265,6 +1327,7 @@
+-			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, false);
++			rockchip_chg_set_opmode(rport, false);
+ 		/* Start DCD processing stage 1 */
+ 		rockchip_chg_enable_dcd(rphy, true);
+ 		rphy->chg_state = USB_CHG_STATE_WAIT_FOR_DCD;
+@@ -905,7 +981,7 @@
+ 	case USB_CHG_STATE_DETECTED:
+ 		/* put the controller in normal mode */
+ 		if (!vbus_attach)
+-			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, true);
++			rockchip_chg_set_opmode(rport, true);
+ 		rockchip_usb2phy_otg_sm_work(&rport->otg_sm_work.work);
+ 		dev_dbg(&rport->phy->dev, "charger = %s\n",
+ 			 chg_to_string(rphy->chg_type));
+@@ -1265,6 +1341,7 @@
  	rport->suspended = true;
  
  	mutex_init(&rport->mutex);
@@ -194,7 +236,7 @@ SPDX-License-Identifier: GPL-2.0-only
  	INIT_DELAYED_WORK(&rport->sm_work, rockchip_usb2phy_sm_work);
  
  	ret = rockchip_usb2phy_port_irq_init(rphy, rport, child_np);
-@@ -1307,6 +1370,7 @@
+@@ -1307,6 +1384,7 @@
  	rport->vbus_attached = false;
  
  	mutex_init(&rport->mutex);
