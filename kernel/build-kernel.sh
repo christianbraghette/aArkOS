@@ -40,6 +40,7 @@ if [ "$(cat "$KS/.aarkos" 2>/dev/null)" != "$SUM" ]; then
 	done <<-EOF
 		dwc2 usb/dwc2
 		mmc_core mmc/core
+		phy-rockchip-inno-usb2 phy/rockchip
 		rk8xx-core mfd
 		rockchip-dfi devfreq/event
 		rockchip-vop-vfp gpu/drm/rockchip

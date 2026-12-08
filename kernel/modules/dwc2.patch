@@ -13,6 +13,8 @@ the kernel aArkOS builds against; paths relative to drivers/usb/dwc2:
      go off before the computer's arrive (original and Soysauce boards)
 038  after an ID pin change, enable the D+ pull-up only once a gadget is
      bound: with USB to a computer off, the computer sees nothing (clone)
+aArkOS  tell the PHY while a gadget is bound (phy_set_mode), so that its
+     clock is there for the core reset (phy-rockchip-inno-usb2.patch)
 
 SPDX-License-Identifier: GPL-2.0-only
 
@@ -127,7 +129,28 @@ diff -ruN dwc2.orig/drd.c dwc2/drd.c
 diff -ruN dwc2.orig/gadget.c dwc2/gadget.c
 --- a/gadget.c
 +++ b/gadget.c
-@@ -5261,7 +5261,7 @@
+@@ -4567,6 +4567,11 @@
+ 			goto err;
+ 	}
+ 
++	/* The PHY's clock, cable or not: the core reset needs it */
++	ret = phy_set_mode(hsotg->phy, PHY_MODE_USB_DEVICE);
++	if (ret)
++		dev_warn(hsotg->dev, "PHY not on for the gadget: %d\n", ret);
++
+ 	if (!IS_ERR_OR_NULL(hsotg->uphy))
+ 		otg_set_peripheral(hsotg->uphy->otg, &hsotg->gadget);
+ 
+@@ -4632,6 +4637,8 @@
+ 	if (!IS_ERR_OR_NULL(hsotg->uphy))
+ 		otg_set_peripheral(hsotg->uphy->otg, NULL);
+ 
++	phy_set_mode(hsotg->phy, PHY_MODE_INVALID);
++
+ 	if (hsotg->dr_mode == USB_DR_MODE_PERIPHERAL)
+ 		dwc2_lowlevel_hw_disable(hsotg);
+ 
+@@ -5261,7 +5268,7 @@
  		 * as result BNA interrupt asserted on hibernation exit
  		 * by restoring from saved area.
  		 */
@@ -136,7 +159,7 @@ diff -ruN dwc2.orig/gadget.c dwc2/gadget.c
  		    (dr->diepctl[i] & DXEPCTL_EPENA))
  			dr->diepdma[i] = hsotg->eps_in[i]->desc_list_dma;
  		dwc2_writel(hsotg, dr->dtxfsiz[i], DPTXFSIZN(i));
-@@ -5273,7 +5273,7 @@
+@@ -5273,7 +5280,7 @@
  		 * as result BNA interrupt asserted on hibernation exit
  		 * by restoring from saved area.
  		 */

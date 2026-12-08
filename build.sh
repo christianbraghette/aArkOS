@@ -649,7 +649,8 @@ stage_rootfs() {
 	install -m 0755 "$HERE/rootfs/r36s-watchdog.initd" "$R/etc/init.d/r36s-watchdog"
 	# USB to a computer (the setting usb_pc): the games card over MTP
 	# (umtprd) and a console on a USB serial port, see rootfs/usb-gadget
-	install -m 0755 "$HERE/rootfs/usb-gadget" "$HERE/rootfs/usb-console" "$R/usr/libexec/r36s/"
+	install -m 0755 "$HERE/rootfs/usb-gadget" "$HERE/rootfs/usb-console" \
+		"$HERE/rootfs/usb-files" "$R/usr/libexec/r36s/"
 	install -D -m 0644 "$HERE/rootfs/umtprd.conf" "$R/etc/umtprd/umtprd.conf"
 	install -m 0755 "$HERE/rootfs/r36s-usb.initd" "$R/etc/init.d/r36s-usb"
 	# Updates dropped in EASYROMS:/updates (staged here, installed by the
