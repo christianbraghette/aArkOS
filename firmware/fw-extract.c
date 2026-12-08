@@ -5,8 +5,8 @@
  *
  *   fw-extract <device> <dir>
  *
- * The partition holds a FIT image written raw (build.sh stage_image), no
- * file system: every image under /images is written to <dir>, its node
+ * The partition starts with a FIT image written raw (build.sh stage_image):
+ * every image under /images is written to <dir>, its node
  * name with ',' read as '/' (dtbs,overlays,r36s-panel4.dtbo ->
  * <dir>/dtbs/overlays/r36s-panel4.dtbo). U-Boot reads the same image and
  * checks the SHA-256 of what it boots (imxtract).
@@ -24,7 +24,7 @@
 
 #include <libfdt.h>
 
-#define FIT_MAX (32 << 20)	/* the partition's size (build.sh FW_SIZE_MB) */
+#define FIT_MAX (16 << 20)	/* the squashfs comes after it (build.sh FW_FS_MB) */
 
 static int read_at(int fd, void *buf, size_t len, off_t off)
 {

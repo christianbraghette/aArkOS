@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+"""check-aliases <Alpine's modules dir> <ours> [board .dtb...]
+
+Every device Alpine's kernel has a driver for and that can be plugged into
+the console (USB, HID, SDIO, Bluetooth HID and friends) must have one in
+ours too, as a module or built in: each alias must be there, from the same
+driver. The same for the drivers of the nodes of the board trees (their
+"compatible" strings). Exit 1 and the list of what is missing otherwise."""
+import collections
+import os
+import re
+import sys
+
+BUSES = ("usb:", "hid:", "sdio:", "bluetooth:", "serio:", "input:", "scsi:", "mmc:")
+
+# Lost on purpose: TechnoTrend USB DVB receivers, whose drivers depend on PCI
+LOST = {"dvb_ttusb_budget", "ttusb_dec"}
+
+# Every string of the board trees, the "compatible" ones among them
+COMPATIBLE = {m.decode() for f in sys.argv[3:]
+              for m in re.findall(rb"[a-z0-9][A-Za-z0-9,._+-]+(?=\x00)", open(f, "rb").read())}
+
+
+def wanted(alias):
+    if alias.startswith("of:"):
+        # of:N<name>T<type>C<compatible>[C*]
+        compatible = re.sub(r"^of:N.*?T.*?C", "", alias).removesuffix("C*")
+        return compatible in COMPATIBLE
+    return alias.startswith(BUSES)
+
+
+def aliases(d):
+    found = set()
+    with open(os.path.join(d, "modules.alias")) as f:
+        for line in f:
+            p = line.split()
+            if p and p[0] == "alias":
+                found.add((" ".join(p[1:-1]), p[-1].replace("-", "_")))
+    with open(os.path.join(d, "modules.builtin.modinfo"), "rb") as f:
+        for e in f.read().split(b"\0"):
+            m = re.match(r"([^.]+)\.alias=(.*)", e.decode(errors="replace"), re.S)
+            if m:
+                found.add((m[2], m[1].replace("-", "_")))
+    return {a for a in found if wanted(a[0])}
+
+
+want, have = aliases(sys.argv[1]), aliases(sys.argv[2])
+missing = collections.defaultdict(list)
+for alias, module in want - have:
+    if module in LOST:
+        continue
+    missing[module].append(alias)
+for module, a in sorted(missing.items()):
+    print(f"MISSING {module}: {len(a)} aliases, e.g. {min(a)}")
+print(f"aliases: {len(want)} in Alpine's kernel, {len(want & have)} in ours, "
+      f"{sum(map(len, missing.values()))} missing, {len(want - have)} with those lost on purpose")
+sys.exit(1 if missing else 0)

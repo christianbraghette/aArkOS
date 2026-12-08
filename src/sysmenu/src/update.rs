@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings › System › Update: the build running (BOOT:/SYSTEMX.txt of the
-//! slot the firmware started, r36s.system=X), the one in the other slot, and
+//! slot the firmware started, /run/r36s/boot), the one in the other slot, and
 //! the newest one dropped in EASYROMS:/updates (the build.txt inside each
 //! zip). Installing runs rootfs/r36s-update in the background: the zip is
 //! written to the other slot while this system keeps running, and the next
@@ -95,10 +95,10 @@ impl Build {
     }
 }
 
-/// The slot running: r36s.system= on the command line (A or B)
+/// The slot running (A or B): system= in /run/r36s/boot, from the firmware
 pub fn slot() -> Option<char> {
-    let cmdline = std::fs::read_to_string("/proc/cmdline").ok()?;
-    cmdline.split_whitespace().find_map(|o| o.strip_prefix("r36s.system=")).and_then(|s| s.chars().next())
+    let boot = std::fs::read_to_string("/run/r36s/boot").ok()?;
+    boot.lines().find_map(|l| l.strip_prefix("system=")).and_then(|s| s.chars().next())
 }
 
 fn other(slot: char) -> char {

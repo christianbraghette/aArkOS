@@ -12,7 +12,8 @@ Item {
     // [{title, kicker, line, sub, icon, accent}]
     property var places: []
     property int sel: 0
-    // the last game played: {title, right, image} or null
+    // the last game played, or where games go: {label, title, right, image}
+    // or null
     property var card: null
 
     width: 640
@@ -58,7 +59,7 @@ Item {
         }
         readonly property int tx: view.card && view.card.image !== "" ? 48 : 26
         readonly property int rw: view.card ? m.width("regular", view.card.right) : 0
-        PText { x: 2 * parent.tx; y: 138; face: "small"; color: C.LAVENDER; text: "LAST PLAYED" }
+        PText { x: 2 * parent.tx; y: 138; face: "small"; color: C.LAVENDER; text: view.card ? view.card.label : "" }
         PText {
             x: 2 * parent.tx
             y: 154

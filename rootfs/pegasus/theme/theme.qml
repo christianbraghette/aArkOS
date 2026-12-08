@@ -7,7 +7,8 @@
 //            games in the order of systems.list, Favourites, Settings
 //   games    the list of a place (GamesView)
 //
-// Every button is taken here, so Pegasus's own menu never opens; the
+// START on the places opens Pegasus's own settings (PegasusMenu.qml);
+// every other button is taken here. The
 // system menu stays on FN (r36s-sysmenu). "Settings" asks the system menu
 // to open its Settings over this screen (C7). A game is launched by
 // Pegasus, through pegasus-launch (C2).
@@ -146,8 +147,11 @@ FocusScope {
         favouritesChanged = false;
     }
 
-    // the last game played (on the place, or anywhere): the panel's card
+    // the last game played (on the place, or anywhere): the panel's card;
+    // without any game, where they go
     function lastCard(place) {
+        if (Object.keys(byPath).length === 0)
+            return { label: "NO GAMES YET", title: "Copy them to EASYROMS, then restart", right: "", image: "" };
         for (var i = 0; i < recents.length; i++) {
             var e = byPath[recents[i]];
             if (!e)
@@ -156,7 +160,7 @@ FocusScope {
                 continue;
             if (place && place.kind === "settings")
                 return null;
-            return { title: e.game.title, right: e.place.title, image: e.game.assets.boxFront || "" };
+            return { label: "LAST PLAYED", title: e.game.title, right: e.place.title, image: e.game.assets.boxFront || "" };
         }
         return null;
     }
@@ -265,6 +269,12 @@ FocusScope {
     }
 
     Keys.onPressed: {
+        // left to Pegasus (main.qml), which opens its menu
+        if (screen === "places" && api.keys.isMenu(event) && !event.isAutoRepeat) {
+            readSettings();
+            play(sSelect);
+            return;
+        }
         event.accepted = true;
         if (event.isAutoRepeat && !(event.key === Qt.Key_Up || event.key === Qt.Key_Down
                                     || event.key === Qt.Key_Left || event.key === Qt.Key_Right))
@@ -378,6 +388,7 @@ FocusScope {
                 items: root.screen === "places"
                     ? (root.recents.length > 0 ? [{ key: "X", label: "Resume", side: "left" }] : [])
                         .concat([{ key: "FN", label: "Menu", side: "centre" },
+                                 { key: "START", label: "Pegasus", side: "centre" },
                                  { key: "A", label: "Open", side: "right" }])
                     : [{ key: "B", label: "Back", side: "left" },
                        { key: "Y", label: "Favourite", side: "centre" },

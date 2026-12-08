@@ -36,16 +36,17 @@ FW_COMP="${FW_COMP:-gzip}"        # uImage compression: gzip, none or lz4
 RKBIN_REV="74213af1e952c4683d2e35952507133b61394862"
 # Layout (GPT, docs/plan-ab-slots.md):
 #   loader @ sector 64 (to 16 MiB) | U-Boot environment, 2 copies @ 31 MiB
-#   | p1 FWA, p2 FWB: firmware slots (a FIT image written raw: FIRMWARE,
-#     dtbs/), no file system
+#   | p1 FWA, p2 FWB: firmware slots, written raw: a FIT image (FIRMWARE,
+#     dtbs/) for U-Boot, then a squashfs (the kernel modules, dtbs/)
 #   | p3 FAT "BOOT": system slots SYSTEMA/SYSTEMB, config.txt, logs
 #   | p4 ext4 "ROOT": overlay-A/overlay-B, the changes to each system (2 GB)
 #   | p5 exFAT "EASYROMS": games, rest of the card
-# p1-p3 are in the image: the initramfs creates p4 and p5 at the first boot
-# (the labels are also set in rootfs/init and firmware/init; U-Boot finds
+# p1-p3 are in the image: the firmware creates p4 and p5 at the first boot
+# (the labels are also set in firmware/init; U-Boot finds
 # FWx and BOOT by partition number).
 FW_START_MB=32                          # after the loader and the environment
-FW_SIZE_MB=32
+FW_SIZE_MB=64
+FW_FS_MB=16                             # the squashfs in FWx (firmware/init FW_FS_OFFSET)
 FW_TYPE=E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47  # GPT type of FWA/FWB (aArkOS firmware)
 FAT_SIZE_MB=2048
 FAT_LABEL="BOOT"
@@ -407,17 +408,19 @@ build_parallel_n64() {
 # Qt 5.15 (upstream builds with it; its Qt 6 path still needs Qt 5's
 # QuickCompiler), SDL2 for the gamepad and the battery; no LTO (the
 # build runs under qemu). The submodules at the commits upstream pins.
-# Our loading screen (rootfs/pegasus/SplashLayer.qml) replaces upstream's.
-# Kept in $W/pegasus/<commit>-<loading screen hash>/.
+# Our loading screen and menu (rootfs/pegasus/SplashLayer.qml, MenuLayer.qml)
+# replace upstream's;
+# src/pegasus/theme-without-games.patch: the theme, not an error page, when
+# there are no games. Kept in $W/pegasus/<commit>-<hash of the three>/.
 PEGASUS_COMMIT="3702598cf973c9573645b0ea732abad004427dc3"   # 2026-11-11
 PEGASUS_SFPM="2061f8136ba372fd06c1928a610258b7d88cb144"     # SortFilterProxyModel
 PEGASUS_GRID="5951db6f2a4fe0db6a4fd6f00da1f280cadfa536"     # pegasus-theme-grid (built-in)
 PEGASUS_LANG="bf710f689c52f88ee13fe834acbbc05c38210d8b"     # translations
 build_pegasus() {
-	# the cache: one binary per commit and per loading screen of ours
-	# (rootfs/pegasus/SplashLayer.qml, compiled into the program)
-	local C S="$R/tmp/pegasus"
-	C="$W/pegasus/${PEGASUS_COMMIT:0:12}-$(sha256sum < "$HERE/rootfs/pegasus/SplashLayer.qml" | cut -c1-8)"
+	# the cache: one binary per commit, loading screen, menu and patch of ours
+	# (compiled into the program)
+	local C S="$R/tmp/pegasus" P="$HERE/src/pegasus/theme-without-games.patch"
+	C="$W/pegasus/${PEGASUS_COMMIT:0:12}-$(cat "$HERE"/rootfs/pegasus/{SplashLayer,MenuLayer}.qml "$P" | sha256sum | cut -c1-8)"
 	if [ ! -s "$C/pegasus-fe" ]; then
 		log "Pegasus ${PEGASUS_COMMIT:0:12} (not in $C: building it)"
 		rm -rf "$S" && mkdir -p "$S"
@@ -429,7 +432,8 @@ build_pegasus() {
 			tar -xz -C "$S/src/themes/pegasus-theme-grid" --strip-components=1
 		curl -fsSL "$gh/pegasus-frontend-translations/archive/$PEGASUS_LANG.tar.gz" |
 			tar -xz -C "$S/lang" --strip-components=1
-		cp "$HERE/rootfs/pegasus/SplashLayer.qml" "$S/src/frontend/SplashLayer.qml"
+		cp "$HERE"/rootfs/pegasus/{SplashLayer,MenuLayer}.qml "$S/src/frontend/"
+		patch -d "$S" -p1 --no-backup-if-mismatch -s < "$P"
 		in_chroot "
 			apk add --no-cache --virtual .pegasus-build build-base cmake samurai \
 				qt5-qtbase-dev qt5-qtdeclarative-dev qt5-qtmultimedia-dev \
@@ -496,21 +500,9 @@ stage_rootfs() {
 	@testing $ALPINE_MIRROR/edge/testing
 	EOF
 
-	# Configuration that must exist before the kernel package triggers run
-	mkdir -p "$R/etc/mkinitfs/features.d" "$R/etc/kernel-hooks.d" "$R/usr/share/r36s"
-	cat > "$R/etc/mkinitfs/mkinitfs.conf" <<-EOF
-	features="base squashfs ext4 mmc r36s r36s-display r36s-splash r36s-firstboot"
-	# R36S: own init (FAT boot + squashfs root + ext4 overlay, splash,
-	# first boot partitioning)
-	init=/usr/share/r36s/init
-	EOF
-	cp "$HERE/rootfs/r36s.modules" "$HERE/rootfs/r36s-display.modules" \
-		"$HERE/rootfs/r36s-splash.files" "$HERE/rootfs/r36s-firstboot.files" \
-		"$R/etc/mkinitfs/features.d/"
-	install -m 0755 "$HERE/rootfs/init" "$R/usr/share/r36s/init"
+	mkdir -p "$R/usr/share/r36s"
 	python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((640, 480)).save(sys.argv[2], "PPM")' \
 		"$HERE/rootfs/splash.png" "$R/usr/share/r36s/splash.ppm"
-	install -m 0755 "$HERE/rootfs/r36s-image.hook" "$R/etc/kernel-hooks.d/50-r36s-image.hook"
 
 	trap chroot_umount EXIT
 	chroot_mount
@@ -529,29 +521,25 @@ stage_rootfs() {
 	local KVER
 	KVER="$(ls "$R/lib/modules" | head -1)"
 	echo "$KVER" > "$W/kver"
-	# Pin the kernel: the extra modules are built for this exact version.
+	# Pin the kernel: ours is built from this version and its config
+	# (stage_kernel); the package itself stays out of the system image.
 	local KPKG
 	KPKG="$(in_chroot "apk info -e -v linux-stable" | sed 's/^linux-stable-//')"
 	in_chroot "apk add --no-cache 'linux-stable=$KPKG'"
 
-	# Raw Image (/boot/Image) for kexec: the firmware loads it from the system
-	# slot (BOOT:/SYSTEMx, where /boot/Image and /boot/initramfs-stable are
-	# the only files of /boot); the hook also runs on a kernel install
-	in_chroot "/etc/kernel-hooks.d/50-r36s-image.hook stable $KVER"
-
 	# System configuration. /, /boot (FAT), /data and /media/root-ro are
-	# mounted by the initramfs, so fstab only has the extras.
+	# mounted by the firmware, so fstab only has the extras.
 	echo "r36s" > "$R/etc/hostname"
 	printf '127.0.0.1\tr36s r36s.localdomain localhost\n::1\t\tlocalhost\n' > "$R/etc/hosts"
 	cat > "$R/etc/fstab" <<-EOF
 	# / = overlay(BOOT:/SYSTEMx + LABEL=$DATA_LABEL/overlay-x), x = the slot
-	# mounted by the initramfs: /boot (FAT), /data, /media/root-ro
+	# mounted by the firmware: /boot (FAT), /data, /media/root-ro
 	tmpfs	/tmp	tmpfs	nosuid,nodev	0 0
 	# Games, BIOS files and saves (exFAT, readable from Windows)
 	LABEL=EASYROMS	/roms	exfat	noatime,nofail	0 0
 	EOF
 	mkdir -p "$R/data" "$R/media/root-ro" "$R/roms"
-	# localmount must not unmount what the initramfs mounted at power off:
+	# localmount must not unmount what the firmware mounted at power off:
 	# /data unmounts (the overlay keeps its own reference), so ext4 could
 	# no longer be made read-only and stayed dirty; r36s-shutdown makes
 	# / and /data read-only, writes its log to /boot, then /boot read-only
@@ -704,16 +692,11 @@ stage_rootfs() {
 }
 
 build_dtb() {
-	local KVER="$1" H="$R/usr/src/linux-headers-$1"
 	log "Device tree"
-	# rk3326.dtsi/px30.dtsi and dt-bindings from the matching kernel tag
-	local TAG="v${KVER%%-*}"
-	local D="$W/dt"
+	# rk3326.dtsi/px30.dtsi and dt-bindings from the kernel's own tree
+	local D="$W/dt" K="$W/kernel/linux" H="$W/kernel/linux"
 	rm -rf "$D"; mkdir -p "$D/rockchip"
-	local B="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain"
-	for f in px30.dtsi rk3326.dtsi; do
-		curl -fsSL "$B/arch/arm64/boot/dts/rockchip/$f?h=$TAG" -o "$D/rockchip/$f"
-	done
+	cp "$K"/arch/arm64/boot/dts/rockchip/{px30,rk3326}.dtsi "$D/rockchip/"
 	cp "$PROJ"/kernel/dts/rk3326-r36s-*.dts "$PROJ"/kernel/dts/rk3326-r36s-*.dtsi "$D/rockchip/"
 	rm -rf "$R/boot/dtbs"; mkdir -p "$R/boot/dtbs"
 	local b
@@ -750,123 +733,42 @@ build_dtb() {
 }
 
 # --------------------------------------------------------------------------
-stage_modules() {
-	log "Extra kernel modules (built inside the aarch64 chroot)"
-	binfmt_setup
-	local KVER TAG M
-	KVER="$(cat "$W/kver")"
-	TAG="v${KVER%%-*}"
-	M="$R/tmp/r36s-mod"
-	rm -rf "$M"; mkdir -p "$M"
-	cp "$HERE/kernel/modules/Kbuild" "$HERE/kernel/modules/panel-generic-dsi.c" \
-		"$HERE/kernel/modules/px30-ddr.c" "$HERE/kernel/modules/px30-bus.c" \
-		"$HERE/kernel/modules/r36s-joypad.c" "$M/"
-	local B="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain"
-	curl -fsSL "$B/drivers/input/keyboard/gpio_keys.c?h=$TAG" -o "$M/gpio_keys.c"
-	curl -fsSL "$B/drivers/iio/multiplexer/iio-mux.c?h=$TAG" -o "$M/iio-mux.c"
-	curl -fsSL "$B/drivers/mux/gpio.c?h=$TAG" -o "$M/gpio.c"
-	# The Rockchip kernel's fuel gauge and charger (rk817_bsp, see
-	# kernel/modules/rk817-bsp), replacing Alpine's rk817_charger below
-	cp -r "$HERE/kernel/modules/rk817-bsp" "$M/"
-	# The rtl8xxxu USB Wi-Fi driver with ArchR's crash fixes (see the
-	# patch), replacing Alpine's below; several files, in its own directory
-	mkdir -p "$M/rtl8xxxu"
-	local f
-	for f in Makefile core.c 8188e.c 8188f.c 8192c.c 8192e.c 8192f.c 8710b.c \
-		8723a.c 8723b.c regs.h rtl8xxxu.h; do
-		curl -fsSL "$B/drivers/net/wireless/realtek/rtl8xxxu/$f?h=$TAG" -o "$M/rtl8xxxu/$f"
-	done
-	patch -d "$M/rtl8xxxu" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtl8xxxu.patch"
-	# The DDR monitor with the PX30 added (see the patch), replacing
-	# Alpine's below: px30-ddr scales the DDR with its counters
-	curl -fsSL "$B/drivers/devfreq/event/rockchip-dfi.c?h=$TAG" -o "$M/rockchip-dfi.c"
-	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-dfi.patch"
-	# The RK817 core that keeps the RTC running (see the patch), replacing
-	# Alpine's below
-	curl -fsSL "$B/drivers/mfd/rk8xx-core.c?h=$TAG" -o "$M/rk8xx-core.c"
-	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rk8xx-core.patch"
-	# The RK817's RTC without the 31 November conversion (see the patch),
-	# replacing Alpine's below
-	curl -fsSL "$B/drivers/rtc/rtc-rk808.c?h=$TAG" -o "$M/rtc-rk808.c"
-	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtc-rk808.patch"
-	# The RK817's RTC without the 31 November conversion (see the patch),
-	# replacing Alpine's below
-	curl -fsSL "$B/drivers/rtc/rtc-rk808.c?h=$TAG" -o "$M/rtc-rk808.c"
-	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rtc-rk808.patch"
-	# The Rockchip display driver with a rate switch that only changes the
-	# vertical blank (the panel's 50 Hz mode) without a modeset, so the panel
-	# does not blink (see the patch); replaces Alpine's below
-	mkdir -p "$M/rockchipdrm"
-	for f in Makefile analogix_dp-rockchip.c cdn-dp-core.c cdn-dp-core.h \
-		cdn-dp-reg.c cdn-dp-reg.h dw-mipi-dsi-rockchip.c dw-mipi-dsi2-rockchip.c \
-		dw_dp-rockchip.c dw_hdmi-rockchip.c dw_hdmi_qp-rockchip.c \
-		inno_hdmi-rockchip.c rk3066_hdmi.c rk3066_hdmi.h rockchip_drm_drv.c \
-		rockchip_drm_drv.h rockchip_drm_fb.c rockchip_drm_fb.h rockchip_drm_gem.c \
-		rockchip_drm_gem.h rockchip_drm_vop.c rockchip_drm_vop.h \
-		rockchip_drm_vop2.c rockchip_drm_vop2.h rockchip_lvds.c rockchip_lvds.h \
-		rockchip_rgb.c rockchip_rgb.h rockchip_vop2_reg.c rockchip_vop_reg.c \
-		rockchip_vop_reg.h; do
-		curl -fsSL "$B/drivers/gpu/drm/rockchip/$f?h=$TAG" -o "$M/rockchipdrm/$f"
-	done
-	patch -d "$M/rockchipdrm" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/rockchip-vop-vfp.patch"
-	# The MMC core with the SD card power fixes and the slots that share
-	# their I/O regulator (see the patch), replacing Alpine's below. Only
-	# mmc_core itself: Alpine's mmc_block, pwrseq_* and sdio_uart stay.
-	mkdir -p "$M/mmc_core"
-	for f in Makefile bus.c bus.h card.h core.c core.h crypto.c crypto.h \
-		debugfs.c host.c host.h mmc.c mmc_ops.c mmc_ops.h pwrseq.c pwrseq.h \
-		quirks.h regulator.c sd.c sd.h sd_ops.c sd_ops.h sd_uhs2.c sdio.c \
-		sdio_bus.c sdio_bus.h sdio_cis.c sdio_cis.h sdio_io.c sdio_irq.c \
-		sdio_ops.c sdio_ops.h slot-gpio.c slot-gpio.h; do
-		curl -fsSL "$B/drivers/mmc/core/$f?h=$TAG" -o "$M/mmc_core/$f"
-	done
-	patch -d "$M/mmc_core" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/mmc_core.patch"
-	sed -i -E '/^obj-\$\(CONFIG_(PWRSEQ_|MMC_BLOCK|MMC_TEST|SDIO_UART)/d; /^mmc_block-objs/d' \
-		"$M/mmc_core/Makefile"
-	# The OTG port's controller with ROCKNIX's RK3326 fixes for the device
-	# role (see the patch), replacing Alpine's below. Only dwc2 itself:
-	# Alpine's dwc2_pci stays.
-	mkdir -p "$M/dwc2"
-	for f in Makefile core.c core.h core_intr.c debug.h debugfs.c drd.c gadget.c \
-		hcd.c hcd.h hcd_ddma.c hcd_intr.c hcd_queue.c hw.h params.c platform.c; do
-		curl -fsSL "$B/drivers/usb/dwc2/$f?h=$TAG" -o "$M/dwc2/$f"
-	done
-	patch -d "$M/dwc2" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/dwc2.patch"
-	sed -i -E '/^(obj-\$\(CONFIG_USB_DWC2_PCI\)|dwc2_pci-y)/d' "$M/dwc2/Makefile"
-	# The gadget functions Alpine leaves out: FunctionFS (MTP) and ACM (the
-	# console over USB), for rootfs/usb-gadget
-	cp -r "$HERE/kernel/modules/usb-gadget" "$M/"
-	for f in function/f_fs.c function/u_fs.h function/f_acm.c function/u_serial.h \
-		u_os_desc.h configfs.h; do
-		curl -fsSL "$B/drivers/usb/gadget/$f?h=$TAG" -o "$M/usb-gadget/${f#function/}"
-	done
-
-	trap chroot_umount EXIT
-	chroot_mount
-	in_chroot "
-		apk add --no-cache --virtual .r36s-build build-base linux-stable-dev
-		make -C /usr/src/linux-headers-$KVER M=/tmp/r36s-mod -j\$(nproc) modules
-		mkdir -p /lib/modules/$KVER/extra
-		find /tmp/r36s-mod -name '*.ko' -exec install -m 0644 {} /lib/modules/$KVER/extra/ \;
-		# ours (extra/) instead of Alpine's: depmod would prefer kernel/
-		rm -f /lib/modules/$KVER/kernel/drivers/power/supply/rk817_charger.ko* \
-			/lib/modules/$KVER/kernel/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.ko* \
-			/lib/modules/$KVER/kernel/drivers/devfreq/event/rockchip-dfi.ko* \
-			/lib/modules/$KVER/kernel/drivers/mfd/rk8xx-core.ko* \
-			/lib/modules/$KVER/kernel/drivers/rtc/rtc-rk808.ko* \
-			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
-			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko* \
-			/lib/modules/$KVER/kernel/drivers/usb/dwc2/dwc2.ko*
-		depmod -a $KVER
-		mkinitfs $KVER   # now with the panel driver for the splash
-	"
-	ls -l "$R/lib/modules/$KVER/extra"
-	# The device tree needs dt-bindings headers from linux-stable-dev too
-	build_dtb "$KVER"
-	in_chroot "apk del --no-cache .r36s-build"
-	rm -rf "$M"
-	chroot_umount
-	trap - EXIT
+# The kernel, of the firmware and the system: kernel/build-kernel.sh, with
+# the firmware's initramfs (stage_firmware) in it
+stage_kernel() {
+	log "Kernel"
+	local MW="$W/firmware" K="$W/kernel"
+	bash "$HERE/kernel/build-kernel.sh" "$R" "$K" "$MW/initramfs $MW/initramfs.list"
+	build_dtb
+	# No device Alpine's kernel drives may be lost
+	python3 "$HERE/kernel/check-aliases" "$R/lib/modules/$(cat "$W/kver")" \
+		"$K/out/lib/modules/"* "$R"/boot/dtbs/*.dtb
+	# uImage: one file with kernel + initramfs in a U-Boot legacy header;
+	# U-Boot starts it with bootm. FW_COMP=gzip (default): U-Boot unpacks it
+	#   to the load address. The only compression that both U-Boot and
+	#   kexec-tools' uImage loader handle (the firmware restarts itself when
+	#   it searches for the display panel).
+	# FW_COMP=none: plain Image, nothing to unpack, U-Boot just moves it.
+	# FW_COMP=lz4: fastest to unpack, but U-Boot only: no restarts.
+	# Load address 0x00200000 (bottom of RAM after BL31): the kernel must end
+	# below the dtb (fdt_addr_r 0x01e00000)
+	local src="$K/out/Image" end
+	end=$((0x200000 + $(od -An -tu8 -j16 -N8 "$src")))
+	[ $end -le $((0x1e00000)) ] || { echo "the kernel ($end) reaches U-Boot's device tree"; exit 1; }
+	case "$FW_COMP" in
+	none) ;;
+	gzip) gzip -9 -n -c "$src" > "$MW/Image.z"; src="$MW/Image.z" ;;
+	lz4)
+		command -v lz4 >/dev/null || apt-get install -y -qq lz4 >/dev/null
+		lz4 -12 -f -q "$src" "$MW/Image.z"
+		src="$MW/Image.z" ;;
+	*) echo "FW_COMP must be gzip, none or lz4"; exit 1 ;;
+	esac
+	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -A arm64 -O linux -T kernel -C "$FW_COMP" \
+		-a 0x00200000 -e 0x00200000 -n "aArkOS $(cat "$W/kver")" \
+		-d "$src" "$MW/FIRMWARE" >/dev/null
+	rm -f "$MW/Image.z"
+	ls -lh "$K/out/Image" "$MW/FIRMWARE"
 }
 
 # --------------------------------------------------------------------------
@@ -877,7 +779,7 @@ stage_image() {
 	# The card (GPT, see the layout at the top): loader, U-Boot environment
 	# (left empty: U-Boot starts from its built-in one, slot A), p1 FWA and
 	# p2 FWB (the same firmware in both), p3 BOOT with system A. ROOT and
-	# EASYROMS are created by the initramfs at the first boot, filling the
+	# EASYROMS are created by the firmware at the first boot, filling the
 	# card.
 	# Output: out/alpine-r36s.img (whole card) and out/alpine-r36s-update.zip
 	# (a build for an installed card: written to the slot not in use)
@@ -885,33 +787,22 @@ stage_image() {
 	rm -f "$SQ" "$FW" "$FAT" "$IMG"
 	rm -rf "$U" "$S"; mkdir -p "$U" "$S"
 
-	# The system slot: the rootfs with its kernel and initramfs in /boot,
-	# nothing else from /boot (at runtime /boot is the BOOT partition; the
-	# device trees are the firmware's, in FWx). run/*: state that rc-update
-	# and apk leave in the build chroot (run/openrc...); at boot /run must
-	# start empty
-	# (each other entry of boot/ excluded by name: mksquashfs applies
-	# excludes to pseudo files too, so no "boot/*" plus the three added)
-	local e; set --
-	for e in "$R"/boot/* "$R"/boot/.[!.]*; do
-		[ -e "$e" ] || [ -L "$e" ] || continue
-		case "${e##*/}" in Image|initramfs-stable|config-*) ;; *) set -- "$@" -e "boot/${e##*/}" ;; esac
-	done
+	# The system slot: the rootfs, without Alpine's kernel (its modules and
+	# /boot: ours are in FWx; at runtime /boot is the BOOT partition).
+	# run/*: state that rc-update and apk leave in the build chroot
+	# (run/openrc...); at boot /run must start empty
 	mksquashfs "$R" "$SQ" -comp zstd -Xcompression-level 19 -noappend -quiet \
-		-wildcards -e 'tmp/*' -e 'run/*' -e 'var/cache/apk/*' "$@"
-	local list; list=$(unsquashfs -l "$SQ" | grep "^squashfs-root/boot")
-	echo "$list"
-	grep -qx 'squashfs-root/boot/Image' <<< "$list" &&
-		grep -qx 'squashfs-root/boot/initramfs-stable' <<< "$list" ||
-		{ log "SYSTEM: no /boot/Image or /boot/initramfs-stable in it"; exit 1; }
+		-wildcards -e 'tmp/*' -e 'run/*' -e 'var/cache/apk/*' -e 'boot/*' \
+		-e 'lib/modules/*' -e 'usr/lib/modules/*'
 	ls -lh "$SQ"
 
-	# FWx: a FIT image written raw, no file system (nothing to open or
-	# change on a PC): FIRMWARE and the device trees (dtbs/ as kernel/dts
+	# FWx, written raw (nothing to open or change on a PC): a FIT image for
+	# U-Boot, then, at FW_FS_MB, a squashfs for the firmware (modules/, and
+	# dtbs/ again for its panel and board searches). The FIT image: FIRMWARE and the device trees (dtbs/ as kernel/dts
 	# lays them out), each with its SHA-256, which U-Boot checks when it
 	# takes it (imxtract). Image names: the path under dtbs/ with ',' for
-	# '/' (overlays,r36s-panel4.dtbo); firmware/fw-extract unpacks them in
-	# the firmware. This device's panel (mipi-panel.dtbo) and the panel ids
+	# '/' (overlays,r36s-panel4.dtbo); firmware/fw-extract unpacks them
+	# when the firmware restarts itself. This device's panel (mipi-panel.dtbo) and the panel ids
 	# learnt on it are on BOOT
 	mkdir -p "$S/fw"
 	cp -r "$R/boot/dtbs" "$S/fw/dtbs"
@@ -929,6 +820,13 @@ stage_image() {
 		printf '\t};\n\tconfigurations {\n\t\tdefault = "conf";\n\t\tconf { firmware = "FIRMWARE"; };\n\t};\n};\n'
 	} > "$S/fw.its"
 	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -f "$S/fw.its" "$FW" >/dev/null
+	[ "$(stat -c %s "$FW")" -le $((FW_FS_MB * 1048576)) ] || { echo "the FIT image is larger than $FW_FS_MB MB"; exit 1; }
+	mkdir -p "$S/fs"
+	mv "$S/fw/dtbs" "$S/fs/dtbs"
+	cp -r "$W/kernel/out/lib/modules" "$S/fs/modules"
+	mksquashfs "$S/fs" "$S/fs.sq" -comp zstd -Xcompression-level 19 -all-root -noappend -quiet
+	truncate -s "${FW_FS_MB}M" "$FW"
+	cat "$S/fs.sq" >> "$FW"
 	[ "$(stat -c %s "$FW")" -le $((FW_SIZE_MB * 1048576)) ] || { echo "fw.itb is larger than FWx"; exit 1; }
 	ls -lh "$FW"
 
@@ -937,7 +835,7 @@ stage_image() {
 
 	This partition (BOOT):
 	SYSTEMA, SYSTEMB         the two systems (A/B slots): read-only images
-	                         with the kernel and everything of the system.
+	                         with everything of the system but the kernel.
 	                         An update is written to the one not in use; if
 	                         it does not reach Home within 2 starts, the
 	                         console goes back to the other one by itself.
@@ -1002,8 +900,8 @@ stage_image() {
 	The card:
 	  loader     in front of the partitions (U-Boot, and its settings: which
 	             system starts)
-	  FWA, FWB   the firmware of system A and B (splash, charge screen, boot
-	             and recovery menus) with the device trees; not shown on a PC
+	  FWA, FWB   the firmware of system A and B (kernel, splash, charge
+	             screen, boot and recovery menus) with the device trees; not shown on a PC
 	  BOOT       FAT    this partition
 	  ROOT       ext4   2 GB, the changes to each system (settings, packages)
 	  EASYROMS   exFAT  rest of the card: games in /roms/<system>, BIOS
@@ -1115,52 +1013,12 @@ stage_image() {
 }
 
 # --------------------------------------------------------------------------
+# The firmware: the initramfs of the kernel (stage_kernel)
 stage_firmware() {
-	log "Firmware (splash + kexec into Alpine)"
+	log "Firmware (initramfs)"
 	binfmt_setup
-	local KVER UPV MW="$W/firmware" KS
-	KVER="$(cat "$W/kver")"
-	UPV="${KVER%%-*}"
-	KS="$MW/linux-$UPV"
+	local MW="$W/firmware"
 	mkdir -p "$MW"
-
-	if [ ! -d "$KS" ]; then
-		curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v${UPV%%.*}.x/linux-$UPV.tar.xz" | tar -xJ -C "$MW"
-	fi
-	# Panel driver built in (copied every time: it changes with the project)
-	cp "$HERE/kernel/modules/panel-generic-dsi.c" "$KS/drivers/gpu/drm/panel/"
-	grep -q "panel-generic-dsi.o" "$KS/drivers/gpu/drm/panel/Makefile" ||
-		echo "obj-y += panel-generic-dsi.o" >> "$KS/drivers/gpu/drm/panel/Makefile"
-	# The gamepad driver too: the buttons of the board trees are its node
-	cp "$HERE/kernel/modules/r36s-joypad.c" "$KS/drivers/input/misc/"
-	grep -q "r36s-joypad.o" "$KS/drivers/input/misc/Makefile" ||
-		echo "obj-y += r36s-joypad.o" >> "$KS/drivers/input/misc/Makefile"
-	# The same fuel gauge and charger as Alpine's (rk817_bsp, see
-	# stage_modules) instead of the mainline driver: the firmware's runs
-	# first on every power on, and both must keep the gauge the same way
-	rm -rf "$KS/drivers/power/supply/rk817-bsp"
-	cp -r "$HERE/kernel/modules/rk817-bsp" "$KS/drivers/power/supply/"
-	sed -i 's|^obj-$(CONFIG_CHARGER_RK817)[[:space:]]*+= rk817_charger.o$|obj-$(CONFIG_CHARGER_RK817)	+= rk817-bsp/|' \
-		"$KS/drivers/power/supply/Makefile"
-	grep -q "rk817-bsp/" "$KS/drivers/power/supply/Makefile"
-	# The same RK817 core as Alpine's (see stage_modules): without it the
-	# firmware, which has no RTC driver, would stop the clock at every power
-	# on. The tree is kept between builds: patched once.
-	patch -d "$KS/drivers/mfd" -p1 -R --dry-run -s -f \
-		< "$HERE/kernel/modules/rk8xx-core.patch" >/dev/null 2>&1 ||
-		patch -d "$KS/drivers/mfd" -p1 --no-backup-if-mismatch -s \
-			< "$HERE/kernel/modules/rk8xx-core.patch"
-	# The same dwc2 fixes as Alpine's (see stage_modules), for the dual
-	# role of the OTG port (firmware/config.fragment). The tree keeps the
-	# patch it has (.aarkos.patch): a changed one replaces it.
-	local D="$KS/drivers/usb/dwc2"
-	if ! cmp -s "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"; then
-		[ ! -f "$D/.aarkos.patch" ] ||
-			patch -d "$D" -p1 -R -s < "$D/.aarkos.patch"
-		patch -d "$D" -p1 --no-backup-if-mismatch -s \
-			< "$HERE/kernel/modules/dwc2.patch"
-		cp "$HERE/kernel/modules/dwc2.patch" "$D/.aarkos.patch"
-	fi
 
 	# Initramfs: no shared libraries at all. busybox-static from Alpine;
 	# kexec, fdtoverlay / fdtput / fdtget (panel and board device trees) and r36s-input (keys / PMIC) built
@@ -1232,65 +1090,19 @@ stage_firmware() {
 	cp "$MW"/images/*.ppm "$IR/"
 	# The firmware's own identity (its logs say which firmware ran, without
 	# reading anything of the system it boots): the start of the SHA-256 of
-	# its initramfs and its kernel inputs
-	{ echo "id=$( { ( cd "$IR" && find . -type f | LC_ALL=C sort | xargs sha256sum )
-	              sha256sum < "$HERE/firmware/config.fragment"
-	              sha256sum < "$HERE/kernel/modules/panel-generic-dsi.c"
-	              sha256sum < "$HERE/kernel/modules/r36s-joypad.c"
-	              sha256sum < "$HERE/kernel/modules/dwc2.patch"
-	              echo "$UPV"; } | sha256sum | cut -c1-12)"
+	# its initramfs and of what goes into the kernel
+	{ echo "id=$( { ( cd "$IR" && find . -type f ! -name firmware.txt | LC_ALL=C sort | xargs sha256sum )
+	              ( cd "$HERE/kernel" && find config modules build-kernel.sh -type f | LC_ALL=C sort | xargs sha256sum )
+	              cat "$W/kver"; } | sha256sum | cut -c1-12)"
 	  echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"; } > "$MW/firmware.txt"
 	cp "$MW/firmware.txt" "$IR/firmware.txt"
 	log "firmware $(sed -n 's/^id=//p' "$MW/firmware.txt")"
 	printf 'dir /dev 0755 0 0\nnod /dev/console 0600 0 0 c 5 1\n' > "$MW/initramfs.list"
 	ls -lR "$IR" | head -30
-
-	cd "$KS"
-	# allnoconfig with the fragment (+ the initramfs, which the
-	# compression choice depends on) as the symbols to keep
-	{ cat "$HERE/firmware/config.fragment"
-	  echo "CONFIG_INITRAMFS_SOURCE=\"$IR $MW/initramfs.list\""; } > "$MW/allno.config"
-	make ARCH=arm64 CROSS_COMPILE=$CROSS KCONFIG_ALLCONFIG="$MW/allno.config" allnoconfig >/dev/null
-	make ARCH=arm64 CROSS_COMPILE=$CROSS olddefconfig >/dev/null
-	# Every symbol asked for must have survived olddefconfig
-	local missing=0
-	while IFS= read -r line; do
-		case "$line" in CONFIG_*=*) ;; *) continue ;; esac
-		grep -qxF "$line" .config || { echo "config: $line NOT applied"; missing=1; }
-	done < "$HERE/firmware/config.fragment"
-	[ $missing = 0 ] || { echo "fix firmware/config.fragment"; exit 1; }
-	make ARCH=arm64 CROSS_COMPILE=$CROSS -j"$(nproc)" Image >/dev/null
-	# uImage: one file with kernel + initramfs (already linked into the
-	# Image) in a U-Boot legacy header; U-Boot starts it with bootm.
-	# FW_COMP=gzip (default): U-Boot unpacks it to the load address. The
-	#   only compression that both U-Boot and kexec-tools' uImage loader
-	#   handle (the firmware kexecs /FIRMWARE into itself when it searches
-	#   for the display panel).
-	# FW_COMP=none: plain Image, nothing to unpack, U-Boot just moves it.
-	# FW_COMP=lz4: fastest to unpack, but U-Boot only: the panel search
-	#   cannot restart the firmware.
-	# Load address 0x00200000 (bottom of RAM after BL31), well below the file
-	# itself (kernel_addr_r 0x02080000) and the dtb (fdt_addr_r 0x01e00000).
-	local src=arch/arm64/boot/Image
-	rm -f "$MW/Image.z"
-	case "$FW_COMP" in
-	none) ;;
-	gzip) gzip -9 -n -c "$src" > "$MW/Image.z"; src="$MW/Image.z" ;;
-	lz4)
-		command -v lz4 >/dev/null || apt-get install -y -qq lz4 >/dev/null
-		lz4 -12 -f -q "$src" "$MW/Image.z"
-		src="$MW/Image.z" ;;
-	*) echo "FW_COMP must be gzip, none or lz4"; exit 1 ;;
-	esac
-	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -A arm64 -O linux -T kernel -C "$FW_COMP" \
-		-a 0x00200000 -e 0x00200000 -n "R36S firmware $UPV" \
-		-d "$src" "$MW/FIRMWARE" >/dev/null
-	rm -f "$MW/Image.z" "$MW/Image-firmware"
-	ls -lh arch/arm64/boot/Image "$MW/FIRMWARE"
 }
 
 # --------------------------------------------------------------------------
 STAGES=("$@")
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(uboot rootfs modules firmware image)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(uboot rootfs firmware kernel image)
 for s in "${STAGES[@]}"; do "stage_$s"; done
 log "Done: $OUT/alpine-r36s.img"

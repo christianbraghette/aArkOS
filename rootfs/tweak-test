@@ -3,7 +3,7 @@
 # aArkOS: the test of new performance tweaks (config.txt ddr=, cpu_max=,
 # gpu_max=, cpu_uv=, logic_uv=; Settings > Tweaks). The firmware
 # booted them as a trial (firmware/init: BOOT:tweaks-trial,
-# r36s.tweak_trial=boot|test on the command line); the frontend runs this
+# tweak_trial=boot|test in /run/r36s/boot); the frontend runs this
 # before Home with the trial's kind, outside tty1 (the system menu pauses tty1
 # while it shows the test: src/sysmenu/src/tweak_test.rs).
 #
@@ -150,7 +150,7 @@ done
 
 why=""
 gpu=""
-# ddr= took (rootfs/init loads px30-ddr with it): the driver bound, and
+# ddr= took (firmware/init loads px30-ddr with it): the driver bound, and
 # with scaling its top point is ddr= and the memory runs there (Performance)
 ddr=$(sed -n 's/^ddr=//p' $TRIAL | tr -d '\r')
 DDR_LO="" DDR_TOP=""

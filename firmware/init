@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # R36S firmware init
 #
-# U-Boot starts this kernel (/FIRMWARE on the firmware partition of the
-# slot, FWA or FWB) directly; it is the base/recovery system of the device.
-# A/B slots (docs/plan-ab-slots.md): slot X = FWX (this firmware and the
-# device trees) + BOOT:/SYSTEMX (the system: squashfs with its kernel,
-# initramfs, modules and rootfs) + ROOT:/overlay-X. U-Boot picks the slot
-# (its environment) and tells it in /chosen/aarkos,slot.
+# U-Boot starts this kernel (FIRMWARE, in the firmware partition of the slot,
+# FWA or FWB) directly. It is the device's base and recovery, and the
+# system's kernel too: a normal boot mounts the system and switches to it,
+# no second kernel.
+# A/B slots (docs/plan-ab-slots.md): slot X = FWX (this kernel, its modules
+# and the device trees) + BOOT:/SYSTEMX (the system's rootfs) +
+# ROOT:/overlay-X. U-Boot picks the slot (its environment) and tells it in
+# /chosen/aarkos,slot.
 #
-#   normal boot : splash "R36S" -> kexec into the kernel of BOOT:/SYSTEMX
+#   normal boot : splash -> FWX's modules -> BOOT:/SYSTEMX + overlay -> init
 #   charging    : powered on by plugging the charger (RK817 ON_SOURCE bit 6)
 #                 -> charge screen; power key boots, unplugging powers off
 #   boot menu   : VOLUME UP held during boot -> system A or B, once
@@ -17,11 +19,14 @@
 #                 (boot menu, continue, switch system, display panel,
 #                 board, wipe data, shell, restart, power off)
 #
+# It restarts itself (kexec) only to try a display panel or a board, and
+# for tweaks the kernel must start with (tweaks_apply).
+#
 # Kernel options: r36s.next=A|B      system to start (default: the slot)
 #                 r36s.bootmenu      always show the boot menu
 #                 r36s.recovery      always show the recovery menu
 #                 r36s.charge        always enter the charge screen
-#                 r36s.shell         serial shell instead of kexec (debug)
+#                 r36s.shell         shell just before the system (debug)
 
 # Splash first: the framebuffer is usually ready before init runs, and
 # everything else here (busybox links, the log header) takes ~0.2 s
@@ -38,14 +43,13 @@ mount -t sysfs sysfs /sys
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 
 B=/boot FW=/fw LOG=/firmware.log NEXT=""
-# The system's command line (+ config.txt cmdline_extra=, r36s.system=X,
-# r36s.firmware and the tweaks)
-SYSTEM_CMDLINE="log_buf_len=1M r36s.splash quiet loglevel=3 vt.global_cursor_default=0 fbcon=nodefer fbcon=logo-count:0 console=ttyS5,1500000"
 # U-Boot's environment (fw_env.config): the loader must end before it
 ENV_SECTOR=$((0x1F00000 / 512))
+SYNCED=0
 FORCE_RECOVERY=no FORCE_BOOTMENU=no FORCE_CHARGE=no SHELL_ONLY=no PANEL_TRY="" PANEL_SCAN=""
-BOARD_TRY="" BOARD_SCAN=""
-mkdir -p $B $FW /slot
+BOARD_TRY="" BOARD_SCAN="" APPLIED=no TWEAK_ON=no
+mkdir -p $B $FW /lib /tmp
+ln -s $FW/modules /lib/modules
 # A/B slots: the state U-Boot started with, in the device tree it gave us
 # (/chosen/aarkos,*, see the bootloader defconfig). Without it (QEMU): A
 chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
@@ -61,6 +65,8 @@ for opt in $(cat /proc/cmdline); do
 	r36s.shell) SHELL_ONLY=yes ;;
 	r36s.paneltry=*) PANEL_TRY="${opt#r36s.paneltry=}" ;;
 	r36s.panelscan=*) PANEL_SCAN="${opt#r36s.panelscan=}" ;;
+	r36s.applied) APPLIED=yes ;;
+	r36s.tweak_trial=*) TWEAK_ON="${opt#r36s.tweak_trial=}" ;;
 	r36s.boardtry=*) BOARD_TRY="${opt#r36s.boardtry=}" ;;
 	r36s.boardscan=*) BOARD_SCAN="${opt#r36s.boardscan=}" ;;
 	esac
@@ -78,6 +84,11 @@ log() {
 	printf '%9s %8s  %s\n' "$(r36s-input clock 2>/dev/null || echo -)" \
 		"$(cut -d' ' -f1 /proc/uptime)" "$*" >> $LOG
 	echo "r36s-firmware: $*" > /dev/kmsg
+}
+
+# When this kernel started, in seconds since power on
+power_on_time() {
+	awk -v n="$(r36s-input clock 2>/dev/null)" '{ printf "%.3f\n", (n == "") ? 0 : n - $1 }' /proc/uptime
 }
 
 # Header + what happened before this kernel: power on -> loader -> U-Boot
@@ -112,14 +123,29 @@ tty1() { cat > /dev/tty1 2>/dev/null; }
 # The firmware is the first to write in a boot: it moves the old files to
 # previous/ and starts boot.log and system.log; the system it boots may
 # append to them, in the same format (and add its own files).
-# Restarted by itself to try a display panel, it is the same boot: what
-# the first run wrote is kept.
+# Restarted by itself (a display panel, a board, tweaks), it is the same
+# boot: what the first run wrote is kept.
+# save_logs start: the system is about to start and logs the kernel's
+# messages itself; from then on log_sync adds the new lines.
+boot_log_lines() {
+	awk '/^#/ { next }
+		$1 !~ /^([0-9]+\.[0-9]+|-)$/ { printf "%9s  firmware     %s\n", "", $0; next }
+		{ t = $1; $1 = ""; $2 = ""; sub(/^ +/, "")
+		st = "firmware"
+		if (sub(/^U-Boot: /, "")) st = "u-boot"
+		printf "%9s  %-9s  %s\n", t, st, $0 }'
+}
+log_sync() {
+	tail -n +$((SYNCED + 1)) $LOG | boot_log_lines >> $B/logs/boot.log
+	SYNCED=$(wc -l < $LOG)
+	sync
+}
 save_logs() {
 	mountpoint -q $B || mount_boot quiet || return
 	L=$B/logs
 	if [ ! -e /logs.base ]; then
 		mkdir -p $L/previous
-		if [ -n "$PANEL_TRY$PANEL_SCAN$BOARD_TRY" ] && [ -f $L/boot.log ]; then
+		if [ -n "$PANEL_TRY$PANEL_SCAN$BOARD_TRY${APPLIED#no}" ] && [ -f $L/boot.log ]; then
 			cp $L/boot.log /logs.base
 			cp $L/system.log /system.base 2>/dev/null || : > /system.base
 		else
@@ -135,14 +161,10 @@ save_logs() {
 		fi
 	fi
 	{ cat /logs.base
-	  awk '/^#/ { next } {
-		t = $1; $1 = ""; $2 = ""; sub(/^ +/, "")
-		st = "firmware"
-		if (sub(/^U-Boot: /, "")) st = "u-boot"
-		printf "%9s  %-9s  %s\n", t, st, $0 }' $LOG; } > $L/boot.log
+	  boot_log_lines < $LOG; } > $L/boot.log
+	SYNCED=$(wc -l < $LOG)
 	{ cat /system.base
-	  echo "=== firmware: kernel messages"
-	  dmesg; } > $L/system.log
+	  [ "$1" = start ] || { echo "=== firmware: kernel messages"; dmesg; }; } > $L/system.log
 	sync
 }
 
@@ -151,7 +173,7 @@ save_logs() {
 # flag by itself: every later mount complains)
 off() {
 	save_logs
-	mountpoint -q $B && umount $B
+	mountpoint -q $B && umount_all
 	sync
 	"$1" -f
 }
@@ -172,7 +194,7 @@ boot_dev() {
 
 # The firmware partition of this slot (FWA, FWB: the GPT partition name) on
 # the card BOOT is on: this firmware (for the panel and board searches,
-# which restart it) and the device trees
+# which restart it), the modules and the device trees
 fw_dev() {
 	local b disk p
 	b=$(boot_dev) || return 1
@@ -183,8 +205,7 @@ fw_dev() {
 	return 1
 }
 
-# BOOT (read-write), and FWx unpacked in /fw (a FIT image written raw,
-# no file system: firmware/fw-extract)
+# BOOT (read-write). A dirty one (its state byte, boot_fsck) is noted.
 mount_boot() {
 	if ! mountpoint -q $B; then
 		i=0
@@ -193,21 +214,67 @@ mount_boot() {
 			sleep 0.05
 			i=$((i + 1))
 		done
-		mount -t vfat -o rw,noatime "$dev" $B || return 1
+		state=$(od -An -tu1 -j65 -N1 "$dev" 2>/dev/null | tr -d ' ')
+		[ $(( ${state:-0} & 1 )) -ne 0 ] && : > /boot.dirty
+		mount -t vfat -o rw,noatime,shortname=mixed,errors=remount-ro "$dev" $B || return 1
 		[ "$1" = quiet ] || log "boot partition $dev mounted"
 	fi
-	if [ ! -f $FW/FIRMWARE ]; then
-		t0=$(cut -d" " -f1 /proc/uptime)
-		if dev=$(fw_dev) && out=$(fw-extract "$dev" $FW 2>> $LOG); then
-			log "firmware partition $dev (FW$SLOT): $out in $(awk -v a="$t0" -v b="$(cut -d" " -f1 /proc/uptime)" 'BEGIN { printf "%.2f", b - a }') s"
-		else
-			log "firmware partition FW$SLOT not found or damaged"
-		fi
-	fi
+	mount_fw
 	return 0
 }
+
+# FWx: a FIT image written raw (this kernel and the device trees U-Boot
+# takes) and, from FW_FS_OFFSET on (build.sh FW_FS_MB), a squashfs mounted on
+# /fw: modules/<version>/ and dtbs/ (the same device trees).
+FW_FS_OFFSET=$((16 << 20))
+mount_fw() {
+	local dev loop
+	mountpoint -q $FW && return 0
+	if dev=$(fw_dev) && loop=$(losetup -f) && losetup -r -o $FW_FS_OFFSET $loop "$dev" 2>> $LOG; then
+		mount -t squashfs -o ro $loop $FW 2>> $LOG && return 0
+		losetup -d $loop
+	fi
+	log "firmware partition FW$SLOT not found or damaged"
+	return 1
+}
+umount_fw() {
+	local loop
+	loop=$(awk -v m=$FW '$2 == m { print $1 }' /proc/mounts)
+	[ -n "$loop" ] && umount $FW && losetup -d $loop
+}
 umount_all() {
+	mountpoint -q /media/root-ro && umount /media/root-ro
+	umount_fw
 	umount $B
+}
+
+# restart_firmware <dtb> <command line>: this firmware again, on another
+# device tree. Returns only when that failed.
+restart_firmware() {
+	local dev
+	mkdir -p /fit
+	dev=$(fw_dev) && fw-extract "$dev" /fit >/dev/null 2>> $LOG || { log "FW$SLOT cannot be read"; return 1; }
+	# -c: kexec_load; kexec_file_load (tried first) does not take uImage
+	kexec -c --no-checks -l /fit/FIRMWARE --dtb="$1" --append="$2" 2>> $LOG ||
+		{ log "kexec -l failed"; return 1; }
+	rm -rf /fit
+	save_logs
+	umount_all
+	# The CPU at its top speed keeps vdd_logic at that speed's floor
+	# (px30-bus): the next kernel may raise the CPU before its own floor
+	echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+	kexec -e
+	log "kexec -e returned"
+	return 1
+}
+
+# USB, for a keyboard in the recovery menu and for the charger detection
+# of the charge screen: modules (the system loads them with udev)
+usb_on() {
+	i=0
+	while ! fw_dev >/dev/null && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+	mount_fw || return
+	modprobe -a dwc2 usbhid hid-generic 2>> $LOG || log "USB modules not loaded"
 }
 
 # The systems on BOOT: SYSTEMX, complete once SYSTEMX.txt (its build.txt)
@@ -235,128 +302,18 @@ wait_input() {
 	while [ ! -e /dev/input/event0 ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
 }
 
-mkdir -p /tmp
-
 show() {	# show <image> : redraw a full-screen PPM
 	[ -e /dev/fb0 ] && fbsplash -s "$1" -d /dev/fb0
 }
 
-# --------------------------------------------------------------------------
-# load_next: resolve the system to start and "kexec -l" its kernel. On error
-# prints the reason on stdout and returns 1 (no menus: it may run in the
-# background). The system: r36s.next= or the boot menu's choice, else the
-# slot U-Boot started; one that is not complete on BOOT gives way to the
-# other one. Its kernel and initramfs are read from the squashfs
-# (BOOT:/SYSTEMX, mounted on /slot just for "kexec -l": kexec keeps them in
-# RAM).
-load_next() {
-	mount_boot || { echo "partition LABEL=BOOT not found"; return 1; }
-	[ -n "$NEXT" ] || NEXT=$SLOT
-	if ! slot_ok $NEXT; then
-		slot_ok $(other $NEXT) || { echo "no system on BOOT (SYSTEMA, SYSTEMB)"; return 1; }
-		log "system $NEXT missing or incomplete on BOOT, starting $(other $NEXT)"
-		NEXT=$(other $NEXT)
-	fi
-	kernel=/slot/boot/Image initrd=/slot/boot/initramfs-stable
-	append="$SYSTEM_CMDLINE"
-	v=$(config_get cmdline_extra)
-	[ -n "$v" ] && append="$append $v"
-	append="$append r36s.system=$NEXT"
-	log "next: system $NEXT, build $(slot_field $NEXT id)"
-
-	# --no-checks: skip the SHA-256 of all segments (~48 MB, seconds on one core)
-	# r36s.firmware: tells the system it was started by us (its times in
-	# logs/boot.log can continue from our "kexec -e")
-	# The performance tweaks: a trial of new values, or the good ones back
-	tweaks_check
-	# config.txt ddr=528/666/786 (924/1032: overclock): the system takes the
-	# DDR from the loader's 333 MHz to that rate (rootfs/init,
-	# kernel/modules/px30-ddr.c); anything else or no line, 333
-	v=$(config_get ddr)
-	case "$v" in 528|666|786|924|1032) append="$append r36s.ddr=$v" ;; esac
-	# the system confirms the trial once started, or runs its test
-	# (rootfs/frontend, tweak-test): r36s.tweak_trial=boot|test
-	[ $TWEAK_ON != no ] && append="$append r36s.tweak_trial=$TWEAK_ON"
-	set -- kexec --no-checks -l "$kernel" --initrd="$initrd" --append="$append r36s.firmware"
-	# Device tree for the next kernel: the one U-Boot gave us (the slot's
-	# board tree with this device's panel, and /chosen/aarkos,*). A .dtb
-	# file alone has no /memory node (U-Boot adds it), and a kernel started
-	# without it cannot find its RAM and hangs immediately.
-	if [ -r /sys/firmware/fdt ]; then
-		cp /sys/firmware/fdt /next.dtb
-		# config.txt cpu_max=1512 (1560/1608: overclock): the CPU's top
-		# speed; anything else or no line, 1512
-		v=$(config_get cpu_max)
-		case "$v" in 1560|1608) ;; *) v=1512 ;; esac
-		cpu_dtb /next.dtb $v
-		# config.txt cpu_uv= / logic_uv=: undervolt in mV (0-150 / 0-100)
-		cuv=$(config_get cpu_uv) luv=$(config_get logic_uv)
-		case "$cuv" in [0-9]|[0-9][0-9]|1[0-4][0-9]|150) ;; *) cuv=0 ;; esac
-		case "$luv" in [0-9]|[0-9][0-9]|100) ;; *) luv=0 ;; esac
-		[ "$cuv" -gt 0 ] || [ "$luv" -gt 0 ] && tweak_dtb /next.dtb $cuv $luv
-		# config.txt gpu_max=600 (400): the GPU's top speed; anything else
-		# or no line, 600 (480, gpll's half divider, is off in the tree)
-		v=$(config_get gpu_max)
-		case "$v" in 400) ;; *) v=600 ;; esac
-		gpu_dtb /next.dtb $v
-		set -- "$@" --dtb=/next.dtb
-	fi
-	t0=$(cut -d' ' -f1 /proc/uptime)
-	mountpoint -q /slot && umount /slot
-	mount -t squashfs -o loop,ro $B/SYSTEM$NEXT /slot 2>> $LOG ||
-		{ echo "cannot mount SYSTEM$NEXT"; return 1; }
-	if ! "$@" 2>> $LOG; then
-		umount /slot
-		echo "kexec -l failed (system $NEXT)"
-		return 1
-	fi
-	umount /slot
-	t1=$(cut -d' ' -f1 /proc/uptime)
-	log "kexec -l of system $NEXT took $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }') s"
-	echo "$NEXT" > /next.label
-}
-
-# run_next: start the kernel loaded by load_next
-run_next() {
-	NEXT=$(cat /next.label 2>/dev/null)
-	log "kexec -e: starting system $NEXT"
-	save_logs
-	umount_all
-
-	if [ "$SHELL_ONLY" = yes ]; then
-		echo "r36s.shell: run 'kexec -e' to continue" > /dev/console
-		exec setsid cttyhack sh
-	fi
-	# The blue LED stays on (on since U-Boot; the leds node of both
-	# kernels keeps the state it finds), as long as the console is on
-	kexec -e
-	fail "kexec -e returned"
-}
-
-# splash: the custom one on BOOT, else ours. Shown while the kernel loads
-# (seconds for a compressed one): after a menu the screen would stay black
+# splash: the custom one on BOOT, else ours
 splash() {
 	mount_boot && [ -f $B/splash.ppm ] && show $B/splash.ppm || show /splash.ppm
 }
 
 boot_next() {
 	splash
-	err=$(load_next) || fail "$err"
-	run_next
-}
-
-# Preloading: the default entry is loaded in the background while we look
-# at the volume keys (the SD card read takes seconds). Menus unload it.
-preload_start() {
-	( err=$(load_next) || { log "preload failed: $err"; exit 1; } ) &
-	PRELOAD=$!
-}
-preload_cancel() {
-	[ -n "$PRELOAD" ] || return 0
-	wait $PRELOAD
-	kexec -u 2>/dev/null
-	rm -f /next.label
-	PRELOAD=""
+	start_system
 }
 
 # --------------------------------------------------------------------------
@@ -393,8 +350,8 @@ menu() {
 HINT='   Up/Down or Vol+/Vol-: move\n   A, Start or Power: select'
 
 # Boot menu: the systems on BOOT; the one chosen starts once (the slot in
-# U-Boot's environment does not change). It starts with this firmware and
-# this slot's device trees. Returns 1 on "Back".
+# U-Boot's environment does not change). It starts with this firmware's
+# kernel, modules and device trees. Returns 1 on "Back".
 boot_menu() {
 	log "boot menu"
 	mount_boot || fail "partition LABEL=BOOT not found"
@@ -446,6 +403,7 @@ switch_system() {
 
 recovery_menu() {
 	log "recovery menu"
+	usb_on
 	while :; do
 		c=$(menu "R36S - RECOVERY" "$HINT" \
 			"Boot menu" "Continue boot" "Switch system (now $SLOT)" "Display panel" "Board" "Wipe data" "Shell" "Restart" "Power off")
@@ -531,7 +489,7 @@ wipe_menu() {
 #                              tries the next panel; after a full round the
 #                              saved panel (mipi-panel.dtbo) comes back
 # Without panelscan, B or no key goes back to the saved panel.
-PANELS=$FW/overlays PANEL_SAVED=$B/mipi-panel.dtbo
+PANELS=$FW/dtbs/overlays PANEL_SAVED=$B/mipi-panel.dtbo
 PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
 
 panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
@@ -598,20 +556,14 @@ config_set() {	# config_set <key> <value>: replace the line, or add it
 TWEAK_KEYS="ddr cpu_max gpu_max cpu_uv logic_uv"
 TWEAK_GOOD=$B/tweaks-good TWEAK_BOOT=$B/tweaks-boot TWEAK_TRIAL=$B/tweaks-trial
 TWEAK_MODE=$B/tweaks-mode TWEAK_ASK=$B/tweaks-ask TWEAK_RESULT=$B/tweaks-result
-TWEAK_ON=no
 tweaks_now() { for k in $TWEAK_KEYS; do echo "$k=$(config_get $k)"; done; }
 # tweaks_of <file>: its values as tweaks_now prints them (a key it lacks:
 # empty, the default), so that files of other versions compare
 tweaks_of() { for k in $TWEAK_KEYS; do echo "$k=$(sed -n "s/^$k=//p" $1 2>/dev/null | tail -n 1)"; done; }
-# Once per power on: load_next runs again after a menu cancelled the
-# preload, and must not take its own trial file for an unconfirmed one
+# Once per power on: the firmware restarted with the tweaks (tweaks_apply)
+# must not take its own trial file for an unconfirmed one
 tweaks_check() {
-	if [ -f /tmp/tweaks.on ]; then
-		TWEAK_ON=$(cat /tmp/tweaks.on)
-		return
-	fi
-	tweaks_check_once
-	echo $TWEAK_ON > /tmp/tweaks.on
+	[ "$APPLIED" = yes ] || tweaks_check_once
 }
 tweaks_check_once() {
 	local ask mode back what
@@ -745,10 +697,11 @@ panel_auto() {
 	panel_kexec saved
 }
 
-# Our command line without the panel and board try options (U-Boot passes
+# Our command line without the panel and board try options and what
+# tweaks_apply added (U-Boot passes
 # none: the kernel's built-in one is in /proc/cmdline). A board being tried
 # is kept or given up before the panel is looked at.
-firmware_cmdline() { tr ' ' '\n' < /proc/cmdline | grep -v -e '^r36s\.panel' -e '^r36s\.board' -e '^$' | tr '\n' ' '; }
+firmware_cmdline() { sed 's/ r36s\.applied.*//' /proc/cmdline | tr ' ' '\n' | grep -v -e '^r36s\.panel' -e '^r36s\.board' -e '^$' | tr '\n' ' '; }
 
 # panel_kexec <name|saved> [scan-start]: restart this firmware with a panel
 panel_kexec() {
@@ -766,15 +719,7 @@ panel_kexec() {
 	[ "$1" = saved ] || args="$args r36s.paneltry=$1"
 	[ -n "$2" ] && [ "$1" != saved ] && args="$args r36s.panelscan=$2"
 	log "panel: restarting the firmware with panel $1${2:+ (search from $2)}"
-	preload_cancel
-	# -c: kexec_load; kexec_file_load (tried first) does not take uImage
-	kexec -c --no-checks -l $FW/FIRMWARE --dtb=/panel.dtb --append="$args" 2>> $LOG ||
-		{ log "panel: kexec -l failed"; return 1; }
-	save_logs
-	umount_all
-	kexec -e
-	log "panel: kexec -e returned"
-	return 1
+	restart_firmware /panel.dtb "$args"
 }
 
 # The next panel of the search after <name>, or "saved" after a full round
@@ -879,8 +824,8 @@ panel_menu() {
 #                                       answers is kept
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
-DTBS=$FW VARIANTS=$FW/variants
-BOARD_IDS=$FW/board-ids.txt BOARD_SEARCH=$B/board-search
+DTBS=$FW/dtbs VARIANTS=$FW/dtbs/variants
+BOARD_IDS=$FW/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
 board_current() {
@@ -978,14 +923,7 @@ board_kexec() {
 	[ $mode = try ] && args="$args r36s.boardtry=$want"
 	[ -n "$scan" ] && args="$args r36s.boardscan=$scan"
 	log "board: restarting the firmware on $want${scan:+ (search from $scan)}"
-	preload_cancel
-	kexec -c --no-checks -l $FW/FIRMWARE --dtb=/board.dtb --append="$args" 2>> $LOG ||
-		{ log "board: kexec -l failed"; return 1; }
-	save_logs
-	umount_all
-	kexec -e
-	log "board: kexec -e returned"
-	return 1
+	restart_firmware /board.dtb "$args"
 }
 
 # The next board of the search after <board>, or "saved" after a full round
@@ -1168,6 +1106,7 @@ charge_screen() {
 	#            animation), long press (~1.5 s) = boot.
 	# Screen turns off by itself after 30 s; unplugging powers off.
 	log "charge screen"
+	usb_on
 	bat=$(ls -d /sys/class/power_supply/*battery* 2>/dev/null | head -1)
 	chg=$(ls -d /sys/class/power_supply/*charger* 2>/dev/null | head -1)
 	bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -1)
@@ -1276,6 +1215,347 @@ charge_screen() {
 }
 
 # --------------------------------------------------------------------------
+# The system: BOOT:/SYSTEMX, a squashfs with the rootfs only. The kernel is
+# this one, its modules come from FWx (mount_fw).
+#
+#   /  = overlay( BOOT:/SYSTEMX ro  +  ROOT/overlay-X/upper )
+#   /boot = BOOT, /data = ROOT, /media/root-ro = the squashfs,
+#   /lib/modules = FWx's modules, /run/r36s = what the system needs to know
+#   (boot: system=, firmware=, tweak_trial=; t0: when this kernel started, in
+#   seconds since power on)
+#
+# The image only has FWA, FWB and BOOT: ROOT and EASYROMS are created at the
+# first boot, ROOT with a fixed size and EASYROMS with the rest of the card.
+# They are only looked for on the card BOOT is on (a card in the other slot
+# may use the same labels).
+DATA_SIZE_MB=2048		# ROOT, set at the first boot
+D=/media/data RO=/media/root-ro NEW=/newroot
+
+# card_part <label>: the partition with that label on BOOT's card
+card_part() {
+	blkid 2>/dev/null | sed -n "s|^\($CARD[0-9]*\):.* LABEL=\"$1\".*|\1|p" | head -n 1 | grep .
+}
+
+# The programs for the partitions (e2fsck, mkfs, sfdisk) are the system's.
+# sys_run <program> [args]: run in the mounted squashfs
+sys_run() {
+	for m in dev proc sys; do mountpoint -q $RO/$m || mount --bind /$m $RO/$m; done
+	chroot $RO /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"
+}
+sys_done() { for m in dev proc sys; do mountpoint -q $RO/$m && umount $RO/$m; done; }
+
+# tools_load <program>...: copies of them in RAM (/tools, with their
+# libraries), for what can only be done with BOOT, which the squashfs is
+# on, unmounted. Run with: tool <program> [args]
+tools_load() {
+	local p f
+	mkdir -p /tools/dev /tools/proc /tools/sys /tools/etc /tools/tmp
+	for p in "$@"; do
+		f=$(sys_run which $p) || { log "tools: no $p in the system"; return 1; }
+		for f in $f $(sys_run ldd $f | grep -o '/[^ ]*'); do
+			mkdir -p /tools/${f%/*}
+			# through chroot: links lead to the system's files, not ours
+			[ -e /tools/$f ] || { sys_run cat $f > /tools/$f && chmod 755 /tools/$f; }
+		done
+	done
+	cp $RO/etc/mke2fs.conf /tools/etc/ 2>/dev/null
+	ln -sf /proc/mounts /tools/etc/mtab
+	for p in dev proc sys; do mountpoint -q /tools/$p || mount --bind /$p /tools/$p; done
+}
+tool() { chroot /tools /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"; }
+tools_done() {
+	for m in dev proc sys; do mountpoint -q /tools/$m && umount /tools/$m; done
+	mountpoint -q /tools/dev || rm -rf /tools
+}
+
+mount_system() {
+	mountpoint -q $RO || mount -t squashfs -o loop,ro $B/SYSTEM$NEXT $RO 2>> $LOG
+}
+
+mkfs_root() {	# no blocks reserved for root: everything on it is root's
+	"$1" mkfs.ext4 -F -q -m 0 -L ROOT "$2" >> $LOG 2>&1
+}
+
+# First boot: ROOT (ext4, $DATA_SIZE_MB) and EASYROMS (exFAT, the rest)
+# after BOOT, p3. The image's backup GPT goes to the end of the card first.
+# BOOT is unmounted meanwhile, so that the kernel can read the new table.
+first_boot() {
+	local dev=$1 blk=${1##*/} disk p3_end p4_start p4_size p5_start total
+	disk=$(basename "$(readlink -f "/sys/class/block/$blk/..")")
+	if [ "$(cat /sys/class/block/$blk/partition)" != 3 ] || [ -e ${CARD}4 ]; then
+		log "first boot: unexpected partitions on /dev/$disk, not touching them"
+		return 1
+	fi
+	# explicit start sectors, 1 MiB aligned
+	p3_end=$(( $(cat /sys/class/block/$blk/start) + $(cat /sys/class/block/$blk/size) ))
+	p4_start=$(( (p3_end + 2047) / 2048 * 2048 ))
+	p4_size=$(( DATA_SIZE_MB * 2048 ))
+	p5_start=$(( p4_start + p4_size ))
+	total=$(cat /sys/class/block/$disk/size)
+	if [ $(( total - p5_start )) -lt $(( 256 * 2048 )) ]; then
+		log "first boot: card too small for $DATA_SIZE_MB MB of data + games"
+		return 1
+	fi
+	log "first boot: creating ROOT ($DATA_SIZE_MB MB, ext4) and EASYROMS (exFAT)"
+	tools_load env sfdisk mkfs.ext4 mkfs.exfat || return 1
+	save_logs
+	# the modules' loop device is on the same card: in use, it would keep
+	# the table from being read again
+	sys_done; umount $RO; umount $B; umount_fw
+	first_boot_parts; rc=$?
+	tools_done
+	mount_boot quiet && mount_system || fail "cannot mount BOOT again after the first boot's partitions"
+	mount_fw
+	return $rc
+}
+first_boot_parts() {
+	tool sfdisk --relocate gpt-bak-std /dev/$disk >> $LOG 2>&1 ||
+		{ log "first boot: moving the backup GPT failed"; return 1; }
+	printf 'start=%d, size=%d, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="ROOT"\nstart=%d, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="EASYROMS"\n' \
+		$p4_start $p4_size $p5_start |
+		tool sfdisk --append --quiet /dev/$disk >> $LOG 2>&1 ||
+		{ log "first boot: sfdisk failed"; return 1; }
+	i=0
+	while [ ! -e ${CARD}5 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	mkfs_root tool ${CARD}4 || { log "first boot: mkfs.ext4 failed"; return 1; }
+	tool mkfs.exfat -L EASYROMS ${CARD}5 >> $LOG 2>&1 || { log "first boot: mkfs.exfat failed"; return 1; }
+	log "first boot: partitions created"
+}
+
+# BOOT (FAT32): Linux keeps the dirty bit it finds set at mount, so a BOOT
+# left dirty once (a power cut, a card pulled out of a PC without ejecting
+# it) warns "not properly unmounted" at every mount until a fsck clears it.
+# fsck.fat -a (repairs what is safe unattended, the bit included) only when
+# mount_boot found the bit set: the state byte, offset 65 of the FAT32 boot
+# sector, bit 0.
+boot_fsck() {
+	local dev rc
+	[ -e /boot.dirty ] || return 0
+	rm -f /boot.dirty
+	dev=$(boot_dev) && tools_load env fsck.fat || { tools_done; return 0; }
+	sys_done; umount $RO; umount $B
+	tool fsck.fat -a "$dev" > /tmp/fsck-boot.log 2>&1
+	rc=$?
+	log "BOOT: marked dirty, fsck.fat exit $rc, state byte now $(od -An -tu1 -j65 -N1 "$dev" | tr -d ' ')"
+	cat /tmp/fsck-boot.log >> $LOG
+	tools_done
+	mount_boot quiet && mount_system || fail "cannot mount BOOT again after fsck.fat"
+	rm -f /boot.dirty
+}
+
+# DDR from the TPL's 333 MHz to config.txt ddr= (px30-ddr, kernel/modules;
+# 924/1032: overclock; anything else or no line, 333). Rockchip's BL31
+# retrains the DDR. Only with the display on: with it off the switch froze
+# the SoC every time. The line before the switch is synced to boot.log:
+# after a freeze it is the last one.
+ddr_switch() {
+	local ddr n=0
+	ddr=$(config_get ddr)
+	case "$ddr" in 528|666|786|924|1032) ;; *) return 0 ;; esac
+	while [ "$(cat /sys/class/drm/card*-DSI-1/enabled 2>/dev/null | head -n 1)" != enabled ]; do
+		[ $n -ge 30 ] && { log "DDR: display not enabled after 3 s, left at the loader's rate"; return 0; }
+		sleep 0.1; n=$((n + 1))
+	done
+	log "DDR: switching to $ddr MHz ..."
+	log_sync
+	# the DDR monitor first: px30-ddr scales with it, under the
+	# performance profile's governor (r36s-settings, ui::settings)
+	modprobe rockchip-dfi 2>> $LOG || log "modprobe rockchip-dfi failed"
+	modprobe px30-ddr mhz="$ddr" 2>> $LOG || log "modprobe px30-ddr failed"
+	n=$(dmesg | sed -n 's/.*px30-ddr[^:]*: //p' | tail -n 1)
+	if [ -e /sys/bus/platform/drivers/px30-ddr/dmc ]; then
+		log "DDR: $n"
+	else
+		log "DDR: switch failed, left at the loader's rate: $n"
+	fi
+	log_sync
+}
+
+# A start stuck from here on (a mount that never returns, the card no
+# longer answering) would leave no trace. Every 20 s boot.log gets a line
+# with the last step reached and what the tools of the slow step are doing
+# (state: R running, D waiting for the card, S sleeping), system.log the
+# kernel messages. Stopped before switch_root.
+start_watch() {
+	t=20 n=0
+	while sleep 20; do
+		printf '%9s  firmware   still starting the system after %d s, last step: %s\n' "" $t "$(tail -n 1 $LOG)" >> $B/logs/boot.log
+		for p in /proc/[0-9]*; do
+			c=$(cat $p/comm 2>/dev/null)
+			case "$c" in e2fsck|mke2fs|fsck*|mkfs*|mount|blkid|losetup|modprobe) ;; *) continue ;; esac
+			set -- $(cat $p/stat 2>/dev/null)
+			printf '%9s  firmware     %s (pid %s): state %s, cpu %d s, %s, waiting in %s\n' "" \
+				"$c" "$1" "$3" $(((${14} + ${15}) / 100)) \
+				"$(awk '/^read_bytes/ { r = $2 } /^write_bytes/ { w = $2 } END { printf "read %d KB, written %d KB", r / 1024, w / 1024 }' $p/io 2>/dev/null)" \
+				"$(cat $p/wchan 2>/dev/null)" >> $B/logs/boot.log
+		done
+		dmesg > /tmp/watch.dmesg
+		{ echo "=== firmware: kernel messages, start stuck for $t s"
+		  tail -n +$((n + 1)) /tmp/watch.dmesg; } >> $B/logs/system.log
+		n=$(wc -l < /tmp/watch.dmesg)
+		sync
+		t=$((t + 20))
+	done
+}
+
+# EASYROMS (exFAT, mounted at /roms by fstab later): as BOOT, the
+# VolumeDirty bit stays until a fsck clears it. fsck.exfat -p only when it
+# is set: VolumeFlags at byte 106 of the boot sector, bit 1. Wipe games
+# (recovery menu): formatted; /etc/local.d/20-roms.start makes the folders.
+roms_check() {
+	local dev flags rc
+	if ! dev=$(card_part EASYROMS); then
+		[ -e $B/wipe-games ] && log "wipe games: EASYROMS not found"
+		rm -f $B/wipe-games
+		return
+	fi
+	if [ -e $B/wipe-games ]; then
+		if sys_run mkfs.exfat -L EASYROMS "$dev" >> $LOG 2>&1; then
+			log "wipe games: EASYROMS ($dev) formatted"
+		else
+			log "wipe games: mkfs.exfat $dev failed"
+		fi
+		rm -f $B/wipe-games; sync
+	fi
+	flags=$(od -An -tu2 -j106 -N2 "$dev" 2>/dev/null | tr -d ' ')
+	[ $(( ${flags:-0} & 2 )) -ne 0 ] || return
+	sys_run fsck.exfat -p "$dev" > /tmp/fsck-roms.log 2>&1
+	rc=$?
+	log "EASYROMS: marked dirty, fsck.exfat exit $rc, volume flags now $(od -An -tu2 -j106 -N2 "$dev" | tr -d ' ')"
+	cat /tmp/fsck-roms.log >> $LOG
+}
+
+# ROOT checked and mounted on $D. e2fsck -p replays the journal after a
+# power cut and repairs only what is safe unattended. Exit codes: 0 clean,
+# 1-3 errors fixed, 4 errors left (the mount may still work), 8 not ext4.
+root_mount() {
+	local dev rc last
+	dev=$(card_part ROOT) || { log "no ROOT partition, changes will NOT be saved"; return 1; }
+	if [ -e $B/wipe-system ]; then
+		if mkfs_root sys_run "$dev"; then
+			log "wipe system: ROOT ($dev) formatted"
+		else
+			log "wipe system: mkfs.ext4 $dev failed"
+		fi
+		rm -f $B/wipe-system; sync
+	fi
+	sys_run e2fsck -p "$dev" > /tmp/fsck.log 2>&1
+	rc=$?
+	case $rc in
+	0) ;;
+	1|2|3) log "data partition: errors repaired (e2fsck)" ;;
+	*) log "data partition: e2fsck could not repair it (exit $rc); Wipe system in the recovery menu fixes it" ;;
+	esac
+	[ $rc -eq 0 ] || cat /tmp/fsck.log >> $LOG
+	cp /tmp/fsck.log $B/logs/fsck.log
+	# how the last power off left it: "recovering journal" (a power cut) or
+	# only "ROOT: clean, ..." (r36s-shutdown made it read-only)
+	if grep -q 'recovering journal' /tmp/fsck.log; then last="not clean last time: journal replayed"
+	elif grep -q ': clean,' /tmp/fsck.log; then last=clean
+	else last="not clean last time: fully checked, see logs/fsck.log"
+	fi
+	mount -t ext4 -o rw,noatime "$dev" $D || { log "cannot mount $dev, changes will NOT be saved"; return 1; }
+	log "data partition $dev mounted ($last)"
+}
+
+# start_system: the slot's system, or NEXT's (r36s.next=, the boot menu);
+# one that is not complete on BOOT gives way to the other one. Returns only
+# to fail().
+start_system() {
+	mount_boot || fail "partition LABEL=BOOT not found"
+	[ -n "$NEXT" ] || NEXT=$SLOT
+	if ! slot_ok $NEXT; then
+		slot_ok $(other $NEXT) || fail "no system on BOOT (SYSTEMA, SYSTEMB)"
+		log "system $NEXT missing or incomplete on BOOT, starting $(other $NEXT)"
+		NEXT=$(other $NEXT)
+	fi
+	log "next: system $NEXT, build $(slot_field $NEXT id)"
+	# The performance tweaks: a trial of new values, or the good ones back.
+	# What they change in the device tree takes a restart of this firmware.
+	tweaks_check
+	tweaks_apply
+	mkdir -p $D $RO $NEW
+	# what a start that failed left mounted (fail: the recovery menu)
+	sys_done
+	for m in $NEW/lib/modules $NEW/run $NEW $D $RO; do mountpoint -q $m && umount $m; done
+	mount_fw || fail "the kernel modules in FW$SLOT cannot be mounted"
+	mount_system || fail "cannot mount SYSTEM$NEXT"
+	boot_fsck
+	dev=$(boot_dev)
+	disk=$(basename "$(readlink -f "/sys/class/block/${dev##*/}/..")")
+	case "$disk" in *[0-9]) CARD=/dev/${disk}p ;; *) CARD=/dev/$disk ;; esac
+	card_part ROOT >/dev/null || first_boot "$dev"
+	# The system's splash (or the custom one on BOOT), until Home
+	if [ -f $B/splash.ppm ]; then show $B/splash.ppm; else show $RO/usr/share/r36s/splash.ppm; fi
+	log "system $NEXT mounted"
+	save_logs start
+	start_watch &
+	watch=$!
+	ddr_switch
+	roms_check
+	if ! root_mount; then
+		mount -t tmpfs -o mode=0755 tmpfs $D
+	fi
+	sys_done
+	upper=$D/overlay-$NEXT
+	mkdir -p $upper/upper $upper/work
+	mount -t overlay overlay -o lowerdir=$RO,upperdir=$upper/upper,workdir=$upper/work $NEW ||
+		{ kill $watch; fail "cannot mount the overlay"; }
+	[ -x $NEW/sbin/init ] || [ -L $NEW/sbin/init ] || { kill $watch; fail "/sbin/init missing in the system"; }
+	for m in boot data media/root-ro run lib/modules; do mkdir -p $NEW/$m; done
+	# /run in RAM, empty, before the system starts (OpenRC keeps a /run
+	# that is already mounted): never the overlay's, which lives on ROOT
+	mount -t tmpfs -o mode=0755,nosuid,nodev run $NEW/run
+	mkdir -p $NEW/run/lock $NEW/run/r36s
+	printf 'system=%s\nfirmware=%s\ntweak_trial=%s\n' $NEXT $SLOT ${TWEAK_ON#no} > $NEW/run/r36s/boot
+	power_on_time > $NEW/run/r36s/t0
+	mount --bind $FW/modules $NEW/lib/modules || log "cannot mount the modules on /lib/modules"
+	umount $FW
+	if [ "$SHELL_ONLY" = yes ]; then
+		log "r36s.shell: shell requested, exit to continue"
+		setsid cttyhack sh
+	fi
+	kill $watch 2>/dev/null
+	log "switch_root"
+	log_sync
+	mount --move $RO $NEW/media/root-ro
+	mount --move $D $NEW/data
+	mount --move $B $NEW/boot
+	mount --move /proc $NEW/proc
+	mount --move /sys $NEW/sys
+	mount --move /dev $NEW/dev
+	exec switch_root $NEW /sbin/init
+}
+
+# tweaks_apply: what config.txt asks for that has to be there when the
+# kernel starts: CPU and GPU top speeds, undervolt (device tree) and
+# cmdline_extra= (command line). Nothing of it in a normal boot. Else this
+# firmware restarts itself once with them (r36s.applied) and goes straight
+# on to the system; cpu_uv= and logic_uv= in mV (0-150, 0-100).
+tweaks_apply() {
+	local cpu gpu cuv luv extra
+	[ "$APPLIED" = yes ] && return
+	cpu=$(config_get cpu_max) gpu=$(config_get gpu_max)
+	cuv=$(config_get cpu_uv) luv=$(config_get logic_uv) extra=$(config_get cmdline_extra)
+	case "$cpu" in 1560|1608) ;; *) cpu="" ;; esac
+	case "$gpu" in 400) ;; *) gpu="" ;; esac
+	case "$cuv" in [0-9]|[0-9][0-9]|1[0-4][0-9]|150) ;; *) cuv=0 ;; esac
+	case "$luv" in [0-9]|[0-9][0-9]|100) ;; *) luv=0 ;; esac
+	# restarted from a tree that has them already (a panel tried after a
+	# failed start): never the undervolt twice
+	[ -z "$(chosen tweaked)" ] || cpu="" gpu="" cuv=0 luv=0
+	[ -n "$cpu$gpu$extra" ] || [ "$cuv" -gt 0 ] || [ "$luv" -gt 0 ] || return
+	cp /sys/firmware/fdt /next.dtb || { log "tweaks: no device tree to change"; return; }
+	[ -n "$cpu" ] && cpu_dtb /next.dtb $cpu
+	[ -n "$gpu" ] && gpu_dtb /next.dtb $gpu
+	{ [ "$cuv" -gt 0 ] || [ "$luv" -gt 0 ]; } && tweak_dtb /next.dtb $cuv $luv
+	fdtput -t s /next.dtb /chosen aarkos,tweaked 1
+	log "tweaks: restarting the firmware with them${extra:+ and \"$extra\"}"
+	restart_firmware /next.dtb "$(firmware_cmdline)r36s.applied r36s.next=$NEXT r36s.tweak_trial=$TWEAK_ON $extra"
+	log "tweaks: restart failed, starting without them"
+}
+
+# --------------------------------------------------------------------------
 log_timeline
 log "init started"
 # A/B slots: the state U-Boot started with (chosen(), at the top)
@@ -1303,6 +1583,9 @@ else
 	fi
 fi
 
+# Restarted with the tweaks: everything below was done by the first run
+[ "$APPLIED" = yes ] && start_system
+
 # Why are we on? RK817 ON_SOURCE: bit 7 power key, bit 6 charger plugged in
 onsrc=$(r36s-input onsource)
 log "on source: $onsrc"
@@ -1310,6 +1593,12 @@ case "$onsrc" in
 0x*) [ $((onsrc & 0x40)) -ne 0 ] && [ $((onsrc & 0x80)) -eq 0 ] && FORCE_CHARGE=yes ;;
 esac
 [ "$FORCE_CHARGE" = yes ] && charge_screen
+
+# The keys: adc-keys polls every 100 ms, give it a moment (while the rest
+# goes on) before looking at them
+wait_input
+sleep 0.25 &
+keys=$!
 
 # Board: a candidate being tried (r36s.boardtry), else log it and, with
 # board=auto, recognise it
@@ -1349,15 +1638,8 @@ if [ -e $B/recovery ]; then
 	FORCE_RECOVERY=yes
 fi
 
-# Start loading the default entry now, unless a menu was asked for on the
-# command line: reading it from the SD card overlaps with the key check
-PRELOAD=""
-[ "$FORCE_RECOVERY$FORCE_BOOTMENU" = nono ] && preload_start
-
 # Boot menu / recovery: VOLUME UP / VOLUME DOWN held
-# (adc-keys polls every 100 ms: give it a moment)
-wait_input
-sleep 0.25
+wait $keys
 # VOLUME UP + VOLUME DOWN held: blind panel search (wrong panel, black screen)
 if r36s-input pressed $K_VOLUP && r36s-input pressed $K_VOLDOWN; then
 	log "panel: VOL UP + VOL DOWN held, searching the library"
@@ -1366,13 +1648,8 @@ fi
 r36s-input pressed $K_VOLUP && FORCE_BOOTMENU=yes
 r36s-input pressed $K_VOLDOWN && FORCE_RECOVERY=yes
 if [ "$FORCE_RECOVERY" = yes ] || [ "$FORCE_BOOTMENU" = yes ]; then
-	preload_cancel
 	[ "$FORCE_RECOVERY" = yes ] && recovery_menu
 	boot_menu || recovery_menu
 fi
 
-if [ -n "$PRELOAD" ] && wait $PRELOAD; then
-	splash
-	run_next
-fi
-boot_next
+start_system

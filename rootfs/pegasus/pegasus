@@ -19,9 +19,11 @@ CONF=$HOME/.config/pegasus-frontend
 RUN=/run/r36s
 READY=$RUN/pegasus.ready
 
-# Pegasus's configuration: ours at every start (alpha: nothing kept)
+# Pegasus's configuration: its settings are ours at the first start, then
+# the user's (START on the home screen); the rest is ours at every start
 mkdir -p "$CONF"
-cp "$SHARE/settings.txt" "$SHARE/sdl_controllers.txt" "$CONF/"
+[ -s "$CONF/settings.txt" ] || cp "$SHARE/settings.txt" "$CONF/"
+cp "$SHARE/sdl_controllers.txt" "$CONF/"
 echo "$SHARE/games" > "$CONF/game_dirs.txt"
 
 # The card of the display: the one with a connected connector (the GPU,

@@ -2,26 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # aArkOS: one line in BOOT:/logs/boot.log, the timeline of the boot
 # (seconds since power on | stage | event), the same format the firmware
-# and the initramfs use.
+# uses.
 #
 #   log <stage> <message...>   e.g. log frontend "RetroArch started"
-#   log -t0                     print the time Alpine's kernel started,
-#                               in seconds since power on
+#   log -t0                     print the time the kernel started, in
+#                               seconds since power on
 #
-# Booted through the firmware (r36s.firmware on the command line), Alpine
-# started at the firmware's "kexec -e" line of boot.log; else times are
-# seconds since Alpine's kernel started. Kept in /run/r36s/t0.
+# That time is in /run/r36s/t0, written by the firmware (firmware/init).
 F=/boot/logs/boot.log
 T0=/run/r36s/t0
 
-if [ ! -s $T0 ]; then
-	mkdir -p /run/r36s
-	if grep -qw r36s.firmware /proc/cmdline; then
-		awk '$2 == "firmware" && /kexec -e/ { k = $1 } END { print k + 0 }' $F 2>/dev/null > $T0
-	else
-		echo 0 > $T0
-	fi
-fi
+[ -s $T0 ] || { mkdir -p /run/r36s; echo 0 > $T0; }
 if [ "$1" = -t0 ]; then
 	cat $T0
 	exit 0
