@@ -1,0 +1,18 @@
+The theme is loaded with no games too
+
+Pegasus shows an error page of its own instead of the theme when it finds no
+games. The aArkOS theme has more than games (Settings), and says itself where
+they go.
+
+--- a/src/frontend/main.qml
++++ b/src/frontend/main.qml
+@@ -88,9 +88,6 @@
+             function getThemeFile() {
+                 if (Internal.scanner.running)
+                     return "";
+-                if (api.collections.count === 0)
+-                    return "messages/NoGamesError.qml";
+-
+                 return apiThemePath;
+             }
+             onApiThemePathChanged: source = Qt.binding(getThemeFile)

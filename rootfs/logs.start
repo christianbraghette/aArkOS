@@ -4,7 +4,7 @@
 #  - boot.log: the OpenRC services and the kernel messages since the
 #    switch to the system, then "ready";
 #  - system.log, 30 s later (deferred probes done): the state of the
-#    system and Alpine's kernel messages.
+#    system and the kernel messages.
 L=/boot/logs
 LOG=/usr/libexec/r36s/log
 touch /run/r36s-booted		# stops /usr/libexec/r36s/bootwatch
@@ -18,10 +18,10 @@ dmesg | tr -d '\r' | awk -v k="$k" '
 	match($0, /^\[ *[0-9]+\.[0-9]+\]/) {
 		t = substr($0, 2, RLENGTH - 2) + 0
 		msg = substr($0, RLENGTH + 2)
-		if (msg ~ /^r36s-init: switch_root/) { on = 1; next }
-		if (!on) next			# initramfs: in boot.log already
+		if (msg ~ /^r36s-firmware: switch_root/) { on = 1; next }
+		if (!on) next			# firmware: in boot.log already
 		if (msg ~ /^openrc: /) { sub(/^openrc: /, "", msg); printf "%9.3f  openrc     %s\n", k + t, msg }
-		else if (msg !~ /^r36s-init:/) printf "%9.3f  kernel     %s\n", k + t, substr(msg, 1, 100)
+		else printf "%9.3f  kernel     %s\n", k + t, substr(msg, 1, 100)
 	}' >> $L/boot.log
 $LOG system "ready: services started, $(date '+%Y-%m-%d %H:%M:%S')"
 # The gauge at boot (rk817_bsp): what it reports and how it got there

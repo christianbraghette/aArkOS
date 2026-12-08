@@ -1,7 +1,6 @@
 # aArkOS: Pegasus's settings (~/.config/pegasus-frontend/settings.txt),
-# copied there by /usr/libexec/r36s/pegasus at every start: changes made in
-# Pegasus's own menu do not last (its menu is not reachable anyway: the
-# aArkOS theme takes every button, the system menu is on FN).
+# copied there by /usr/libexec/r36s/pegasus at the first start; Pegasus
+# rewrites it when its own menu (START, PegasusMenu.qml) changes something.
 general.theme: /usr/share/pegasus-frontend/themes/aarkos/
 general.fullscreen: true
 general.input-mouse-support: false

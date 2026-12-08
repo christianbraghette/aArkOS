@@ -8,7 +8,7 @@ stay aArkOS's own: the system menu draws them over Pegasus.
 
 | Part | Where | What it does |
 |---|---|---|
-| Pegasus | `build.sh` `build_pegasus` | Built from source at a fixed commit (2026-11-11), Qt 5.15 and SDL2, kept in `$W/pegasus/<commit>-<loading screen hash>/`. Alpine's package in testing is a 2024 build of alpha16. |
+| Pegasus | `build.sh` `build_pegasus` | Built from source at a fixed commit (2026-11-11), Qt 5.15 and SDL2, kept in `$W/pegasus/<commit>-<hash>/`. With `src/pegasus/theme-without-games.patch`: with no games the theme opens all the same (Settings, and where the games go) instead of Pegasus's error page. Alpine's package in testing is a 2024 build of alpha16. |
 | Loading screen | `SplashLayer.qml` | Replaces Pegasus's own before the build. It shows the system splash (`/usr/share/r36s/splash.ppm`) with "Loading games…", a 16-block level filled by the scan's progress and the scan's stage, in the theme's font and colours. There is no animation. |
 | Theme | `rootfs/pegasus/theme/` | QML. The pocket kit's layout (`src/ui/src/pocket/page.rs`): the carousel of places and the game list, at 320x240 logical, shown at 2x. |
 | Pictures, font, sounds | `src/pegasus-art`, `tools/make-pixel-font.py` | Exported from the UI kit at build time. Pictures are drawn by `ui::pocket`, the font becomes a TTF, the blips become WAV files. The theme draws nothing of its own. |
@@ -38,7 +38,12 @@ stay aArkOS's own: the system menu draws them over Pegasus.
 - **Favourites.** Pegasus's own (Y in a list).
 - **Menu sounds.** They play through Qt Multimedia (ALSA plugin, dmix) and
   follow `menu_sounds` (C5), read again on a button press (C8).
-- **Pegasus's own menu.** It never opens: the theme takes every button.
+- **Pegasus's own settings.** START on the places opens them, drawn in the
+  pocket look: theme, scan at start, file checks, data sources, reload.
+  `MenuLayer.qml` replaces Pegasus's menu before the build and loads the
+  page, `theme/PegasusMenu.qml`, over any theme. Changes are kept in
+  `~/.config/pegasus-frontend/settings.txt`. What does nothing on the
+  console, or could lock the user out (buttons), is left out.
 
 ## Device checks (by feel, plus the log lines)
 
@@ -58,8 +63,6 @@ stay aArkOS's own: the system menu draws them over Pegasus.
 
 - Multi-disc games are not folded into one entry (`.cue`/`.m3u` sets).
   Every file with a system's extension is listed.
-- With no games at all, Pegasus shows its own "no games" screen, not the
-  theme.
 - Box art comes from Pegasus's media folders (`<system>/media/<game>/`)
   and from Skraper's. Save state thumbnails are not shown.
 - The plugins' `home` and `tools` slots have no screen: the theme does not

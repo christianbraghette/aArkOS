@@ -21,7 +21,7 @@
 #   1. checks: the zip has build.txt, SYSTEM and fw.itb, it is not the build
 #      running (BOOT:/SYSTEMC.txt), FWO exists and BOOT has room
 #   2. BOOT:/SYSTEMO.txt deleted: slot O is not bootable while it is written
-#   3. fw.itb (a FIT image) written raw onto FWO (the firmware partition
+#   3. fw.itb (kernel, modules, device trees) written raw onto FWO (the firmware partition
 #      of slot O), read back
 #   4. SYSTEM written to BOOT:/SYSTEMO
 #      (3 and 4 checked against the zip's build.txt, SHA-256)
@@ -79,7 +79,7 @@ part_by_name() {
 
 # C, the slot running, and O, the other one
 slots() {
-	C=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^r36s\.system=//p' | tail -n 1)
+	C=$(sed -n 's/^system=//p' $RUN/boot 2>/dev/null)
 	case "$C" in
 	A) O=B ;;
 	B) O=A ;;
@@ -90,7 +90,11 @@ slots() {
 install() {
 	z=$1
 	[ -f "$z" ] || failed "the zip is gone"
-	slots || failed "not started by the firmware (no r36s.system=)"
+	slots || failed "not started by the firmware (no $RUN/boot)"
+	# started from the boot menu by the other slot's firmware: the kernel's
+	# modules are mounted from FWO, which must not be written now
+	[ "$(sed -n 's/^firmware=//p' $RUN/boot)" != "$O" ] ||
+		failed "system $C was started once from the boot menu: switch to it in the recovery menu first"
 	id=$(zip_field "$z" id)
 	[ -n "$id" ] || failed "no aArkOS build.txt in the zip"
 	cur=$(tr -d '\r' < $B/SYSTEM$C.txt 2>/dev/null | sed -n 's/^id=//p')

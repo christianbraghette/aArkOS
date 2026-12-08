@@ -5,8 +5,8 @@
 </p>
 
 An operating system for the **R36S** retro handheld (Rockchip RK3326) built on
-**Alpine Linux** with the mainline kernel from Alpine's `linux-stable`
-package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
+**Alpine Linux** with a mainline kernel (the version and drivers of Alpine's
+`linux-stable`). Games run in **RetroArch** with the libretro cores packaged by Alpine.
 
 > **Status: alpha.** Builds are not compatible with each other: always flash
 > the full image or copy the whole update. Developed and tested on one clone
@@ -15,11 +15,14 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
 
 ## Features
 
-- **Mainline kernel** (Alpine `linux-stable`) plus a handful of out-of-tree
-  modules (MIPI-DSI panel driver, buttons, analog sticks, rumble).
-- **Firmware/recovery** (`FIRMWARE`): a small kernel and initramfs started by
-  U-Boot. It shows the splash and the charge screen and boots Alpine with
-  kexec. It also has a boot menu (hold VOLUME UP), a recovery menu (hold
+- **Mainline kernel**, one for the firmware and the system: small, with the
+  boot's drivers built in, and every driver of Alpine's `linux-stable` for
+  hardware the console has or can be plugged into it as a module (the build
+  fails if a USB, HID or SDIO device is lost), plus the panel and gamepad
+  drivers and Xbox and Switch controllers.
+- **Firmware/recovery** (`FIRMWARE`): that kernel with its initramfs, started
+  by U-Boot. It shows the splash and the charge screen, then mounts the
+  system and switches to it. It also has a boot menu (hold VOLUME UP), a recovery menu (hold
   VOLUME DOWN) and a display panel search (hold VOLUME UP + VOLUME DOWN).
 - **Display panel library**: 21 panel overlays. The panel is detected from its
   controller ID, and `config.txt` can force one.
@@ -110,7 +113,8 @@ are not built yet.
 | `build.sh` | builds the SD card image (run as root on Debian/Ubuntu or WSL2) |
 | `bootloader/` | U-Boot patches, device tree and defconfig for the RK3326 handhelds |
 | `kernel/dts/` | board families `rk3326-r36s-<family>.dts` (+ `-common.dtsi`), board variant overlays (`variants/`), display panel overlays (`overlays/`); see docs/boards.md |
-| `kernel/modules/` | out-of-tree kernel modules (`Kbuild` lists them): the panel driver, the gamepad, the memory and bus speed drivers, the battery (`rk817-bsp/`), and patches to in-tree drivers that `build.sh` fetches for the running kernel (`*.patch`) |
+| `kernel/build-kernel.sh`, `kernel/config/` | the kernel: Alpine's config, what is taken off it (`trim.config`), what is built in (`boot.config`); `kernel/check-aliases` checks that no device is lost |
+| `kernel/modules/` | our kernel drivers: the panel driver, the gamepad, the memory and bus speed drivers, the battery (`rk817-bsp/`), and patches to in-tree drivers (`*.patch`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
 | `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS, the egui front end), `sysmenu/` (system menu), `plugins/` (plugin host), `pegasus-art/` (the Pegasus theme's pictures). C: `input/` (keys/PMIC helper, also in the firmware) |
@@ -125,8 +129,8 @@ are not built yet.
 The build has been used so far on WSL2 with Ubuntu 24.04, run as root:
 
 ```sh
-sudo bash build.sh                     # all stages: uboot rootfs modules firmware image
-sudo bash build.sh rootfs modules image   # only some stages
+sudo bash build.sh                     # all stages: uboot rootfs firmware kernel image
+sudo bash build.sh firmware kernel image   # only some stages
 ```
 
 The work directory is `/root/r36s-build` (override with `WORKDIR=`); the
@@ -301,7 +305,7 @@ stated in their `SPDX-License-Identifier` header or below:
 |---|---|---|
 | `kernel/modules/panel-generic-dsi.c` | GPL-2.0 | ArchR generic MIPI-DSI panel driver, based on the Rocktech jh057n00900 driver (Purism) |
 | `kernel/modules/rk817-bsp/rk817_battery.c`, `rk817_charger.c` | GPL-2.0+, GPL-2.0-only | the Rockchip kernel's RK817 drivers (develop-6.12), changed for mainline as their headers list |
-| `kernel/modules/*.c`, `*.patch`, `rk817-bsp/rk817_bsp_core.c`, `usb-gadget/` | GPL-2.0 | kernel modules and patches to Linux drivers; `rtl8xxxu.patch` holds ArchR's fixes, `dwc2.patch` ROCKNIX's |
+| `kernel/modules/*.c`, `*.patch`, `rk817-bsp/rk817_bsp_core.c` | GPL-2.0 | kernel modules and patches to Linux drivers; `rtl8xxxu.patch` holds ArchR's fixes, `dwc2.patch` ROCKNIX's |
 | `kernel/dts/rk3326-r36s-*.dts*`, `kernel/dts/variants/` | GPL-2.0+ OR MIT | written for aArkOS from the factory device trees and Arch R's mainline trees, structure following mainline RK3326 trees |
 | `kernel/dts/overlays/*.dtso` | GPL-2.0+ OR MIT | generated with ArchR's panel converter from vendor device trees |
 | `bootloader/` | GPL-2.0+ (U-Boot) | U-Boot device trees and patches; `0001-*.patch` by Danil Zagoskin, recipe as in ArchR |

@@ -11,11 +11,9 @@ mountpoint -q /boot || exit 0
 (
 	exec </dev/null >/dev/null 2>&1
 	L=/boot/logs
-	k=0
-	grep -qw r36s.firmware /proc/cmdline &&
-		k=$(awk '$2 == "firmware" && /kexec -e/ { k = $1 } END { print k + 0 }' $L/boot.log)
+	k=$(/usr/libexec/r36s/log -t0)
 	# kernel messages from the switch to the system on
-	n=$(dmesg | grep -n 'r36s-init: switch_root' | tail -n 1 | cut -d: -f1)
+	n=$(dmesg | grep -n 'r36s-firmware: switch_root' | tail -n 1 | cut -d: -f1)
 	n=${n:-0} t=0
 	while sleep 20; do
 		[ -e /run/r36s-booted ] && exit 0

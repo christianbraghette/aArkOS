@@ -127,12 +127,12 @@ perf_log() {
 
 cd "$HOME" || exit 1
 
-# Performance tweaks on trial (firmware/init): r36s.tweak_trial=boot (Apply)
+# Performance tweaks on trial (firmware/init): tweak_trial=boot (Apply)
 # keeps them now that the system started; =test runs their test before
 # the home screen, outside tty1 (setsid: the system menu pauses tty1 while
 # it shows the test). Failed: the system menu restarts the device, no home
 # screen meanwhile.
-trial=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^r36s\.tweak_trial=//p' | tail -n 1)
+trial=$(sed -n 's/^tweak_trial=//p' /run/r36s/boot 2>/dev/null)
 if [ -n "$trial" ] && [ -f /boot/tweaks-trial ]; then
 	rm -f $RUN/tweak-test
 	setsid /usr/libexec/r36s/tweak-test "$trial" </dev/null >>$RUN/frontend.err 2>&1 &

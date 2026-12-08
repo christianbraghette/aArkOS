@@ -22,8 +22,8 @@
 # The port's 5 V: always on on the clone (kernel/dts, as the vendor tree);
 # on the original and Soysauce dwc2 switches it with the role (vbus-supply).
 #
-# Kernel side: libcomposite, u_serial (Alpine), usb_f_fs and usb_f_acm
-# (kernel/modules/usb-gadget), dwc2 (kernel/modules/dwc2.patch) and its PHY
+# Kernel side: libcomposite, u_serial, usb_f_fs and usb_f_acm
+# (kernel/config), dwc2 (kernel/modules/dwc2.patch) and its PHY
 # (kernel/modules/phy-rockchip-inno-usb2.patch).
 # The setting is applied at boot by the r36s-usb service, and on each change
 # by r36s-sysmenu (ui::settings) or r36s-settings.
