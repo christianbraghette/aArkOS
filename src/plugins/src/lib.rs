@@ -46,7 +46,7 @@ fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("AARKOS_PLUGIN_DATA").unwrap_or_else(|_| DATA.into()))
 }
 
-/// The games card, for the "files" permission (AARKOS_ROMS, as Home)
+/// The games card, for the "files" permission (AARKOS_ROMS)
 fn roms_dir() -> PathBuf {
     PathBuf::from(std::env::var("AARKOS_ROMS").unwrap_or_else(|_| "/roms".into()))
 }

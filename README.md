@@ -23,11 +23,11 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   VOLUME DOWN) and a display panel search (hold VOLUME UP + VOLUME DOWN).
 - **Display panel library**: 21 panel overlays. The panel is detected from its
   controller ID, and `config.txt` can force one.
-- **Home** (`aarkos-home`), the first screen: a simple folder launcher
-  (Recents, then the systems that have games, then the games), Tools
-  (system info, settings reset, restart, power off, recovery) and Advanced
-  (RetroArch's own menu). Games run in RetroArch with its menu hidden; a
-  game is saved when it is quit and resumes from there.
+- **Home screen**: [Pegasus Frontend](https://pegasus-frontend.org/),
+  built from source, with an aArkOS theme (recently played, the systems
+  that have games, favourites, Settings; `rootfs/pegasus/README.md`).
+  Games run in RetroArch with its menu hidden; a game is saved when it is
+  quit and resumes from there.
 - **System menu** (press **FN**, or hold the power key anywhere): Sleep,
   Settings, Restart and Power off (these two ask for a second A). In a game
   FN opens the game menu: continue, save and load state (slots with a
@@ -58,7 +58,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   [docs/boards.md](docs/boards.md).
 - **Hotkeys**: VOLUME UP/DOWN = volume, FN + VOLUME = brightness, power key
   short press = sleep. In a game, hold SELECT: + START quit the game (back
-  to Home), + R1/L1 save/load state, + R2 fast forward.
+  to the home screen), + R1/L1 save/load state, + R2 fast forward.
 - **USB to a computer** (Settings > System, off by default): with a cable
   from the OTG port to a computer, the games card and the logs show up as
   a phone's files do (MTP, no driver needed), and/or a console on a USB
@@ -72,7 +72,7 @@ package. Games run in **RetroArch** with the libretro cores packaged by Alpine.
   joined by themselves, forget one to type its password again.
 - **zram** compressed swap (512 MB, lzo-rle) for the 1 GB of RAM.
 - **Logs** readable from a PC: `BOOT:/logs/boot.log` is a single timeline
-  of the boot, from U-Boot to Home and the games; a kernel panic or oops
+  of the boot, from U-Boot to the home screen and the games; a kernel panic or oops
   of the boot before is kept across a reset (`logs/pstore/`).
 - **Watchdog**: the SoC's watchdog resets a console that hangs.
 
@@ -113,7 +113,7 @@ are not built yet.
 | `kernel/modules/` | out-of-tree kernel modules (`Kbuild` lists them): the panel driver, the gamepad, the memory and bus speed drivers, the battery (`rk817-bsp/`), and patches to in-tree drivers that `build.sh` fetches for the running kernel (`*.patch`) |
 | `firmware/` | the firmware/recovery system: init, kernel config fragment, images |
 | `rootfs/` | files installed into Alpine: init scripts, services, frontend, settings, RetroArch configuration, Tools |
-| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS), `home/` (Home, the launcher), `sysmenu/` (system menu). C: `input/` (keys/PMIC helper, also in the firmware) |
+| `src/` | aArkOS programs. Rust workspace (`Cargo.toml`): `ui/` (shared UI library: drawing, fonts, input, KMS, the egui front end), `sysmenu/` (system menu), `plugins/` (plugin host), `pegasus-art/` (the Pegasus theme's pictures). C: `input/` (keys/PMIC helper, also in the firmware) |
 | `tools/` | build helpers: splash, panel overlay import |
 | `tests/` | `qemu/run.sh`: UI scenarios in QEMU with fake gamepad and display (frames saved as PNG, PASS/FAIL checks) |
 | `art/` | design drafts for the splash and the RetroArch theme, with their scripts |
@@ -182,7 +182,7 @@ sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
    against the zip's `build.txt` (SHA-256 of every file). The next restart
    (Restart now, or whenever you like) copies your changes to the system
    (`ROOT:/overlay-A` or `-B`) to it and starts it on trial. If it does not
-   reach Home within two starts, U-Boot goes back to the previous system by
+   reach the home screen within two starts, U-Boot goes back to the previous system by
    itself. Settings > System > Update shows the build in use, the previous
    one and the one in `updates`; why an install failed is in
    `logs/boot.log`. The recovery menu (hold VOLUME DOWN at power on) can
@@ -277,7 +277,7 @@ BOOT. A black screen after the firmware: try `ddr=boot` in `config.txt`.
 | [docs/performance.md](docs/performance.md) | speeds, voltages, profiles, tweaks and their test, throttling; the hangs under load |
 | [docs/battery.md](docs/battery.md) | the fuel gauge and the charger: the Rockchip drivers, board values, compared with the other systems |
 | [docs/boards.md](docs/boards.md) | the R36S board families, device trees, variants and panels |
-| [docs/contracts.md](docs/contracts.md) | the interfaces between Home, the frontend, the system menu, RetroArch and the display |
+| [docs/contracts.md](docs/contracts.md) | the interfaces between the home screen, the frontend, the system menu, RetroArch and the display |
 | [docs/drm-lease.md](docs/drm-lease.md) | drawing over a running game with a DRM lease and a hardware plane |
 | [docs/retroarch-notes.md](docs/retroarch-notes.md) | RetroArch internals aArkOS relies on (stdin commands, save states, hidden menu) |
 | [docs/plan-pocket-ui.md](docs/plan-pocket-ui.md) | the Pocket UI plan |
@@ -302,7 +302,7 @@ stated in their `SPDX-License-Identifier` header or below:
 
 The kernel modules are built as separate modules for the Linux kernel
 (GPL-2.0) and are not combined with the GPLv3 programs. The images include the DejaVu Sans fonts (Bitstream Vera / DejaVu
-license) for Home and the system menu; the Rust programs use crates under MIT/Apache-2.0
+license) for the system menu; the Rust programs use crates under MIT/Apache-2.0
 licenses (see `src/Cargo.lock`). The OS
 images also contain Alpine Linux packages, each under its own license.
 

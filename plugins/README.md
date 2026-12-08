@@ -38,7 +38,8 @@ slots = ["settings", "home"]    # where its items go
 | `files`    | read the games card (EASYROMS), never write it: `host::list`, `host::read` |
 | `net`      | HTTP(S) GET: `host::http_get` (the menu waits for it: ask on a button press) |
 
-Slots: `settings`, `home`, `game-menu`, `tools`, `about`. Its own pages are
+Slots: `settings`, `home`, `game-menu`, `tools`, `about`. `home` and
+`tools` belonged to the old home screen: Pegasus does not show them yet. Its own pages are
 the slots `<name>/<page>`; they need not be listed.
 
 ## Programs
@@ -46,11 +47,12 @@ the slots `<name>/<page>`; they need not be listed.
 A plugin with the `run` permission can start programs it carries in its
 folder: the reply `{"run": ["bin/scan", "--fast"]}` (in Rust:
 `Reply::Run`) starts `EASYROMS/plugins/<name>/bin/scan --fast`. Only files
-inside its own folder (a link out of it is refused), and only from Home
-or from Settings over Home, never during a game. Home closes, the program
-gets the screen (it draws itself, a 640x480 DRM display, and reads the
-buttons from `/dev/input`), its working directory is the program's
-folder, and Home comes back when it exits. It must be built for
+inside its own folder (a link out of it is refused), and only from
+Settings over the home screen, never during a game. The home screen
+(Pegasus) closes, the program gets the screen (it draws itself, a
+640x480 DRM display, and reads the buttons from `/dev/input`), its
+working directory is the program's folder, and the home screen comes back
+when it exits. It must be built for
 aarch64 Linux (static, or for Alpine's musl); its output goes to
 `/run/r36s/program.log`.
 

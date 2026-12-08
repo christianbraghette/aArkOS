@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# QEMU scenarios: a stand-in for aarkos-home that follows contract C2
+# QEMU scenarios: a stand-in for Pegasus that follows contract C2
 # (docs/contracts.md) on orders from the scenario, so the frontend loop
-# can be tested without the real Home (see init-frontend).
+# can be tested without Pegasus (see init-frontend).
 #   - logs "<ms> <pid>" to /tmp/home-runs at every start;
 #   - waits for /tmp/home-order (one line, written by the scenario), then:
 #       crash     exit 1 without writing the launch file

@@ -30,13 +30,16 @@
 //! runs again (retroarch.rs).
 //!
 //!   r36s-sysmenu                  daemon (r36s-sysmenu service)
-//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|keyboard|osd|perf|tweaks> [<entry> [<slot>]]
+//!   r36s-sysmenu --preview <ppm> <quick|game|power|settings|keyboard|osd|perf|tweaks|splash> [<entry> [<slot>]]
 //!                                 draw a screen into a 640x480 PPM file
 //!                                 (no device needed). Background:
 //!                                 AARKOS_WALLPAPER, else a test pattern.
 //!                                 entry: the selected item (settings: the
 //!                                 group opened); game: 1 = Save, 2 = Load,
-//!                                 <slot> 0-3 chosen; perf: entry 1 = full
+//!                                 <slot> 0-3 chosen; perf: entry 1 = full;
+//!                                 splash: the going-down splash
+//!                                 (AARKOS_SPLASH, a PPM), entry 1 =
+//!                                 saving the game, 2 = restarting
 //!
 //! The menus are pages of the pocket kit (ui::pocket, session.rs); the
 //! Settings groups are a provider of its "settings" slot (settings_ui.rs).
@@ -151,6 +154,9 @@ pub struct Sys {
     pub gone: bool,
     /// the performance overlay over a game (perf.rs)
     perf: perf::Perf,
+    /// egui and egui-pad for the menus: made once, so a menu opens without
+    /// building them again
+    pub gui: ui::gui::Gui,
 }
 
 impl Sys {
@@ -393,7 +399,6 @@ fn session(sys: &mut Sys, first: First, t0: Instant) {
         log::log(STAGE, "settings file changed, read again");
     }
     ov.stage("settings");
-    let sounds = sys.store.borrow().values.menu_sounds;
     let game = ov.game.map(Game::new);
     if !matches!(first, First::Osd) {
         log_open(&ov, &game, &mut sys.tracker);
@@ -437,10 +442,6 @@ fn session(sys: &mut Sys, first: First, t0: Instant) {
     }
     sys.busy = false;
     ov.close(&mut sys.disp);
-    if sys.store.borrow().values.menu_sounds != sounds {
-        log::log(STAGE, "menu sounds changed: Home reads the settings again");
-        procs::signal_home(libc::SIGUSR1);
-    }
     finish(sys, after, game.map(|g| g.proc));
 }
 
@@ -493,11 +494,13 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
             if let Err(e) = std::fs::write(GOING_DOWN, cmd) {
                 log::log(STAGE, &format!("{GOING_DOWN}: {e}"));
             }
+            let msg = going_down_message(cmd);
             if game.is_none() {
-                show_splash(&mut sys.disp);
+                show_splash(&mut sys.disp, msg);
             }
             if let Some(p) = game {
                 // the splash at once, over the game while it quits
+                sys.disp.message(Some("Saving the game…"));
                 sys.disp.cover();
                 // RetroArch writes the auto save state, the game resumes from it
                 log::log(STAGE, "quit game first");
@@ -513,7 +516,7 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
                         log::log(STAGE, &format!("RetroArch thread {t}"));
                     }
                 }
-                show_splash(&mut sys.disp);
+                show_splash(&mut sys.disp, msg);
             }
             let _ = Command::new("/bin/sh").arg("-c").arg(cmd).spawn();
         }
@@ -526,7 +529,7 @@ fn finish(sys: &mut Sys, after: After, game: Option<procs::Proc>) {
 /// frontend then runs it
 fn hand_to_frontend(line: String) {
     match std::fs::write(LAUNCH, line) {
-        Ok(()) if procs::signal_home(libc::SIGUSR2) => {}
+        Ok(()) if procs::hand_over_home() => {}
         Ok(()) => log::log(STAGE, "Home is not running"),
         Err(e) => log::log(STAGE, &format!("{LAUNCH}: {e}")),
     }
@@ -566,9 +569,29 @@ pub fn going_down() -> bool {
     std::path::Path::new(GOING_DOWN).exists()
 }
 
-/// The boot splash, if it can be read
-pub fn splash() -> Option<Canvas> {
-    load_ppm(SPLASH)
+/// The boot splash, if it can be read, with `msg` under its emblem
+pub fn splash(msg: Option<&str>) -> Option<Canvas> {
+    let mut img = load_ppm(SPLASH)?;
+    if let Some(m) = msg {
+        splash_message(&mut img, m);
+    }
+    Some(img)
+}
+
+/// A line of the system splash (its messages: one line in SNOW under the
+/// "aArkOS" of the emblem, logical y 192, as Pegasus's loading screen puts
+/// its own), drawn at 2x over the splash centred: a custom splash keeps
+/// its resolution
+fn splash_message(img: &mut Canvas, msg: &str) {
+    use ui::pocket::{art::Face, paint, parts, H, W};
+    let mut layer = Canvas::transparent(W, H);
+    parts::text_c(&mut layer, W / 2, 192, msg, ui::theme::SNOW, Face::Regular, Some(ui::theme::SHADOW));
+    paint::present_over(&layer, img, (img.w - 2 * W) / 2, (img.h - 2 * H) / 2);
+}
+
+/// What the splash says while the system goes down after `cmd`
+fn going_down_message(cmd: &str) -> &'static str {
+    if cmd == "reboot" { "Restarting…" } else { "Powering off…" }
 }
 
 /// Reboot / power off without a game: show the splash at once and keep
@@ -578,9 +601,10 @@ pub fn splash() -> Option<Canvas> {
 /// plane; borrow mode: the splash is drawn into Home's frame. Either way
 /// also in the console's framebuffer, which the kernel shows once the last
 /// DRM file is closed, with tty1 in graphics mode (console.rs).
-fn show_splash(disp: &mut Display) {
+fn show_splash(disp: &mut Display, msg: &str) {
     procs::pause_tty1(disp.leases.is_none());
-    if let Err(e) = console::hold_splash(splash().as_ref()) {
+    disp.message(Some(msg));
+    if let Err(e) = console::hold_splash(splash(Some(msg)).as_ref()) {
         log::log(STAGE, &format!("console splash: {e}"));
     }
     if disp.splash() {
@@ -595,7 +619,7 @@ fn show_splash(disp: &mut Display) {
         }
     };
     let mut c = Canvas::new(screen.w, screen.h);
-    match splash() {
+    match splash(Some(msg)) {
         Some(img) => c.blit_scaled(&img, 0, 0, screen.w, screen.h),
         None => c.clear(ui::theme::NIGHT),
     }
@@ -641,20 +665,11 @@ fn preview_screen() -> Canvas {
     c
 }
 
-/// A screen into a 640x480 PPM file: quick, game, power, settings (entry:
-/// the group to open), osd, perf (entry 1: full)
-fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> std::io::Result<()> {
-    use ui::pocket::page::{Key, Ui};
-    use ui::pocket::parts::Status;
-    use ui::pocket::sound::Sounds;
-    use ui::pocket::{paint, W};
-
-    let screen = preview_screen();
-    let mut c = Canvas::new(640, 480);
-    let store: SharedStore = Rc::new(RefCell::new(Store::open()));
+/// The menus' root screens of the previews: quick, game, power, keyboard,
+/// settings
+fn preview_root(what: &str, store: &SharedStore, reg: &Rc<RefCell<Registry>>, slot: Option<i32>) -> Option<Box<dyn Screen<Act>>> {
     let in_game = what == "game";
-    let reg = registry(&store, in_game);
-    let root: Box<dyn Screen<Act>> = match what {
+    Some(match what {
         "quick" => Box::new(power::PowerMenu::new(store.clone(), false, Some(reg.clone()))),
         "game" => {
             let t = menu::now_secs() - 1200;
@@ -684,6 +699,26 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             Box::new(Keyboard::new(spec, Box::new(|_| ui::pocket::page::Response::None)))
         }
         "settings" => menu::settings_screen(&reg),
+        _ => return None,
+    })
+}
+
+/// A screen into a 640x480 PPM file: quick, game, power, settings (entry:
+/// the group to open), osd, perf (entry 1: full)
+fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> std::io::Result<()> {
+    use ui::pocket::page::{Key, Ui};
+    use ui::pocket::parts::Status;
+    use ui::pocket::sound::Sounds;
+    use ui::pocket::{paint, W};
+
+    let screen = preview_screen();
+    let mut c = Canvas::new(640, 480);
+    let store: SharedStore = Rc::new(RefCell::new(Store::open()));
+    let in_game = what == "game";
+    let reg = registry(&store, in_game);
+    let root: Box<dyn Screen<Act>> = match preview_root(what, &store, &reg, slot) {
+        Some(r) => r,
+        None => match what {
         // the tweaks test screen over the screen: entry 0 running, 1
         // passed, 2 failed
         "tweaks" => {
@@ -705,6 +740,16 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             tweaks::draw(&mut l, &paint::veiled_frame(&screen, session::VEIL_GAME as i32), &trial, &st, 75, &chip, tweaks::THROTTLE_C);
             paint::present(&l, &mut c);
             return c.write_ppm(path);
+        }
+        "splash" => {
+            let mut img = std::env::var("AARKOS_SPLASH").ok().and_then(|p| load_ppm(&p)).unwrap_or(c);
+            let msg = match entry {
+                Some(1) => "Saving the game…",
+                Some(2) => going_down_message("reboot"),
+                _ => going_down_message("poweroff"),
+            };
+            splash_message(&mut img, msg);
+            return img.write_ppm(path);
         }
         "osd" => {
             c.copy_from(&screen);
@@ -751,6 +796,7 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
             return c.write_ppm(path);
         }
         _ => return Err(std::io::Error::other(format!("unknown screen {what}"))),
+        },
     };
     let veil = if in_game { session::VEIL_GAME } else { session::VEIL_HOME };
     let mut ui: Ui<Act> = Ui::new(root, paint::veiled_frame(&screen, veil as i32), Sounds::new(false));
@@ -775,6 +821,71 @@ fn preview(path: &str, what: &str, entry: Option<usize>, slot: Option<i32>) -> s
     let mut l = ui::pocket::canvas();
     ui.draw(&mut l, &st);
     paint::present(&l, &mut c);
+    c.write_ppm(path)
+}
+
+/// A menu drawn by egui into a 640x480 PPM file, after the buttons of
+/// `keys` (U D L R A B X Y: the d-pad and the face buttons, < > L1 R1)
+fn gui_preview(path: &str, what: &str, keys: &str) -> std::io::Result<()> {
+    use ui::gui::pages::Pages;
+    use ui::gui::Gui;
+    use ui::pocket::page::Key;
+    use ui::pocket::parts::Status;
+    use ui::pocket::sound::Sounds;
+
+    let store: SharedStore = Rc::new(RefCell::new(Store::open()));
+    let in_game = what == "game";
+    let reg = registry(&store, in_game);
+    let root = preview_root(what, &store, &reg, None)
+        .ok_or_else(|| std::io::Error::other(format!("unknown screen {what}")))?;
+    let veil = if in_game { session::VEIL_GAME } else { session::VEIL_HOME };
+    let back = ui::pocket::paint::veiled_frame(&preview_screen(), veil as i32);
+    let mut backdrop = Canvas::new(640, 480);
+    ui::pocket::paint::present(&back, &mut backdrop);
+    let mut c = Canvas::new(640, 480);
+    let mut gui = Gui::new(ui::gui::pages::PPP);
+    gui.warm_up();
+    let mut pages: Pages<Act> = Pages::new(root, Sounds::new(false));
+    let st = Status { battery: Some((82, false)), clock: "21:47".into() };
+    // AARKOS_GUI_TIMES: frames and time of each step, on stderr
+    let times = std::env::var_os("AARKOS_GUI_TIMES").is_some();
+    let settle = |gui: &mut Gui, pages: &mut Pages<Act>, c: &mut Canvas| {
+        let t0 = std::time::Instant::now();
+        let mut n = 0;
+        for _ in 0..10 {
+            c.copy_from(&backdrop);
+            n += 1;
+            let (again, _) = pages.frame(gui, c, &st);
+            if !again {
+                break;
+            }
+        }
+        if times {
+            eprintln!("{n} frames, {:.2} ms", t0.elapsed().as_secs_f64() * 1000.0);
+        }
+    };
+    settle(&mut gui, &mut pages, &mut c);
+    for k in keys.chars() {
+        let code = match k {
+            'U' => input::BTN_UP,
+            'D' => input::BTN_DOWN,
+            'L' => input::BTN_LEFT,
+            'R' => input::BTN_RIGHT,
+            'A' => input::BTN_A,
+            'B' => input::BTN_B,
+            'X' => input::BTN_X,
+            'Y' => input::BTN_Y,
+            '<' => input::BTN_L1,
+            '>' => input::BTN_R1,
+            _ => continue,
+        };
+        if !pages.button(&gui, code) {
+            if let Some(key) = Key::from_code(code) {
+                pages.key(key);
+            }
+        }
+        settle(&mut gui, &mut pages, &mut c);
+    }
     c.write_ppm(path)
 }
 
@@ -835,6 +946,13 @@ fn open_input(disp: &mut Display) -> Option<Input> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--gui-preview" {
+        if let Err(e) = gui_preview(&args[2], &args[3], args.get(4).map_or("", |s| s)) {
+            eprintln!("r36s-sysmenu: gui preview: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.len() >= 4 && args[1] == "--preview" {
         let entry = args.get(4).and_then(|a| a.parse().ok());
         let slot = args.get(5).and_then(|a| a.parse().ok());
@@ -874,6 +992,11 @@ fn main() {
         busy: false,
         gone: false,
         perf: perf::Perf::default(),
+        gui: {
+            let mut g = ui::gui::Gui::new(ui::gui::pages::PPP);
+            g.warm_up();
+            g
+        },
     };
     let mut power_tried = Instant::now();
     while !quitting() {

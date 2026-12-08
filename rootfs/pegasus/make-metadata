@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# make-metadata <systems.list>: Pegasus's collections of the aArkOS games,
+# one per system, on stdout (build.sh writes them to
+# /usr/share/aarkos/pegasus/games/metadata.pegasus.txt).
+#
+# A collection takes the files of /roms/<folder> (and below) with the
+# system's extensions; launching one runs pegasus-launch, which hands the
+# game to the frontend (docs/contracts.md, C2). The x- fields are for the
+# theme: x-folder (its icon and colour, as Home's ui::pocket::look),
+# x-order (the order of systems.list, which is Home's order).
+set -eu
+awk -F'|' '
+	/^[ \t]*(#|$)/ { next }
+	NF != 5 { next }
+	{
+		for (i = 1; i <= 5; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
+		n++
+		exts = $4
+		gsub(/[ \t]+/, ", ", exts)
+		printf "collection: %s\n", $2
+		printf "shortname: %s\n", $1
+		printf "x-folder: %s\n", $1
+		printf "x-order: %d\n", n
+		printf "directory: /roms/%s\n", $1
+		printf "extensions: %s\n", exts
+		printf "launch: /usr/libexec/r36s/pegasus-launch %s \"{file.path}\"\n\n", $5
+	}
+' "$1"

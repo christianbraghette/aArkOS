@@ -4,17 +4,17 @@
 # QEMU scenario: the lease clients of contract C11 (docs/contracts.md)
 # in the real loop: busybox init runs /usr/libexec/r36s/frontend on tty1 (as
 # in init-frontend), r36s-sysmenu is started first (it must be master before
-# anyone else opens the card), the frontend runs the real aarkos-home and,
+# anyone else opens the card), the frontend runs a stand-in for Pegasus
+# (drmapp as /usr/bin/pegasus-fe: it takes the lease itself) and,
 # through run-core, RetroArch (fakera, dynamic musl) via aarkos-lease-run.
 # FAIL and the end at once when: the daemon is not in lease mode, there is
-# no /usr/bin/aarkos-lease-run, the frontend does not use it. SKIP without
-# a real aarkos-home.
+# no /usr/bin/aarkos-lease-run, the frontend does not use it.
 #
 # Checks:
 #   home: Home runs with AARKOS_DRM_LEASE_FD=<n>, its fd n is
 #     /dev/dri/card0 (the lease), its fb is on the primary plane, a grant
 #     is logged
-#   game: A, A on Home (first system, first game) -> RetroArch runs with
+#   game: the launch line and SIGTERM (as pegasus-launch) -> RetroArch runs with
 #     AARKOS_DRM_LEASE_FD and LD_PRELOAD starting with
 #     /usr/lib/libaarkos-lease.so; its fb on the primary plane; no SETCRTC
 #     error in its log; Home's lease was revoked when Home exited (logged)
@@ -25,9 +25,8 @@
 # Frames: lease-home-home, lease-home-game, lease-home-game-menu,
 #   lease-home-home-again.
 #
-# ASSUMPTIONS (as init-frontend): Home with no recents opens on the first
-# system (gba), A opens it, A launches its first game (Alpha Quest); Quit
-# game in the game menu is DOWN from Resume, A, A.
+# ASSUMPTIONS (as init-frontend): Quit game in the game menu is DOWN from
+# Resume, A, A.
 GO_QUIT="545"
 DO_QUIT="305 305"
 SHIM=/usr/lib/libaarkos-lease.so
@@ -37,7 +36,9 @@ SHIM=/usr/lib/libaarkos-lease.so
 # --- PID 1: prepare, start the daemon, then become busybox init
 if [ "$1" != body ]; then
 	setup
-	[ -x /usr/bin/aarkos-home ] || skip "aarkos-home not built: lease Home checks skipped"
+	cp /drmapp /usr/bin/pegasus-fe
+	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/pegasus-fe' > /usr/libexec/r36s/pegasus
+	chmod 755 /usr/libexec/r36s/pegasus
 	[ -x /usr/bin/aarkos-lease-run ] || {
 		echo "FAIL no /usr/bin/aarkos-lease-run (src/leaserun, agent G: run.sh could not build it)"
 		finish
@@ -56,7 +57,7 @@ if [ "$1" != body ]; then
 fi
 
 # --- the test, started by init ("once")
-home() { pid_of aarkos-home /usr/bin/aarkos-home; }
+home() { pidof pegasus-fe; }
 ra() { pidof retroarch; }
 # env <pid> <name>: the value of a variable in the process environment
 env_of() { tr '\0' '\n' < /proc/$1/environ 2>/dev/null | sed -n "s/^$2=//p"; }
@@ -75,14 +76,15 @@ check "home: started by the frontend" '[ -n "$H" ]'
 fd=$(env_of "$H" AARKOS_DRM_LEASE_FD)
 check "home: AARKOS_DRM_LEASE_FD set (${fd:-none})" '[ -n "$fd" ]'
 check "home: fd $fd is /dev/dri/card0 (the lease)" '[ -n "$fd" ] && [ "$(readlink /proc/$H/fd/$fd)" = /dev/dri/card0 ]'
-check "home: its fb on the primary plane" 'wait_for "on_plane primary aarkos-home" 10'
+check "home: its fb on the primary plane" 'wait_for "on_plane primary pegasus-fe" 10'
 check "home: grant logged" '[ $(grants) -ge 1 ]'
 planes home
 grab home
 
 # --- a game through run-core
 r=$(revokes)
-keys $A; sleep 1.5; keys $A
+printf 'game\tmgba\t%s\n' '/roms/gba/Alpha Quest.gba' > /run/r36s/launch
+kill -TERM $H
 wait_for 'ra > /dev/null' 15
 RA=$(ra)
 check "game: retroarch started" '[ -n "$RA" ]'
@@ -112,7 +114,7 @@ else
 fi
 wait_for 'home > /dev/null' 15
 check "quit: Home back" 'home > /dev/null'
-check "quit: Home's fb on the primary plane again" 'wait_for "on_plane primary aarkos-home" 10'
+check "quit: Home's fb on the primary plane again" 'wait_for "on_plane primary pegasus-fe" 10'
 check "quit: no overlay plane left" '[ -z "$(plane_fb overlay)" ]'
 grab home-again
 

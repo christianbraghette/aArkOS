@@ -184,9 +184,14 @@ pub fn find_by_comm(name: &str) -> Vec<i32> {
         .collect()
 }
 
-/// Send `sig` to Home (aarkos-home), if it runs
-pub fn signal_home(sig: libc::c_int) -> bool {
-    let pids = find_by_comm("aarkos-home");
+/// Make the home screen (Pegasus, pegasus-fe) exit so that the frontend
+/// runs the launch line (C9): SIGTERM. True if it ran.
+pub fn hand_over_home() -> bool {
+    signal_all("pegasus-fe", libc::SIGTERM)
+}
+
+fn signal_all(comm: &str, sig: libc::c_int) -> bool {
+    let pids = find_by_comm(comm);
     for &pid in &pids {
         // SAFETY: plain kill(2).
         unsafe { libc::kill(pid, sig) };

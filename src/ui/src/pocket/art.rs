@@ -28,6 +28,13 @@ pub struct IconData {
 
 include!(concat!(env!("OUT_DIR"), "/pocket_art.rs"));
 
+/// The faces as TrueType fonts (build.rs, build/ttf.rs): families "aArkOS
+/// Pixel", "aArkOS Pixel Bold", "aArkOS Pixel Small"; at 10 points (egui)
+/// or pixelSize 10 one font pixel is one unit
+pub static TTF_REGULAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aarkos-pixel-regular.ttf"));
+pub static TTF_BOLD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aarkos-pixel-bold.ttf"));
+pub static TTF_SMALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aarkos-pixel-small.ttf"));
+
 pub const ICON: i32 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

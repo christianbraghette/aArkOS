@@ -1,0 +1,20 @@
+# aArkOS: Pegasus's settings (~/.config/pegasus-frontend/settings.txt),
+# copied there by /usr/libexec/r36s/pegasus at every start: changes made in
+# Pegasus's own menu do not last (its menu is not reachable anyway: the
+# aArkOS theme takes every button, the system menu is on FN).
+general.theme: /usr/share/pegasus-frontend/themes/aarkos/
+general.fullscreen: true
+general.input-mouse-support: false
+general.verify-files: true
+general.scan-on-launch: true
+general.show-missing-games: false
+general.locale: en
+# The games: only the collections of aArkOS's metadata (game_dirs.txt);
+# box art from <system folder>/media/<game>/ and Skraper's media folders
+providers.pegasus_media.enabled: true
+providers.skraper.enabled: true
+providers.es2.enabled: false
+providers.steam.enabled: false
+providers.gog.enabled: false
+providers.logiqx.enabled: false
+providers.lutris.enabled: false

@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# /usr/libexec/r36s/pegasus-launch <core> <rom>: the launch command of
+# every collection (rootfs/pegasus/make-metadata). Pegasus runs it when a
+# game is chosen; it hands the game to the frontend as Home does (C2: the
+# launch line, then the home screen exits) and stops Pegasus, its parent,
+# so that the game has all of the memory and the display.
+[ $# -eq 2 ] || { echo "usage: $0 <core> <rom>" >&2; exit 2; }
+printf 'game\t%s\t%s\n' "$1" "$2" > /run/r36s/launch.tmp &&
+	mv -f /run/r36s/launch.tmp /run/r36s/launch || exit 1
+if [ "$(cat /proc/$PPID/comm 2>/dev/null)" = pegasus-fe ]; then
+	kill -TERM $PPID
+fi

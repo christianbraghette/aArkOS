@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # QEMU scenario: the system menu over Home (FN with no game),
 # Settings from it and from contract C7, the volume pop-up (docs/mockups/pocket 07).
-# Home is the real aarkos-home on tty1 (as the frontend starts it); when it
-# is not built, drmapp stands in (INFO line) and the Home row part is
-# skipped. No settings file at the start: the defaults (brightness 80,
-# volume 60).
+# Home is drmapp as /usr/bin/pegasus-fe on tty1. No settings file at the
+# start: the defaults (brightness 80, volume 60).
 #
 # Checks:
 #   quick: FN pauses Home, the menu is shown in < 300 ms; B resumes Home
@@ -31,16 +29,11 @@ GO_DISPLAY="$RIGHT"   # in Settings: from Network
 
 setup
 start_sysmenu
-if [ -x /usr/bin/aarkos-home ]; then
-	start_home
-	APP=$HOME_PID WHO=Home
-	check "home: runs on tty1" 'alive $APP && [ "$(ptty $APP)" = 1025 ]'
-else
-	echo "INFO aarkos-home not built: the quick menu is tested over drmapp"
-	/drmapp > /tmp/drmapp.log 2>&1 &
-	sleep 2
-	APP=$(pidof drmapp) WHO=drmapp
-fi
+cp /drmapp /usr/bin/pegasus-fe
+/usr/bin/pegasus-fe > /tmp/drmapp.log 2>&1 &
+sleep 2
+APP=$(pidof pegasus-fe) WHO=Home
+check "home: runs on tty1" 'alive $APP && [ "$(ptty $APP)" = 1025 ]'
 grab home
 
 # --- open, close
@@ -91,5 +84,5 @@ check "osd: $WHO resumed after the pop-up" '! paused $APP'
 check_setting "osd: VOL+" volume 65
 close_menus $APP
 
-dump $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log /tmp/home.log
+dump $SETTINGS /boot/logs/boot.log /tmp/sysmenu.log
 finish

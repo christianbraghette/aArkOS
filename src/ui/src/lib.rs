@@ -23,6 +23,8 @@
 
 pub mod bmp;
 pub mod draw;
+#[cfg(feature = "gui")]
+pub mod gui;
 pub mod image;
 pub mod input;
 pub mod kms;

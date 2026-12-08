@@ -216,8 +216,8 @@ impl<A> Screen<A> for Keyboard<A> {
 
 /// Top of the keys, a key's height and the gap between keys
 pub const KEYS_TOP: i32 = 74;
-const KEY_H: i32 = 24;
-const GAP: i32 = 3;
+pub const KEY_H: i32 = 24;
+pub const GAP: i32 = 3;
 
 /// Draw the keys of a keyboard page (the panel above is the screen's)
 pub fn draw_keys(c: &mut Canvas, page: &Page, sel: usize) {

@@ -1,0 +1,11 @@
+# aArkOS: the R36S gamepad for SDL (the r36s-joypad driver: bus 0x19,
+# vendor 0x5233, product 0x3653, version 1), copied to Pegasus's config
+# folder by /usr/libexec/r36s/pegasus. SDL numbers the buttons by key
+# code, as RetroArch does (rootfs/R36S-Gamepad.cfg): 0 B (south), 1 A
+# (east), 2 X (north), 3 Y (west), 4 L1, 5 R1, 6 L2, 7 R2, 8 SELECT,
+# 9 START, 10 FN, 11 L3, 12 R3, 13-16 up/down/left/right. Mapped by the
+# letters on the buttons: SDL's "a" is the A button, as in Home. FN is
+# left out: it belongs to the system menu, which takes the gamepad when FN
+# is pressed, so that Pegasus would never see it released (a button held
+# for ever, its key repeat running).
+19000000335200005336000001000000,R36S Gamepad,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,leftstick:b11,rightstick:b12,dpup:b13,dpdown:b14,dpleft:b15,dpright:b16,leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Linux,

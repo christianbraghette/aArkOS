@@ -33,13 +33,12 @@ C11):
    If the daemon does not answer (no socket, error, 2 s timeout) it logs a
    `lease` line to BOOT:/logs/boot.log and execs the command unchanged:
    the command opens card0 itself, as in Phase 2.
-3. **Home** (`aarkos-home`, static: LD_PRELOAD can't reach it) takes the
-   fd with `ui::lease::card_from_env()`, which `ui::kms::Output::open()`
-   uses instead of opening card0.
-4. **RetroArch** (musl-dynamic) opens `/dev/dri/card0`; the shim hands it
-   the lease.
+3. **Pegasus** (the home screen, Qt on eglfs_kms, musl-dynamic) and
+   **RetroArch** (musl-dynamic) open `/dev/dri/card0`; the shim hands them
+   the lease. A static program would take the fd with
+   `ui::lease::card_from_env()` instead (LD_PRELOAD can't reach it).
 
-`rootfs/frontend` runs Home through `aarkos-lease-run`, `rootfs/run-core`
+`rootfs/frontend` runs the home screen through `aarkos-lease-run`, `rootfs/run-core`
 runs RetroArch (games and its own menu) through it; both run the program
 directly when `/usr/bin/aarkos-lease-run` is missing.
 
