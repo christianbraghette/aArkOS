@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The menus over the borrowed screen, with the pocket kit: one loop for
-//! all of them (the quick menu, the game menu, Settings, Power). The kit
-//! moves on the pages and plays their sounds; this loop adds what only the
-//! daemon knows: FN closes, the volume keys, the power key, the clock.
+//! The menus over the borrowed screen: one loop for all of them (the quick
+//! menu, the game menu, Settings, Power). egui draws the pages in the
+//! aArkOS pixel look ([`ui::gui::pages`]), egui-pad moves the focus with
+//! the d-pad, A and B; this loop adds what only the daemon knows: FN
+//! closes, the volume keys, the power key, the clock.
 //!
-//! Drawing: a 320x240 logical canvas shown at 2x. Lease mode: a
+//! Drawing: a 640x480 page (320x240 points at 2x), centred. Lease mode: a
 //! transparent layer on the overlay plane over the paused program, veiled;
 //! borrow mode: the paused frame, scaled down and veiled, under the menu.
 
@@ -12,9 +13,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ui::draw::Canvas;
+use ui::gui::pages::Pages;
 use ui::input;
 use ui::log;
-use ui::pocket::page::{Key, Screen, Ui};
+use ui::pocket::page::{Key, Screen};
 use ui::pocket::paint;
 use ui::pocket::registry::Request;
 use ui::pocket::sound::Sounds;
@@ -62,8 +64,12 @@ pub fn backdrop(ov: &Overlay, veil: u32) -> Canvas {
 pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u32, in_game: bool) -> After {
     let plane = ov.orig().is_none();
     let sounds_on = sys.store.borrow().values.menu_sounds;
-    let mut ui: Ui<Act> = Ui::new(root, backdrop(ov, veil), Sounds::new(sounds_on));
-    let mut logical = if plane { Canvas::transparent(W, H) } else { pocket::canvas() };
+    let mut pages: Pages<Act> = Pages::new(root, Sounds::new(sounds_on));
+    // the menus are drawn at 2x into a 640x480 page, centred on the screen
+    let page = |plane| if plane { Canvas::transparent(2 * W, 2 * H) } else { Canvas::new(2 * W, 2 * H) };
+    let mut back = page(plane);
+    paint::present(&backdrop(ov, veil), &mut back);
+    let mut work = page(plane);
     let mut out = if plane { Canvas::transparent(ov.w, ov.h) } else { Canvas::new(ov.w, ov.h) };
     let mut dirty = true;
     let mut status = pocket::status_now();
@@ -73,18 +79,38 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u3
             return After::Nothing;
         }
         if dirty {
-            ui.draw(&mut logical, &status);
-            paint::present(&logical, &mut out);
-            ov.show(&mut sys.disp, &out);
             dirty = false;
+            // egui answers a button in the frame after it; a frame that
+            // moves the focus or opens a screen asks for another
+            let mut act = None;
+            for _ in 0..10 {
+                work.copy_from(&back);
+                let (again, a) = pages.frame(&mut sys.gui, &mut work, &status);
+                act = act.or(a);
+                if !again {
+                    break;
+                }
+            }
+            if pages.left_root() {
+                return After::Nothing;
+            }
+            if let Some(a) = act {
+                if let Some(after) = answer(sys, &mut pages, a, in_game) {
+                    return after;
+                }
+                dirty = true;
+                continue;
+            }
+            centre(&work, &mut out);
+            ov.show(&mut sys.disp, &out);
         }
         let ev = sys.next(1000, false);
         // the menu sounds setting may have just changed
         let on = sys.store.borrow().values.menu_sounds;
-        if ui.sounds.on != on {
-            ui.sounds = Sounds::new(on);
+        if pages.sounds.on != on {
+            pages.sounds = Sounds::new(on);
         }
-        let key = match ev {
+        match ev {
             Ev::Gone => return After::Nothing,
             Ev::FnUp if !sys.inp.fn_used() => return After::Nothing,
             Ev::Power(held) => {
@@ -93,59 +119,96 @@ pub fn run(sys: &mut Sys, ov: &mut Overlay, root: Box<dyn Screen<Act>>, veil: u3
                     sys.suspend();
                     return After::Nothing;
                 }
-                if ui.top().state_id().as_deref() == Some(crate::power::ID) {
-                    ui.select(crate::power::SLEEP, false);
+                if pages.top().state_id().as_deref() == Some(crate::power::ID) {
+                    pages.select(crate::power::SLEEP);
                 } else {
-                    ui.push(Box::new(crate::power::PowerMenu::new(sys.store.clone(), in_game, None)));
+                    pages.push(Box::new(crate::power::PowerMenu::new(sys.store.clone(), in_game, None)));
                 }
                 dirty = true;
-                continue;
             }
             Ev::Timeout => {
                 // the clock, the About page
                 let now = pocket::status_now();
-                dirty |= ui.tick() || now.clock != status.clock || now.battery != status.battery;
+                dirty |= pages.tick() || now.clock != status.clock || now.battery != status.battery;
                 status = now;
-                continue;
             }
             Ev::Press(k @ (input::KEY_VOLUMEUP | input::KEY_VOLUMEDOWN)) => {
                 sys.volume_key(k);
                 dirty = true;
+            }
+            // the d-pad, A and B: egui-pad's, for the next frame
+            Ev::Press(k) if pages.button(&sys.gui, k) => dirty = true,
+            Ev::Press(k) => {
+                let Some(key) = Key::from_code(k) else { continue };
+                let (redraw, act) = pages.key(key);
+                dirty |= redraw;
+                if pages.left_root() {
+                    return After::Nothing;
+                }
+                if let Some(a) = act {
+                    if let Some(after) = answer(sys, &mut pages, a, in_game) {
+                        return after;
+                    }
+                    dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Do what a screen asked; Some: the menus close, then this
+fn answer(sys: &mut Sys, pages: &mut Pages<Act>, act: Act, in_game: bool) -> Option<After> {
+    Some(match act {
+        Act::Close(a) => a,
+        Act::Suspend => {
+            sys.suspend();
+            After::Nothing
+        }
+        Act::Req(Request::Action(a)) if a == "retroarch-settings" => {
+            if in_game {
+                After::MenuToggle
+            } else {
+                After::RetroArch
+            }
+        }
+        // Settings > Tweaks wrote new values: restart to test them
+        Act::Req(Request::Action(a)) if a == "reboot" => After::Run("reboot"),
+        Act::Req(Request::CloseMenu) => After::Nothing,
+        // a plugin's program: over Home only (the frontend runs it once
+        // Home has exited); a game keeps the screen
+        Act::Req(Request::Run(argv)) if !in_game => After::Program(argv),
+        Act::Req(r) => {
+            log::log(crate::STAGE, &format!("menu: request not handled: {r:?}"));
+            let why = if in_game { "Not possible during a game" } else { "Not possible from here" };
+            pages.toast(why, ui::theme::SUNSET);
+            pages.play(ui::pocket::sound::Sound::Error);
+            return None;
+        }
+    })
+}
+
+/// The 640x480 page in the middle of the screen (the same size: as it is)
+fn centre(page: &Canvas, out: &mut Canvas) {
+    if page.w == out.w && page.h == out.h {
+        out.copy_from(page);
+        return;
+    }
+    let (ox, oy) = ((out.w - page.w) / 2, (out.h - page.h) / 2);
+    for y in 0..page.h {
+        let qy = oy + y;
+        if qy < 0 || qy >= out.h {
+            continue;
+        }
+        for x in 0..page.w {
+            let qx = ox + x;
+            if qx < 0 || qx >= out.w {
                 continue;
             }
-            Ev::Press(k) => match Key::from_code(k) {
-                Some(key) => key,
-                None => continue,
-            },
-            _ => continue,
-        };
-        let (redraw, act) = ui.key(key);
-        dirty |= redraw;
-        if ui.left_root() {
-            return After::Nothing;
-        }
-        match act {
-            None => {}
-            Some(Act::Close(a)) => return a,
-            Some(Act::Suspend) => {
-                sys.suspend();
-                return After::Nothing;
-            }
-            Some(Act::Req(Request::Action(a))) if a == "retroarch-settings" => {
-                return if in_game { After::MenuToggle } else { After::RetroArch };
-            }
-            // Settings > Tweaks wrote new values: restart to test them
-            Some(Act::Req(Request::Action(a))) if a == "reboot" => return After::Run("reboot"),
-            Some(Act::Req(Request::CloseMenu)) => return After::Nothing,
-            // a plugin's program: over Home only (the frontend runs it once
-            // Home has exited); a game keeps the screen
-            Some(Act::Req(Request::Run(argv))) if !in_game => return After::Program(argv),
-            Some(Act::Req(r)) => {
-                log::log(crate::STAGE, &format!("menu: request not handled: {r:?}"));
-                let why = if in_game { "Not possible during a game" } else { "Not possible from here" };
-                ui.toast(why, ui::theme::SUNSET);
-                ui.play(ui::pocket::sound::Sound::Error);
-                dirty = true;
+            let (i, o) = ((y * page.w + x) as usize, (qy * out.w + qx) as usize);
+            out.px[o] = page.px[i];
+            if let Some(oa) = &mut out.alpha {
+                oa[o] = page.alpha.as_ref().map_or(255, |a| a[i]);
             }
         }
     }

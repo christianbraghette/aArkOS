@@ -5,20 +5,20 @@
 # An empty file named "no-frontend" on the BOOT (FAT) partition gives the
 # console login back instead.
 #
-# The loop: Home (aarkos-home) shows the games, writes the choice to
-# /run/r36s/launch (one line) and exits; the choice runs here, then Home
-# starts again:
+# The loop: the home screen (Pegasus, /usr/libexec/r36s/pegasus) shows the
+# games, writes the choice to /run/r36s/launch (one line) and exits; the
+# choice runs here, then the home screen starts again:
 #   game<TAB><core><TAB><rom>  RetroArch with the game (run-core); the game
 #                              goes to the top of the recents first
 #   retroarch                  RetroArch's own menu, no game (Settings ›
 #                              Emulation › RetroArch settings: written by
-#                              r36s-sysmenu, which then makes Home exit)
+#                              r36s-sysmenu, which then stops Pegasus)
 #   program<TAB><path>[<TAB><arg>...]
 #                              a plugin's own program (a plugin with the
-#                              "run" permission, from Home or from Settings
-#                              over Home): only a file inside a plugin's
+#                              "run" permission, from Settings over the
+#                              home screen): only a file inside a plugin's
 #                              folder, EASYROMS:/plugins/<name>/
-# No file: Home crashed; it starts again.
+# No file: the home screen crashed; it starts again.
 # RetroArch's stdin is a FIFO (/run/r36s/retroarch.cmd, stdin_cmd_enable):
 # the system menu (r36s-sysmenu) sends it commands (QUIT, MENU_TOGGLE, ...).
 export HOME=/root
@@ -33,7 +33,7 @@ console_login() {
 }
 [ -e /boot/no-frontend ] && console_login
 # DRM lease experiment (src/lease/lease-test): an empty file named
-# "lease-test" on BOOT runs it once, before Home takes the display
+# "lease-test" on BOOT runs it once, before the home screen takes the display
 if [ -e /boot/lease-test ] && [ -x /usr/libexec/r36s/lease-test/lease-test ]; then
 	rm -f /boot/lease-test
 	/usr/libexec/r36s/lease-test/lease-test
@@ -63,11 +63,13 @@ stopping && going_down
 RUN=/run/r36s
 CMD=$RUN/retroarch.cmd
 LAUNCH=$RUN/launch
-HOMELOG=$RUN/home.log		# Home's output (this run only; its last line is logged on a crash)
+HOMELOG=$RUN/home.log		# the home screen's output (this run only; its last line is logged on a crash)
 # The display: a DRM lease from r36s-sysmenu (src/leaserun); without the
 # helper the programs open /dev/dri/card0 themselves
 LEASE=/usr/bin/aarkos-lease-run
 [ -x $LEASE ] || LEASE=
+# The home screen: Pegasus with the aArkOS theme (rootfs/pegasus/README.md, C2)
+HOMEPROG=/usr/libexec/r36s/pegasus
 RECENTS=$HOME/.config/aarkos/recents
 PLUGINS=/roms/plugins
 PROGLOG=$RUN/program.log	# a plugin program's output (the last one only)
@@ -127,8 +129,9 @@ cd "$HOME" || exit 1
 
 # Performance tweaks on trial (firmware/init): r36s.tweak_trial=boot (Apply)
 # keeps them now that the system started; =test runs their test before
-# Home, outside tty1 (setsid: the system menu pauses tty1 while it shows
-# the test). Failed: the system menu restarts the device, no Home meanwhile.
+# the home screen, outside tty1 (setsid: the system menu pauses tty1 while
+# it shows the test). Failed: the system menu restarts the device, no home
+# screen meanwhile.
 trial=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^r36s\.tweak_trial=//p' | tail -n 1)
 if [ -n "$trial" ] && [ -f /boot/tweaks-trial ]; then
 	rm -f $RUN/tweak-test
@@ -144,7 +147,7 @@ if [ -n "$trial" ] && [ -f /boot/tweaks-trial ]; then
 	esac
 fi
 
-# A/B slots: Home comes up, this system works. Ends the trial of the slot
+# A/B slots: the home screen comes up, this system works. Ends the trial of the slot
 # after an update (without it, U-Boot goes back to the other slot after 2
 # starts) and logs a rollback U-Boot made (rootfs/slot)
 /usr/libexec/r36s/slot confirm
@@ -154,7 +157,7 @@ while :; do
 	stopping && going_down
 	rm -f $LAUNCH
 	start=$(uptime_s)
-	$LEASE /usr/bin/aarkos-home </dev/null >$HOMELOG 2>&1
+	$LEASE $HOMEPROG </dev/null >$HOMELOG 2>&1
 	rc=$?
 	stopping && going_down
 
@@ -196,7 +199,7 @@ while :; do
 		$LOG frontend "RetroArch menu closed (exit code $rc)"
 		;;
 	program)
-		# Home and the plugin host checked it already; again here, on the
+		# the plugin host checked it already; again here, on the
 		# real path (no link out of the folder): a file of
 		# $PLUGINS/<name>/, executable. $b: its arguments, tab-separated.
 		prog=$(realpath "$a" 2>/dev/null)
@@ -228,22 +231,22 @@ while :; do
 		$LOG frontend "program closed after $(($(uptime_s) - start)) s (exit code $rc)$([ $rc -ne 0 ] && echo ": $(tail -n 1 $PROGLOG 2>/dev/null)")"
 		;;
 	'')
-		# Home quit without a choice (a crash?): start it again, unless it
-		# keeps failing right away: then the console login, to fix it
-		$LOG frontend "Home quit without a choice (exit code $rc): $(tail -n 1 $HOMELOG 2>/dev/null)"
+		# the home screen quit without a choice (a crash?): start it again,
+		# unless it keeps failing right away: then the console login, to fix it
+		$LOG frontend "home screen quit without a choice (exit code $rc): $(tail -n 1 $HOMELOG 2>/dev/null)"
 		if [ $(($(uptime_s) - start)) -lt 5 ]; then
 			quick=$((quick + 1))
 		else
 			quick=0
 		fi
 		if [ $quick -ge 3 ]; then
-			$LOG frontend "Home keeps quitting: console login instead"
-			console_login "Home keeps quitting: see BOOT:/logs/boot.log"
+			$LOG frontend "home screen keeps quitting: console login instead"
+			console_login "The home screen keeps quitting: see BOOT:/logs/boot.log"
 		fi
 		sleep 1
 		;;
 	*)
-		$LOG frontend "unknown request from Home: \"$kind\""
+		$LOG frontend "unknown request from the home screen: \"$kind\""
 		;;
 	esac
 done

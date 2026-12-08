@@ -10,6 +10,9 @@
 #             with src/mesa/panvk-display.patch), and vulkan-tools
 #   MUPEN=1   the Mupen64Plus-Next N64 core (src/mupen64plus-next/README)
 #
+# Host tools (Debian/Ubuntu package names) besides the usual ones:
+# python3-fonttools (tools/make-pixel-font.py, the Pegasus theme's font).
+#
 # Output: out/alpine-r36s.img (whole card) and out/alpine-r36s-update.zip
 set -euo pipefail
 
@@ -60,6 +63,11 @@ MUPEN="${MUPEN:-0}"
 if [ "$VULKAN" = 1 ]; then
 	EXTRA_PKGS="$EXTRA_PKGS mesa-vulkan-panfrost vulkan-tools"
 fi
+# The home screen, Pegasus (built from source, build_pegasus), runs on
+# these: Qt 5.15 on KMS (eglfs_kms is in qt5-qtbase-x11, which also brings
+# X11 libraries) and SDL for the gamepad
+EXTRA_PKGS="$EXTRA_PKGS qt5-qtbase-x11 qt5-qtdeclarative qt5-qtmultimedia
+qt5-qtsvg qt5-qtgraphicaleffects sdl2-compat"
 
 # Games: RetroArch (KMS/DRM, no X11) and the cores in
 # rootfs/cores.list. "@testing" = edge/testing repository.
@@ -114,7 +122,7 @@ rgui_theme() {
 	echo 'rgui_wallpaper = "aarkos-wallpaper.png"'
 }
 
-# Rust UI programs (src/: aarkos-home, r36s-sysmenu) as static aarch64 musl binaries.
+# Rust UI programs (src/: r36s-sysmenu, aarkos-lease-run) as static aarch64 musl binaries.
 # The toolchain comes from rustup (installed for root when missing); the
 # crates are pinned by src/Cargo.lock.
 RUST_TARGET=aarch64-unknown-linux-musl
@@ -129,7 +137,7 @@ build_rust() {
 	rustup toolchain install stable --profile minimal --target "$RUST_TARGET" >/dev/null
 	# from src/: cargo reads src/.cargo/config.toml (cross linker) by directory
 	(cd "$HERE/src" && CARGO_TARGET_DIR="$W/rust" cargo build --release --locked --target "$RUST_TARGET")
-	ls -l "$RUST_OUT/aarkos-home" "$RUST_OUT/r36s-sysmenu" "$RUST_OUT/aarkos-lease-run"
+	ls -l "$RUST_OUT/r36s-sysmenu" "$RUST_OUT/aarkos-lease-run"
 }
 
 # --------------------------------------------------------------------------
@@ -393,6 +401,87 @@ build_parallel_n64() {
 	install -m 0644 "$C/parallel_n64_libretro.so" "$R/usr/lib/libretro/"
 }
 
+# --------------------------------------------------------------------------
+# Pegasus Frontend, the home screen (rootfs/pegasus/README.md), from source at a
+# fixed commit: Alpine's package (testing) is a 2024 build of alpha16.
+# Qt 5.15 (upstream builds with it; its Qt 6 path still needs Qt 5's
+# QuickCompiler), SDL2 for the gamepad and the battery; no LTO (the
+# build runs under qemu). The submodules at the commits upstream pins.
+# Our loading screen (rootfs/pegasus/SplashLayer.qml) replaces upstream's.
+# Kept in $W/pegasus/<commit>-<loading screen hash>/.
+PEGASUS_COMMIT="3702598cf973c9573645b0ea732abad004427dc3"   # 2026-11-11
+PEGASUS_SFPM="2061f8136ba372fd06c1928a610258b7d88cb144"     # SortFilterProxyModel
+PEGASUS_GRID="5951db6f2a4fe0db6a4fd6f00da1f280cadfa536"     # pegasus-theme-grid (built-in)
+PEGASUS_LANG="bf710f689c52f88ee13fe834acbbc05c38210d8b"     # translations
+build_pegasus() {
+	# the cache: one binary per commit and per loading screen of ours
+	# (rootfs/pegasus/SplashLayer.qml, compiled into the program)
+	local C S="$R/tmp/pegasus"
+	C="$W/pegasus/${PEGASUS_COMMIT:0:12}-$(sha256sum < "$HERE/rootfs/pegasus/SplashLayer.qml" | cut -c1-8)"
+	if [ ! -s "$C/pegasus-fe" ]; then
+		log "Pegasus ${PEGASUS_COMMIT:0:12} (not in $C: building it)"
+		rm -rf "$S" && mkdir -p "$S"
+		local gh=https://github.com/mmatyas
+		curl -fsSL "$gh/pegasus-frontend/archive/$PEGASUS_COMMIT.tar.gz" | tar -xz -C "$S" --strip-components=1
+		curl -fsSL "$gh/SortFilterProxyModel/archive/$PEGASUS_SFPM.tar.gz" |
+			tar -xz -C "$S/thirdparty/SortFilterProxyModel" --strip-components=1
+		curl -fsSL "$gh/pegasus-theme-grid/archive/$PEGASUS_GRID.tar.gz" |
+			tar -xz -C "$S/src/themes/pegasus-theme-grid" --strip-components=1
+		curl -fsSL "$gh/pegasus-frontend-translations/archive/$PEGASUS_LANG.tar.gz" |
+			tar -xz -C "$S/lang" --strip-components=1
+		cp "$HERE/rootfs/pegasus/SplashLayer.qml" "$S/src/frontend/SplashLayer.qml"
+		in_chroot "
+			apk add --no-cache --virtual .pegasus-build build-base cmake samurai \
+				qt5-qtbase-dev qt5-qtdeclarative-dev qt5-qtmultimedia-dev \
+				qt5-qtsvg-dev qt5-qttools-dev sdl2-compat-dev \
+				sdl2-compat-static >/dev/null
+			cd /tmp/pegasus
+			cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+				-DCMAKE_INSTALL_PREFIX=/usr -DPEGASUS_ENABLE_LTO=OFF \
+				-DPEGASUS_USE_SDL2_GAMEPAD=ON -DPEGASUS_USE_SDL2_POWER=ON \
+				>/tmp/pegasus/build.log 2>&1 &&
+			ninja -C build pegasus-fe >>/tmp/pegasus/build.log 2>&1 ||
+				{ tail -n 40 /tmp/pegasus/build.log; exit 1; }
+			strip build/src/app/pegasus-fe
+		"
+		mkdir -p "$C"
+		cp "$S/build/src/app/pegasus-fe" "$C/"
+		in_chroot "apk del --no-cache .pegasus-build >/dev/null"
+		rm -rf "$S"
+	fi
+	install -m 0755 "$C/pegasus-fe" "$R/usr/bin/pegasus-fe"
+}
+
+# The aArkOS theme of Pegasus and its setup (rootfs/pegasus/README.md):
+# the pictures, font and sounds come from the UI kit itself
+# (aarkos-pegasus-art, built for and run on this machine), the games from
+# rootfs/systems.list (make-metadata).
+install_pegasus() {
+	local A="$W/pegasus-art" T="$R/usr/share/pegasus-frontend/themes/aarkos"
+	local P="$R/usr/share/aarkos/pegasus"
+	log "Pegasus theme and setup"
+	# shellcheck disable=SC1091
+	. "$HOME/.cargo/env"
+	(cd "$HERE/src" && CARGO_TARGET_DIR="$W/rust-host" cargo build --release --locked -p pegasus-art)
+	rm -rf "$A"
+	AARKOS_WALLPAPER="$HERE/rootfs/rgui/aarkos-wallpaper.png" "$W/rust-host/release/aarkos-pegasus-art" "$A"
+	python3 "$HERE/tools/make-pixel-font.py" "$A" "$A/fonts" >/dev/null
+	rm -rf "$T" "$P"
+	mkdir -p "$T/assets" "$P/games"
+	cp -r "$HERE"/rootfs/pegasus/theme/. "$T/"
+	cp -r "$A"/*.png "$A/icons" "$A/fonts" "$A"/*.wav "$T/assets/"
+	cp "$A/look.js" "$T/"
+	# the colours, from the theme file (C6)
+	awk -F' *= *' '
+		BEGIN { print "// Generated by build.sh from rootfs/theme/aarkos.theme\n.pragma library" }
+		/^[A-Z][A-Z0-9_]* *= *0x/ { printf "var %s = \"#%s\";\n", $1, substr($2, 3, 6) }
+		' "$HERE/rootfs/theme/aarkos.theme" > "$T/Colors.js"
+	# the games: one collection per system of systems.list
+	sh "$HERE/rootfs/pegasus/make-metadata" "$HERE/rootfs/systems.list" > "$P/games/metadata.pegasus.txt"
+	install -m 0644 "$HERE/rootfs/pegasus/settings.txt" "$HERE/rootfs/pegasus/sdl_controllers.txt" "$P/"
+	install -m 0755 "$HERE/rootfs/pegasus/pegasus" "$HERE/rootfs/pegasus/pegasus-launch" "$R/usr/libexec/r36s/"
+}
+
 stage_rootfs() {
 	log "Alpine rootfs ($ALPINE_BRANCH, linux-stable)"
 	binfmt_setup
@@ -489,9 +578,9 @@ stage_rootfs() {
 		echo 'ttyS5::respawn:/sbin/getty -L 1500000 ttyS5 vt100' >> "$R/etc/inittab"
 
 	# The frontend on tty1 instead of the login prompt (see rootfs/frontend):
-	# Home (aarkos-home, installed with the Rust programs below), then the
-	# game in RetroArch (run-core) or RetroArch's menu, then Home
-	# again. Home lists the systems of rootfs/systems.list that have games.
+	# the home screen (Pegasus, build_pegasus below), then the game in
+	# RetroArch (run-core) or RetroArch's menu, then the home screen again.
+	# Its games: the systems of rootfs/systems.list (make-metadata).
 	sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/libexec/r36s/frontend|' "$R/etc/inittab"
 	mkdir -p "$R/usr/libexec/r36s" "$R/usr/share/r36s" "$R/usr/share/libretro/autoconfig/udev"
 	install -m 0755 "$HERE/rootfs/frontend" "$HERE/rootfs/run-core" \
@@ -525,7 +614,7 @@ stage_rootfs() {
 	# The test of new performance tweaks (Settings > Tweaks), run by the
 	# frontend after the firmware booted them as a trial
 	install -m 0755 "$HERE/rootfs/tweak-test" "$R/usr/libexec/r36s/"
-	# Home (the launcher, run by the frontend) and the system menu daemon:
+	# The system menu daemon:
 	# FN menus over whatever is on screen (game paused), Settings, the power
 	# key (short press: sleep or the power menu; held: the power menu), the
 	# volume pop-up, dim / screen off / sleep timers. It keeps the settings
@@ -533,10 +622,9 @@ stage_rootfs() {
 	# programs are Rust (src/): the pocket kit (ui::pocket), its pixel font
 	# and icons built in; the menu sounds go through aplay (alsa-utils).
 	build_rust
-	install -m 0755 "$RUST_OUT/aarkos-home" "$R/usr/bin/aarkos-home"
 	install -m 0755 "$RUST_OUT/r36s-sysmenu" "$R/usr/bin/r36s-sysmenu"
 	# The display goes through r36s-sysmenu (DRM master): the frontend starts
-	# Home and RetroArch with a DRM lease (docs/contracts.md, C10/C11)
+	# the home screen and RetroArch with a DRM lease (docs/contracts.md, C10/C11)
 	install -m 0755 "$RUST_OUT/aarkos-lease-run" "$R/usr/bin/aarkos-lease-run"
 	install -m 0755 "$HERE/rootfs/r36s-settings" "$R/usr/bin/r36s-settings"
 	install -m 0755 "$HERE/rootfs/r36s-settings.initd" "$R/etc/init.d/r36s-settings"
@@ -561,6 +649,8 @@ stage_rootfs() {
 	build_retroarch
 	build_parallel_n64
 	if [ "$MUPEN" = 1 ]; then build_mupen64plus_next; fi
+	build_pegasus
+	install_pegasus
 	# Compressed swap in RAM (only 1 GB of RAM)
 	install -m 0755 "$HERE/rootfs/r36s-zram.initd" "$R/etc/init.d/r36s-zram"
 	install -m 0644 "$HERE/rootfs/r36s-zram.confd" "$R/etc/conf.d/r36s-zram"

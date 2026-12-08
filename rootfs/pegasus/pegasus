@@ -1,0 +1,83 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Christian Braghette
+# /usr/libexec/r36s/pegasus: Pegasus Frontend as the home screen
+# (rootfs/pegasus/README.md). Run by the frontend
+# through aarkos-lease-run (C11): Qt opens
+# the display card itself and the lease shim hands it the lease.
+#
+# Same contract as Home (C2): a game writes the launch line and stops
+# Pegasus (pegasus-launch); the system menu stops it with SIGTERM when it
+# hands the screen on (C9).
+#
+# Logged to BOOT:/logs/boot.log: the start, and how long until the theme
+# was on screen, with Pegasus's memory then (the theme writes
+# /run/r36s/pegasus.ready when its first screen is drawn).
+LOG=/usr/libexec/r36s/log
+SHARE=/usr/share/aarkos/pegasus
+CONF=$HOME/.config/pegasus-frontend
+RUN=/run/r36s
+READY=$RUN/pegasus.ready
+
+# Pegasus's configuration: ours at every start (alpha: nothing kept)
+mkdir -p "$CONF"
+cp "$SHARE/settings.txt" "$SHARE/sdl_controllers.txt" "$CONF/"
+echo "$SHARE/games" > "$CONF/game_dirs.txt"
+
+# The card of the display: the one with a connected connector (the GPU,
+# panfrost, is a card too)
+card=
+for s in /sys/class/drm/card[0-9]*-*/status; do
+	[ "$(cat "$s" 2>/dev/null)" = connected ] || continue
+	c=${s#/sys/class/drm/}
+	card=/dev/dri/${c%%-*}
+	break
+done
+[ -n "$card" ] || card=/dev/dri/card0
+cat > $RUN/pegasus-kms.json <<-EOF
+{ "device": "$card", "hwcursor": false, "pbuffers": true }
+EOF
+
+# Qt on KMS (eglfs_kms) through the lease; no Qt input (the gamepad is
+# SDL's, the keys of the system menu are its own); the scene graph
+# draws only when something changed (basic loop, no render thread);
+# the theme may read and write the few local files it uses (settings,
+# recents, the system menu's commands, the ready mark)
+export QT_QPA_PLATFORM=eglfs
+export QT_QPA_EGLFS_INTEGRATION=eglfs_kms
+export QT_QPA_EGLFS_KMS_CONFIG=$RUN/pegasus-kms.json
+export QT_QPA_EGLFS_HIDECURSOR=1
+export QT_QPA_EGLFS_DISABLE_INPUT=1
+export QT_QPA_EGLFS_PHYSICAL_WIDTH=71 QT_QPA_EGLFS_PHYSICAL_HEIGHT=53
+export QSG_RENDER_LOOP=basic
+export QML_XHR_ALLOW_FILE_READ=1 QML_XHR_ALLOW_FILE_WRITE=1
+export XDG_RUNTIME_DIR=$RUN/xdg
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+
+uptime_cs() { awk '{ printf "%d", $1 * 100 }' /proc/uptime; }
+
+rm -f $READY
+start=$(uptime_cs)
+$LOG pegasus "start ($card)"
+pegasus-fe &
+pid=$!
+# how long until the theme is on screen (60 s at most)
+(
+	n=0
+	while [ ! -e $READY ] && [ $n -lt 600 ] && kill -0 $pid 2>/dev/null; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	if [ -e $READY ]; then
+		t=$(($(uptime_cs) - start))
+		rss=$(awk '/^VmRSS:/ { printf "%d MB", $2 / 1024 }' /proc/$pid/status 2>/dev/null)
+		$LOG pegasus "theme on screen after $((t / 100)).$(printf %02d $((t % 100))) s, ${rss:-? MB} resident"
+	fi
+) &
+# the frontend's SIGTERM (power off) goes on to Pegasus
+trap 'kill $pid 2>/dev/null' TERM INT
+wait $pid
+rc=$?
+# wait again if a trapped signal interrupted the first wait
+kill -0 $pid 2>/dev/null && { wait $pid; rc=$?; }
+exit $rc

@@ -124,10 +124,11 @@ fn send_fd(s: &UnixStream, b: u8, fd: RawFd) -> io::Result<()> {
 }
 
 /// The screen between leases: the boot splash (at boot until Home, while a
-/// game starts, when going down), NIGHT if it can't be read
-fn idle_frame(w: i32, h: i32) -> Canvas {
+/// game starts, when going down), NIGHT if it can't be read; with a
+/// message under the emblem when going down
+fn idle_frame(w: i32, h: i32, msg: Option<&str>) -> Canvas {
     let mut c = Canvas::new(w, h);
-    match crate::splash() {
+    match crate::splash(msg) {
         Some(img) => c.blit_scaled(&img, 0, 0, w, h),
         None => c.clear(NIGHT),
     }
@@ -167,7 +168,7 @@ impl Leases {
             hud: None,
             idle: Canvas::new(0, 0),
         };
-        l.idle = idle_frame(l.master.w, l.master.h);
+        l.idle = idle_frame(l.master.w, l.master.h, None);
         l.show_idle();
         Ok(l)
     }
@@ -382,6 +383,14 @@ impl Display {
                 log::log(STAGE, &format!("display: cannot cover the screen: {e}"));
                 false
             }
+        }
+    }
+
+    /// The message of the splash that cover() and splash() show from now
+    /// on (lease mode; borrow mode draws its own)
+    pub fn message(&mut self, msg: Option<&str>) {
+        if let Some(l) = &mut self.leases {
+            l.idle = idle_frame(l.master.w, l.master.h, msg);
         }
     }
 

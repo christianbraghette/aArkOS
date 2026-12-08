@@ -1,0 +1,14 @@
+[package]
+name = "pegasus-art"
+description = "Pictures, font glyphs and sounds of the pocket look for the aArkOS Pegasus theme (a build tool, runs on the build machine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aarkos-pegasus-art"
+path = "src/main.rs"
+
+[dependencies]
+ui = { path = "../ui" }
+png.workspace = true

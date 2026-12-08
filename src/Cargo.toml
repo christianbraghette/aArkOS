@@ -4,15 +4,16 @@
 #
 #   ui       shared library: drawing, the pocket UI kit, input, KMS, status
 #   sysmenu  the system menu (FN), r36s-sysmenu
-#   home     the home screen (launcher), aarkos-home
 #   leaserun runs a command with a DRM lease from r36s-sysmenu, aarkos-lease-run
 #   plugins  the plugin host (WebAssembly modules in the UI's slots, wasmi)
+#   pegasus-art  the pocket look's pictures, font and sounds for the Pegasus
+#            theme (the home screen): a build tool, run on the build machine
 #
 # plugin-sdk (crate aarkos-plugin) is for the plugins themselves, built for
 # wasm32 (plugins/README.md): not a member.
 [workspace]
 resolver = "2"
-members = ["ui", "sysmenu", "home", "leaserun", "plugins"]
+members = ["ui", "sysmenu", "leaserun", "plugins", "pegasus-art"]
 exclude = ["plugin-sdk"]
 
 [workspace.package]

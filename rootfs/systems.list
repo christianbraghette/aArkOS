@@ -2,7 +2,8 @@
 # aArkOS systems: ROM folder (/roms/<folder> on EASYROMS) | system name
 # libretro database name (thumbnails: thumbnails/<database>/Named_Boxarts/) |
 # file extensions | RetroArch core (/usr/lib/libretro/<core>_libretro.so).
-# Read by aarkos-home (its lists; the name after the first " - " is shown)
+# Read by rootfs/pegasus/make-metadata (Pegasus's collections) and by
+# r36s-sysmenu (the game menu's title; the name after the first " - " is shown)
 # and roms.start (creates the folders).
 amstradcpc|Amstrad - CPC|Amstrad - CPC|cpc dsk zip 7z|crocods
 gx4000|Amstrad - GX4000|Amstrad - GX4000|cpr dsk zip|cap32

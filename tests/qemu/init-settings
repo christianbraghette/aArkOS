@@ -3,8 +3,8 @@
 # QEMU scenario: Settings (docs/mockups/pocket 03-04; settings_ui.rs),
 # opened with "settings" on the daemon's FIFO (C7;
 # init-quick-menu also opens it from the system menu).
-# On tty1: /drmapp copied to /usr/bin/aarkos-home: the picture, and a Home
-# stand-in that logs SIGUSR1 / SIGUSR2 to /tmp/home-signals (C8, C9; see
+# On tty1: /drmapp copied to /usr/bin/pegasus-fe: the picture, and a
+# Pegasus stand-in that logs SIGTERM to /tmp/home-signals (C9; see
 # drmapp.c). No settings file at the start (defaults).
 #
 # Checks (each value is read back from /var/lib/r36s/settings):
@@ -18,12 +18,11 @@
 #     it with the clock unchanged (no value saved)
 #   emulation, about: open and close
 #   network: Wi-Fi LEFT -> 0 (no adapter in QEMU: the status says so)
-#   c8: after Settings closes, Home got exactly one SIGUSR1 (menu sounds
-#     changed); opening and closing Settings without that change sends none
+#   again: Settings opened a second time, Volume LEFT -> 60
 #   reset: Emulation > Reset RetroArch settings, A, A (confirm) -> the
 #     user's retroarch.cfg is /usr/share/r36s/retroarch.cfg again
 #   c9: Emulation > RetroArch settings with no game -> /run/r36s/launch is
-#     "retroarch", Home got SIGUSR2 (and exited 0), tty1 runs again
+#     "retroarch", Pegasus got SIGTERM (and exited 0), tty1 runs again
 # Frames: settings-settings, -display, -display-changed, -sound, -system,
 #   -date, -emulation, -about, -network,
 #   -network-off, -reset.
@@ -40,7 +39,7 @@
 #     performance overlay off,compact,full); switches (dim, menu sounds):
 #     LEFT off, RIGHT on;
 #   - Reset RetroArch settings asks first: A on the row, A confirms;
-#   - the daemon finds Home by its process name "aarkos-home".
+#   - the daemon finds Pegasus by its process name "pegasus-fe".
 . /test/lib.sh
 GO_DISPLAY="$RIGHT"         # from Network, on the first level (tiles, 4 a row)
 GO_SOUND="$RIGHT"           # from Display
@@ -53,14 +52,12 @@ CONFIRM_RESET="$A"
 CFG=/root/.config/retroarch/retroarch.cfg
 
 setup
-cp /drmapp /usr/bin/aarkos-home
-ln -sf /usr/bin/aarkos-home /usr/libexec/r36s/aarkos-home
-/usr/bin/aarkos-home > /tmp/drmapp.log 2>&1 &
+cp /drmapp /usr/bin/pegasus-fe
+/usr/bin/pegasus-fe > /tmp/drmapp.log 2>&1 &
 HOME_PID=$! APP=$!
 sleep 2
 check "home stand-in on tty1" 'alive $HOME_PID && [ "$(ptty $HOME_PID)" = 1025 ]'
 start_sysmenu
-usr1() { _c=$(grep -c usr1 /tmp/home-signals 2>/dev/null); echo "${_c:-0}"; }
 
 # open_settings <label>: Settings over tty1 via the FIFO; 1 when it did not open
 open_settings() {
@@ -123,16 +120,13 @@ check_setting "system" sleep_after 15
 check_setting "system" power_key menu
 check_setting "system" perf_overlay compact
 check_setting "network" wifi 0
-wait_for '[ "$(usr1)" -ge 1 ]' 3
-check "c8: one SIGUSR1 to Home after the menu sounds change ($(usr1))" '[ "$(usr1)" = 1 ]'
 
-# --- no menu sounds change: no SIGUSR1
-if open_settings "c8 again"; then
+# --- Settings again: a value changed from where it was left
+if open_settings "again"; then
 	keys $GO_DISPLAY $GO_SOUND $A; sleep 1
 	keys $LEFT; sleep 0.5                       # Volume 65 -> 60
 	close_menus $APP
 	sleep 1.5
-	check "c8: no SIGUSR1 without a menu sounds change ($(usr1))" '[ "$(usr1)" = 1 ]'
 	check_setting "sound" volume 60
 fi
 close_menus $APP
@@ -158,13 +152,13 @@ if open_settings "c9"; then
 	sleep 1
 	check "c9: launch file is \"retroarch\" ($(cat /run/r36s/launch 2>/dev/null || echo none))" \
 		'[ "$(cat /run/r36s/launch 2>/dev/null)" = retroarch ]'
-	check "c9: Home got SIGUSR2" 'grep -q usr2 /tmp/home-signals'
+	check "c9: Pegasus got SIGTERM" 'grep -q term /tmp/home-signals'
 	if alive $HOME_PID; then
-		echo "FAIL c9: Home exited"
+		echo "FAIL c9: Pegasus exited"
 	else
 		wait $HOME_PID
 		rc=$?
-		check "c9: Home exited 0" '[ $rc = 0 ]'
+		check "c9: Pegasus exited 0" '[ $rc = 0 ]'
 	fi
 	check "c9: the daemon is still running" 'alive $SYSMENU'
 fi

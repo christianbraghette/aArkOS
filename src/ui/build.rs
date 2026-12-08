@@ -6,10 +6,15 @@
 //!   lines just above a colour become its documentation;
 //! - the pixel font and the icons (src/ui/art/font.txt, icons.txt) become
 //!   the tables of `ui::pocket::art`, so the binaries carry them and the
-//!   mockups (tools/make-ui-mockups.py) draw from the very same files.
+//!   mockups (tools/make-ui-mockups.py) draw from the very same files;
+//! - the pixel font also becomes three TrueType fonts (build/ttf.rs), for
+//!   egui (`ui::gui`) and the Pegasus theme: `art::TTF_REGULAR`, ...
 
 use std::collections::HashMap;
 use std::fmt::Write;
+
+#[path = "build/ttf.rs"]
+mod ttf;
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
@@ -57,6 +62,49 @@ fn theme(path: &str, out_dir: &str) -> HashMap<String, u32> {
 }
 
 /// font.txt and icons.txt -> pocket_art.rs (format: see the files)
+type Face = (String, u32, u32, Vec<(char, usize, Vec<u16>)>);
+
+/// The faces as TrueType fonts, as art::text draws them: Bold is the hand
+/// drawn bold letters, the others Regular with every pixel doubled to the
+/// right (one pixel wider); Small has capitals only, so its lower case are
+/// the capitals
+fn pixel_fonts(faces: &[Face], out_dir: &str) {
+    let face = |n: &str| faces.iter().find(|f| f.0 == n).unwrap_or_else(|| panic!("font.txt: no face {n}"));
+    let glyph = |ch: char, w: usize, bits: &[u16], doubled: bool| ttf::Glyph {
+        ch,
+        advance: w as i32 + 1 + doubled as i32,
+        rows: bits.iter().map(|&b| if doubled { b as u32 | (b as u32) << 1 } else { b as u32 }).collect(),
+    };
+    let regular = face("regular");
+    let bold = face("bold");
+    let small = face("small");
+    let reg: Vec<ttf::Glyph> = regular.3.iter().map(|(c, w, b)| glyph(*c, *w, b, false)).collect();
+    let mut bld: Vec<ttf::Glyph> = bold.3.iter().map(|(c, w, b)| glyph(*c, *w, b, false)).collect();
+    for (c, w, b) in &regular.3 {
+        if !bold.3.iter().any(|g| g.0 == *c) {
+            bld.push(glyph(*c, *w, b, true));
+        }
+    }
+    let mut sml: Vec<ttf::Glyph> = small.3.iter().map(|(c, w, b)| glyph(*c, *w, b, false)).collect();
+    for lower in 'a'..='z' {
+        let up = lower.to_ascii_uppercase();
+        if let Some((_, w, b)) = small.3.iter().find(|g| g.0 == up) {
+            if !small.3.iter().any(|g| g.0 == lower) {
+                sml.push(glyph(lower, *w, b, false));
+            }
+        }
+    }
+    let (rr, rb) = (regular.1 as i32, regular.2 as i32);
+    for (file, family, is_bold, rows, base, glyphs) in [
+        ("regular", "aArkOS Pixel", false, rr, rb, &reg),
+        ("bold", "aArkOS Pixel Bold", true, rr, rb, &bld),
+        ("small", "aArkOS Pixel Small", false, small.1 as i32, small.2 as i32, &sml),
+    ] {
+        let data = ttf::font(family, is_bold, rows, base, glyphs);
+        std::fs::write(format!("{out_dir}/aarkos-pixel-{file}.ttf"), data).unwrap();
+    }
+}
+
 fn art(dir: &str, theme: &HashMap<String, u32>, out_dir: &str) {
     let mut out = String::new();
 
@@ -64,7 +112,7 @@ fn art(dir: &str, theme: &HashMap<String, u32>, out_dir: &str) {
     println!("cargo:rerun-if-changed={path}");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     // face name -> (rows, baseline, glyphs (char, width, row bits))
-    let mut faces: Vec<(String, u32, u32, Vec<(char, usize, Vec<u16>)>)> = Vec::new();
+    let mut faces: Vec<Face> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if line.is_empty() || line == "#" || line.starts_with("# ") {
             continue;
@@ -95,6 +143,7 @@ fn art(dir: &str, theme: &HashMap<String, u32>, out_dir: &str) {
             .collect();
         face.3.push((ch, w, bits));
     }
+    pixel_fonts(&faces, out_dir);
     for (name, rows, base, glyphs) in &faces {
         let up = name.to_uppercase();
         writeln!(out, "pub const {up}_ROWS: i32 = {rows};\npub const {up}_BASELINE: i32 = {base};").unwrap();

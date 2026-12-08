@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * test: DRM master on tty1 animating a bar (a program that is not a game).
- * Run under a name containing "aarkos-home" (a scenario copies it to
- * /usr/bin/aarkos-home) it is also a Home stand-in for contracts C8/C9 in
- * docs/contracts.md: it appends "<ms> usr1" / "<ms> usr2" to
- * /tmp/home-signals (ms: CLOCK_BOOTTIME); SIGUSR1 (settings changed) is only
- * logged, SIGUSR2 (launch line written) logs and exits 0, as Home does.
+ * Run under a name containing "pegasus-fe" (a scenario copies it to
+ * /usr/bin/pegasus-fe) it is also a stand-in for Pegasus, the home
+ * screen, for contract C9 in docs/contracts.md: on SIGTERM (the launch
+ * line was written) it appends "<ms> term" to /tmp/home-signals (ms:
+ * CLOCK_BOOTTIME) and exits 0.
  *
  * Lease mode (docs/contracts.md, C11): with AARKOS_DRM_LEASE_FD=<n> it
  * uses the inherited fd n (a DRM lease) instead of opening /dev/dri/card0,
@@ -29,12 +29,12 @@
 #include <drm/drm_mode.h>
 #include <drm/drm_fourcc.h>
 
-static volatile sig_atomic_t got_usr1, got_usr2;
+static volatile sig_atomic_t got_term;
 
 static void on_signal(int s)
 {
-	if (s == SIGUSR1) got_usr1++;
-	else got_usr2 = 1;
+	(void)s;
+	got_term = 1;
 }
 
 static void note(const char *what)
@@ -48,12 +48,11 @@ static void note(const char *what)
 	}
 }
 
-/* Home stand-in: log the signals that arrived (called once per frame) */
+/* Pegasus stand-in: SIGTERM logged, then exit 0 (called once per frame) */
 static void signals(void)
 {
-	for (; got_usr1 > 0; got_usr1--) note("usr1");
-	if (got_usr2) {
-		note("usr2");
+	if (got_term) {
+		note("term");
 		exit(0);
 	}
 }
@@ -61,11 +60,10 @@ static void signals(void)
 int main(int argc, char **argv)
 {
 	uint32_t conns[8], crtcs[8], fbid[2]; uint32_t *px[2];
-	int home = argc > 0 && strstr(argv[0], "aarkos-home");
+	int home = argc > 0 && strstr(argv[0], "pegasus-fe");
 	if (home) {
 		struct sigaction sa = { .sa_handler = on_signal };
-		sigaction(SIGUSR1, &sa, NULL);
-		sigaction(SIGUSR2, &sa, NULL);
+		sigaction(SIGTERM, &sa, NULL);
 	}
 	struct drm_mode_card_res res = {0}; struct drm_mode_get_connector c = {0};
 	/* GETCONNECTOR copies the modes only when they all fit (vkms has many) */

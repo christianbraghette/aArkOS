@@ -7,13 +7,10 @@
 #   tty1::respawn:/usr/libexec/r36s/frontend
 # (session leader, tty1 its controlling terminal), the real run-core and
 # rootfs/retroarch.cfg, fakera as RetroArch, r36s-sysmenu.
-# SKIP while the frontend does not start aarkos-home.
 #
-# Home is /usr/bin/aarkos-home (also linked from /usr/libexec/r36s/): here a
-# wrapper that runs either /test/home-stub (C2 on orders from this script:
-# the loop is tested without the real Home) or, in the last part, the real
-# aarkos-home (moved to /usr/lib/aarkos-test/aarkos-home; that part is
-# SKIPped when it is not built).
+# Home is /usr/libexec/r36s/pegasus (what the frontend starts): here
+# /test/home-stub, which does C2 on orders from this script (Pegasus is Qt
+# on the GPU: not in this small guest).
 #
 # Checks (stub Home):
 #   start: the frontend starts Home
@@ -29,23 +26,16 @@
 #   program: "program<TAB>/roms/plugins/demo/bin/prog<TAB>one<TAB>two words"
 #     -> run in its folder with those two arguments, then Home again; a
 #     program outside /roms/plugins/<name>/, or a link out of it, is not run
-# Checks (real Home): started by the frontend; A, A (Recents, first entry)
-#   starts the most recent game; Quit game -> the real Home again.
-# Frames: frontend-advanced, frontend-home, frontend-game-menu,
-#   frontend-home-again.
+# Frames: frontend-advanced, frontend-game-menu.
 #
 # ASSUMPTIONS (adjust when merging):
-#   - the frontend runs /usr/bin/aarkos-home or /usr/libexec/r36s/aarkos-home
-#     (any path whose text contains "aarkos-home");
 #   - Quit game in the game menu: DOWN from Resume, A, A (as in
-#     init-game-menu);
-#   - the real Home shows Recents as its first entry when recents exist.
+#     init-game-menu).
 GO_QUIT="545"
 DO_QUIT="305 305"
 
 . /test/lib.sh
 TAB=$(printf '\t')
-REAL=/usr/lib/aarkos-test/aarkos-home
 RECENTS=/root/.config/aarkos/recents
 ROM1="/roms/gba/Alpha Quest.gba"
 ROM2="/roms/nes/Gamma Land.nes"
@@ -54,18 +44,7 @@ ROM3="/roms/nes/Delta Force.nes"
 # --- PID 1: prepare, then become busybox init
 if [ "$1" != body ]; then
 	setup
-	grep -q aarkos-home /usr/libexec/r36s/frontend ||
-		skip "the frontend does not start aarkos-home yet: frontend checks skipped"
-	mkdir -p /usr/lib/aarkos-test
-	[ -x /usr/bin/aarkos-home ] && mv /usr/bin/aarkos-home $REAL
-	cat > /usr/bin/aarkos-home <<-'EOF'
-	#!/bin/sh
-	# test wrapper (init-frontend): the stub or the real Home
-	[ "$(cat /tmp/home-mode 2>/dev/null)" = real ] && exec /usr/lib/aarkos-test/aarkos-home "$@"
-	exec /test/home-stub "$@"
-	EOF
-	chmod 755 /usr/bin/aarkos-home
-	ln -sf /usr/bin/aarkos-home /usr/libexec/r36s/aarkos-home
+	install -m 755 /test/home-stub /usr/libexec/r36s/pegasus
 	cat > /etc/inittab <<-'EOF'
 	::once:/init body
 	tty1::respawn:/usr/libexec/r36s/frontend
@@ -167,33 +146,6 @@ home_runs 9
 order "program$TAB/roms/plugins/demo/bin/link"
 check "program: one outside the plugins' folders is not run" \
 	'home_runs 10 && [ ! -e /tmp/ran-outside ]'
-
-# --- the real Home
-if [ -x $REAL ]; then
-	TOP=$(head -n 1 $RECENTS)
-	drm_users "before the real Home"
-	echo real > /tmp/home-mode
-	order crash
-	wait_for 'pid_of aarkos-home $REAL > /dev/null' 15
-	check "real Home: started by the frontend" 'pid_of aarkos-home $REAL > /dev/null'
-	sleep 2
-	grab home
-	keys $A; sleep 1; keys $A
-	wait_for 'ra > /dev/null' 10
-	check "real Home: Recents starts the most recent game" \
-		'last_start | grep -qF -- "-L /usr/lib/libretro/$(echo "$TOP" | cut -f1)_libretro.so $(echo "$TOP" | cut -f2-)"'
-	play
-	keys $FN; sleep 1.5
-	keys $GO_QUIT $DO_QUIT
-	check "real Home: Quit game exits retroarch" "wait_for '! ra > /dev/null' 10"
-	ra > /dev/null && quit_direct
-	wait_for 'pid_of aarkos-home $REAL > /dev/null' 15
-	check "real Home: back after Quit game" 'pid_of aarkos-home $REAL > /dev/null'
-	sleep 2
-	grab home-again
-else
-	echo "SKIP real Home part: aarkos-home not built yet"
-fi
 
 dump /tmp/home-runs $RECENTS /tmp/ra-cmds /tmp/ra-events /boot/logs/boot.log /boot/logs/retroarch.log
 finish

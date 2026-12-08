@@ -10,6 +10,6 @@ name = "r36s-sysmenu"
 path = "src/main.rs"
 
 [dependencies]
-ui = { path = "../ui" }
+ui = { path = "../ui", features = ["gui"] }
 libc.workspace = true
 plugins = { path = "../plugins" }

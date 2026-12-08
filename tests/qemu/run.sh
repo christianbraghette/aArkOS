@@ -32,14 +32,13 @@
 #   init-power       power key: short press suspends (stub), long press /
 #                    "Power" / C7 "power" open the power menu, Cancel,
 #                    Sleep, power_key=menu
-#   init-settings    every Settings page, each value saved, C8 (SIGUSR1 on
-#                    menu sounds change), Reset RetroArch settings, C9
+#   init-settings    every Settings page, each value saved, Reset
+#                    RetroArch settings, C9 (SIGTERM to Pegasus)
 #   init-tweaks      Settings > Tweaks writes config.txt and restarts; the
 #                    tweaks test screen, a trial that passes (kept) and one
 #                    that fails (good values back, restart)
 #   init-idle        dim, screen off, swallowed waking press, sleep (short
 #                    timeouts with AARKOS_IDLE_SCALE=1)
-#   init-home        aarkos-home alone: lists, navigation, /run/r36s/launch
 #   init-frontend    rootfs/frontend under busybox init on tty1: Home ->
 #                    game -> system menu -> Home, recents, Advanced, Tools
 #                    (bochs and vkms)
@@ -53,17 +52,15 @@
 #                    untouched), timing without "read", B hides the plane
 #   init-lease-osd   VOL+ pop-up on the cursor plane, the app NOT paused
 #                    and still flipping, plane hidden afterwards
-#   init-lease-home  frontend -> aarkos-lease-run -> the real Home on a
+#   init-lease-home  frontend -> aarkos-lease-run -> a Pegasus stand-in on a
 #                    lease, then run-core -> aarkos-lease-run -> RetroArch
 #                    (fakera through the shim), game menu on the overlay
 #
 # The guest is a small initramfs:
 #   busybox, ld-musl, the DRM/input modules     from the last build.sh
 #                                               (/root/r36s-build, read only)
-#   /usr/bin/r36s-sysmenu, /usr/bin/aarkos-home  the Rust workspace (src/),
+#   /usr/bin/r36s-sysmenu, aarkos-lease-run    the Rust workspace (src/),
 #                                               cargo run from src/
-#       (aarkos-home is left out while it is the skeleton: the Home parts
-#       print "SKIP"; /usr/libexec/r36s/aarkos-home links to it)
 #   /usr/libexec/r36s/{frontend,run-core,log,make-playlists}, systems.list,
 #   retroarch.cfg                               from rootfs/, at the paths
 #                                               build.sh installs them to
@@ -80,7 +77,7 @@
 #                         master, stdin commands, state files; logs to
 #                         /tmp/ra-cmds and /tmp/ra-events)
 #     /drmapp             DRM master on tty1 animating a bar; copied to
-#                         /usr/bin/aarkos-home it records SIGUSR1/2 (C8/C9)
+#                         /usr/bin/pegasus-fe it records SIGTERM (C9)
 #     /fakepad            "R36S Gamepad" + "adc-keys" + "rk805 pwrkey"
 #                         uinput devices, keys from the FIFO /tmp/pad
 #     /fbgrab             the scanout buffer as PPM, or a pixel count
@@ -123,7 +120,6 @@
 #   QEMU_TIMEOUT     seconds per boot (default 300)
 #   AARKOS_SRC       cargo workspace to build (default src/ of this repo)
 #   AARKOS_ROOTFS    rootfs/ folder to take the scripts from (default: this repo's)
-#   AARKOS_HOME_BIN  a prebuilt aarch64 aarkos-home to use instead of src/'s
 #
 # Needs: a previous build.sh, qemu-system-aarch64, gcc-aarch64-linux-gnu,
 # Rust with the aarch64-unknown-linux-musl target, python3-pil; for vkms
@@ -221,8 +217,6 @@ else
 	${CROSS}gcc -static -O2 -Wall -o "$IR/usr/bin/retroarch" "$T/fakera.c"
 fi
 
-# Rust: r36s-sysmenu is required, aarkos-home optional (Agent A's work in
-# progress must not stop the other scenarios)
 # shellcheck disable=SC1091
 [ -f /root/.cargo/env ] && . /root/.cargo/env
 cargo_build() { # from src/: cargo reads src/.cargo/config.toml (cross linker) by directory
@@ -231,28 +225,15 @@ cargo_build() { # from src/: cargo reads src/.cargo/config.toml (cross linker) b
 }
 cargo_build sysmenu || die "r36s-sysmenu does not build"
 install -m 755 "$RUST_OUT/r36s-sysmenu" "$IR/usr/bin/r36s-sysmenu"
-HOME_NOTE=""
-if [ -n "${AARKOS_HOME_BIN:-}" ]; then
-	install -m 755 "$AARKOS_HOME_BIN" "$IR/usr/bin/aarkos-home"
-	HOME_NOTE="aarkos-home: $AARKOS_HOME_BIN"
-elif ! cargo_build home; then
-	HOME_NOTE="aarkos-home does not build: left out"
-elif grep -aq "not written yet" "$RUST_OUT/aarkos-home"; then
-	HOME_NOTE="aarkos-home is still the skeleton: left out"
-else
-	install -m 755 "$RUST_OUT/aarkos-home" "$IR/usr/bin/aarkos-home"
-	HOME_NOTE="aarkos-home: built from $SRC"
-fi
-[ -e "$IR/usr/bin/aarkos-home" ] && ln -s /usr/bin/aarkos-home "$IR/usr/libexec/r36s/aarkos-home"
 # aarkos-lease-run (C11, agent G): optional, the scenarios that need it say so
 if (cd "$SRC" && CARGO_TARGET_DIR="$TARGET" cargo build --quiet --release \
 	--target aarch64-unknown-linux-musl --bin aarkos-lease-run) 2>/dev/null; then
 	install -m 755 "$RUST_OUT/aarkos-lease-run" "$IR/usr/bin/aarkos-lease-run"
-	HOME_NOTE="$HOME_NOTE; aarkos-lease-run built"
+	NOTE="aarkos-lease-run built"
 else
-	HOME_NOTE="$HOME_NOTE; no aarkos-lease-run (does not build)"
+	NOTE="no aarkos-lease-run (does not build)"
 fi
-echo "run.sh: $HOME_NOTE"
+echo "run.sh: $NOTE"
 
 install -m 755 "$T/r36s-settings-stub" "$IR/usr/bin/r36s-settings"
 
@@ -343,7 +324,7 @@ VERBOSE=0
 for s in "${SCENARIOS[@]}"; do run_one "$s"; done
 
 echo
-echo "Summary, QEMU_DISPLAY=$DISPLAY_KIND ($HOME_NOTE)"
+echo "Summary, QEMU_DISPLAY=$DISPLAY_KIND ($NOTE)"
 rc=0
 for s in "${SCENARIOS[@]}"; do
 	printf '  %-4s  %-16s %s\n' "${RESULT[$s]}" "$s" "${NOTE[$s]}"

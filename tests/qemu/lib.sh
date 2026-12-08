@@ -223,16 +223,6 @@ sysmenu_cmd() {
 	timeout 3 sh -c "echo '$1' > $SYSCMD" || { echo "INFO nobody reads $SYSCMD"; return 1; }
 }
 
-# start_home: the real aarkos-home on tty1 as the frontend starts it
-# (session leader, tty1 its controlling terminal); sets HOME_PID
-start_home() {
-	export AARKOS_ROMS=/roms AARKOS_SYSTEMS=/usr/share/r36s/systems.list AARKOS_TOOLS=/usr/share/r36s/tools
-	export AARKOS_HOME_DIR=/root/.config/aarkos AARKOS_RUN=/run/r36s
-	setsid -c /usr/bin/aarkos-home < /dev/tty1 > /tmp/home.log 2>&1 &
-	HOME_PID=$!
-	sleep 3
-}
-
 # --- Phase 3 helpers: lease mode (C10-C12 in docs/contracts.md, QEMU_DISPLAY=vkms)
 SOCK=/run/r36s/display.sock
 # night: the NIGHT colour (RRGGBB) of rootfs/theme/aarkos.theme

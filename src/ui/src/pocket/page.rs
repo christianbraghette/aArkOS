@@ -104,7 +104,7 @@ impl Item {
     }
 
     /// The value shown at the right of a row
-    fn value(&self) -> Value<'_> {
+    pub fn value(&self) -> Value<'_> {
         match &self.control {
             Control::Action => Value::None,
             Control::Open(v) => Value::Arrow(v.as_deref()),
@@ -295,12 +295,12 @@ pub enum Outcome {
 pub fn list_rows(info_h: i32) -> usize {
     ((list_well(info_h).3 - 10) / ROW_STEP) as usize
 }
-const ROW_STEP: i32 = 17;
-const GRID_TOP: i32 = 108;
-const GRID_ROWS: usize = 2;
+pub const ROW_STEP: i32 = 17;
+pub const GRID_TOP: i32 = 108;
+pub const GRID_ROWS: usize = 2;
 
 /// The box the rows of a list are in: x, y, w, h
-fn list_well(info_h: i32) -> (i32, i32, i32, i32) {
+pub fn list_well(info_h: i32) -> (i32, i32, i32, i32) {
     let y = 17 + info_h + 6;
     (8, y, W - 16, 217 - y)
 }
@@ -383,7 +383,7 @@ fn step(cur: &mut Cursor, n: usize, d: i32, wrap: bool) {
 }
 
 /// Keep the selection among the rows shown
-fn scroll(layout: &Layout, cur: &mut Cursor, n: usize) {
+pub fn scroll(layout: &Layout, cur: &mut Cursor, n: usize) {
     let (visible, unit) = match layout {
         Layout::List { info_h } => (list_rows(*info_h), 1),
         Layout::Grid { cols } => (GRID_ROWS, *cols),
@@ -817,7 +817,7 @@ fn page_info(c: &mut Canvas, i: &Info, h: i32) {
     }
 }
 
-fn carousel<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, action: &str) {
+pub fn carousel<A>(c: &mut Canvas, s: &mut dyn Screen<A>, cur: &Cursor, action: &str) {
     info_panel(c, s, cur, 84, true);
     let p = s.page();
     let n = p.items.len();

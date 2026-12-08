@@ -14,7 +14,7 @@
 #            advance + 1. That fills a one-column gap between two strokes,
 #            so the letters that have one and turn into blocks (M W V m w
 #            v r) are drawn here: outer strokes two columns wide, the gaps
-#            kept.
+#            kept; so is "…", whose dots would run into a line.
 #   small    capitals, digits and a few signs, 5 rows: labels and the
 #            letters in the button badges.
 #
@@ -132,6 +132,7 @@ m ......./......./######./##.#.##/##.#.##/##.#.##/##.#.##
 w ......./......./##...##/##...##/##.#.##/##.#.##/.##.##.
 v ......./......./##...##/##...##/.##.##./.##.##./..###..
 r ...../...../##.##/####./##.../##.../##...
+… ......../......../......../......../......../......../##.##.##
 
 face small 5 4
 space ../../../../..
