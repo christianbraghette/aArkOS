@@ -33,6 +33,7 @@ FFS=/dev/ffs-mtp
 RUN=/run/r36s
 UMTPRD_PID=$RUN/umtprd.pid
 CONSOLE_PID=$RUN/usb-console.pid
+FILES_PID=$RUN/usb-files.pid
 
 log() { /usr/libexec/r36s/log usb "$*"; }
 die() { echo "usb-gadget: $*" >&2; log "$*"; exit 1; }
@@ -83,6 +84,8 @@ stop_pid() {
 
 # Everything down, in reverse order
 teardown() {
+	# first: it would bind the gadget again
+	stop_pid $FILES_PID
 	[ -n "$(cat $G/UDC 2>/dev/null)" ] && echo "" > $G/UDC
 	stop_pid $CONSOLE_PID
 	# the login it started (only this getty: ttyS5 has its own)
@@ -175,6 +178,9 @@ setup() {
 	[ "$(core_hangs)" = "$hangs" ] ||
 		log "dwc2 core reset timed out: a computer will not see the console"
 
+	if [ -n "$files" ]; then
+		start-stop-daemon -S -b -m -p $FILES_PID -x /usr/libexec/r36s/usb-files -- $UMTPRD_PID
+	fi
 	if [ -n "$console" ]; then
 		start-stop-daemon -S -b -m -p $CONSOLE_PID -x /usr/libexec/r36s/usb-console
 	fi

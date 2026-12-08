@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# aArkOS: keeps the USB gadget bound while it has the files (MTP;
+# rootfs/usb-gadget starts and stops this). umtprd starts over by itself at
+# times (seen after a sleep with the cable in): closing FunctionFS unbinds
+# the whole gadget, the serial port too, and nothing in the kernel binds it
+# again. Looked at every 2 s; usb-files <umtprd's pid file>
+G=/sys/kernel/config/usb_gadget/aarkos
+FFS=/dev/ffs-mtp
+
+log() { /usr/libexec/r36s/log usb "$*"; }
+
+while sleep 2; do
+	u=
+	read -r u < $G/UDC
+	[ -z "$u" ] || continue
+	if ! kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; then
+		log "umtprd is gone: started again"
+		rm -f "$1"
+		start-stop-daemon -S -b -m -p "$1" -x "$(command -v umtprd)"
+		continue
+	fi
+	# its descriptors are in once the endpoints are there
+	[ -e $FFS/ep1 ] || continue
+	for c in /sys/class/udc/*; do
+		[ -e "$c" ] || continue
+		echo "${c##*/}" > $G/UDC && log "umtprd started over: gadget bound again"
+		break
+	done
+done 2>/dev/null

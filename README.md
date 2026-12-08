@@ -247,6 +247,12 @@ The clone board follows its ID pin (OTG adapter = host, computer = device);
 the original and Soysauce boards have no ID pin known, so the port is a
 device while the setting is on and a host otherwise.
 
+While a computer uses it, the console does not sleep (that would cut the
+computer off, mid-copy): sleep, from the power key, the power menu or the
+idle timer, turns the screen off and pauses the game, and the console
+sleeps once the cable comes out. A press before that turns the screen back
+on. With less than 20% of battery it sleeps all the same.
+
 Limitations:
 
 - **A computer does not charge the console.** Only the charging port
