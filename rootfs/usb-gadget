@@ -23,7 +23,8 @@
 # on the original and Soysauce dwc2 switches it with the role (vbus-supply).
 #
 # Kernel side: libcomposite, u_serial (Alpine), usb_f_fs and usb_f_acm
-# (kernel/modules/usb-gadget), dwc2 (kernel/modules/dwc2.patch).
+# (kernel/modules/usb-gadget), dwc2 (kernel/modules/dwc2.patch) and its PHY
+# (kernel/modules/phy-rockchip-inno-usb2.patch).
 # The setting is applied at boot by the r36s-usb service, and on each change
 # by r36s-sysmenu (ui::settings) or r36s-settings.
 
@@ -35,6 +36,9 @@ CONSOLE_PID=$RUN/usb-console.pid
 
 log() { /usr/libexec/r36s/log usb "$*"; }
 die() { echo "usb-gadget: $*" >&2; log "$*"; exit 1; }
+
+# dwc2 core resets that timed out since the start
+core_hangs() { dmesg | grep -c 'dwc2_core_reset: HANG'; }
 
 udc() { ls /sys/class/udc 2>/dev/null | head -n 1; }
 
@@ -163,7 +167,13 @@ setup() {
 	done
 	u=$(udc)
 	[ -n "$u" ] || die "no USB device controller (dwc2)"
+	hangs=$(core_hangs)
 	echo "$u" > $G/UDC || die "cannot bind the gadget to $u"
+	# What the PHY was doing, and a controller that did not start: kernel
+	# lines after the boot are not in the logs
+	log "$(dmesg | grep -o 'gadget bound, port was .*' | tail -n 1)"
+	[ "$(core_hangs)" = "$hangs" ] ||
+		log "dwc2 core reset timed out: a computer will not see the console"
 
 	if [ -n "$console" ]; then
 		start-stop-daemon -S -b -m -p $CONSOLE_PID -x /usr/libexec/r36s/usb-console

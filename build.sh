@@ -833,6 +833,10 @@ stage_modules() {
 	done
 	patch -d "$M/dwc2" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/dwc2.patch"
 	sed -i -E '/^(obj-\$\(CONFIG_USB_DWC2_PCI\)|dwc2_pci-y)/d' "$M/dwc2/Makefile"
+	# Its PHY, whose OTG port stays on while a gadget is bound (see the
+	# patch), replacing Alpine's below. Not in the firmware: no gadget there.
+	curl -fsSL "$B/drivers/phy/rockchip/phy-rockchip-inno-usb2.c?h=$TAG" -o "$M/phy-rockchip-inno-usb2.c"
+	patch -d "$M" -p1 --no-backup-if-mismatch -s < "$HERE/kernel/modules/phy-rockchip-inno-usb2.patch"
 	# The gadget functions Alpine leaves out: FunctionFS (MTP) and ACM (the
 	# console over USB), for rootfs/usb-gadget
 	cp -r "$HERE/kernel/modules/usb-gadget" "$M/"
@@ -856,7 +860,8 @@ stage_modules() {
 			/lib/modules/$KVER/kernel/drivers/rtc/rtc-rk808.ko* \
 			/lib/modules/$KVER/kernel/drivers/gpu/drm/rockchip/rockchipdrm.ko* \
 			/lib/modules/$KVER/kernel/drivers/mmc/core/mmc_core.ko* \
-			/lib/modules/$KVER/kernel/drivers/usb/dwc2/dwc2.ko*
+			/lib/modules/$KVER/kernel/drivers/usb/dwc2/dwc2.ko* \
+			/lib/modules/$KVER/kernel/drivers/phy/rockchip/phy-rockchip-inno-usb2.ko*
 		depmod -a $KVER
 		mkinitfs $KVER   # now with the panel driver for the splash
 	"

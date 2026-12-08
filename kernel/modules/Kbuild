@@ -19,4 +19,5 @@ obj-m += rtl8xxxu/		# CONFIG_RTL8XXXU (USB Wi-Fi), with ArchR's crash fixes (rtl
 obj-m += rockchipdrm/		# CONFIG_DRM_ROCKCHIP, rate switch on the vertical blank without a modeset (rockchip-vop-vfp.patch)
 obj-m += mmc_core/		# CONFIG_MMC, SD power off/shutdown fixes and shared I/O regulator slots (mmc_core.patch)
 obj-m += dwc2/			# CONFIG_USB_DWC2, the OTG port as host and as a device of a computer (dwc2.patch)
+obj-m += phy-rockchip-inno-usb2.o	# CONFIG_PHY_ROCKCHIP_INNO_USB2, the OTG port kept on while a gadget is bound (phy-rockchip-inno-usb2.patch)
 obj-m += usb-gadget/		# CONFIG_USB_CONFIGFS_F_FS + _ACM: MTP and the console over USB (rootfs/usb-gadget)
