@@ -1,9 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Create the ROM folders of every system on the EASYROMS partition (/roms),
-# plus "bios" for the BIOS files RetroArch cores look for and "thumbnails"
-# for the box art.
+# plus "bios" for the BIOS files RetroArch cores look for, "thumbnails"
+# for the box art and "updates" for the update zips (r36s-update).
 mountpoint -q /roms || exit 0
-mkdir -p /roms/bios /roms/thumbnails
+mkdir -p /roms/bios /roms/thumbnails /roms/updates
 grep -v '^#' /usr/share/r36s/systems.list | cut -d'|' -f1 |
 	while read -r d; do [ -n "$d" ] && mkdir -p "/roms/$d"; done

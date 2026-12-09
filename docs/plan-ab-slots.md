@@ -2,6 +2,8 @@
 
 Status (2026-12-05), branch `worktree-ab-slots`: step 1 done and checked on the device (build dabd81b3a670): trial passed, trial failed -> rollback to B at the 3rd start, rollback logged at Home; U-Boot times unchanged (main_loop 0.99 s, kernel 1.43 s). Steps 2-6 written (GPT + FWA/FWB, system slots, overlay per slot, update, menus and Settings); step 7, the device tests, open. Open question for step 2: whether the boot ROM / miniloader minds a GPT without "uboot"/"trust" partitions.
 
+Update (2026-12-09), branch `slot-squashfs`: a slot is now one partition holding one squashfs (SYSTEMA/SYSTEMB, 1 GB each) with everything: the firmware uImage (gzip), the device trees, the modules and the system. U-Boot reads them with `sqfsload` (measured: same time as the FIT, 0.34 s read + 0.30 s gunzip; see the measurements in the U-Boot notes). FWA/FWB, `fw.itb`, `fw-extract` and BOOT:/SYSTEMx are gone; the sections below are updated to it.
+
 ## Goal
 
 An update is written next to the running system, never over it, and the
@@ -9,12 +11,12 @@ device goes back to the old one by itself when the new one does not reach
 Home. A slot holds everything above the loader:
 
 ```
-slot A = FWA (FIRMWARE + dtbs, FIT)  +  BOOT:/SYSTEMA  +  ROOT:/overlay-A
-slot B = FWB (FIRMWARE + dtbs, FIT)  +  BOOT:/SYSTEMB  +  ROOT:/overlay-B
+slot A = partition SYSTEMA (squashfs)  +  ROOT:/overlay-A
+slot B = partition SYSTEMB (squashfs)  +  ROOT:/overlay-B
 ```
 
-`SYSTEMx` is one squashfs with the kernel, its initramfs, its modules and
-the rootfs: they can never mix. Only the loader (TPL + miniloader, U-Boot,
+`SYSTEMx` is one squashfs with the firmware, the device trees, the
+modules and the rootfs: they can never mix. Only the loader (TPL + miniloader, U-Boot,
 BL31) stays a single copy, written in place by the firmware as today.
 
 `apk` no longer touches the kernel on the device. It is pinned already
@@ -28,10 +30,10 @@ sector 0
 ├─ GPT (sectors 1-33)
 ├─ LOADER from sector 64 (as today)
 ├─ U-Boot environment, two copies (redundant), in the gap before p1
-├─ p1 FWA   32 MB  FIT image written raw, no file system; a type of our
-│                  own, "required": nothing mounts or opens it on a PC
-├─ p2 FWB   32 MB  same
-├─ p3 BOOT  2 GB   FAT, visible on a PC
+├─ p1 SYSTEMA  1 GB    squashfs written raw; a type of our own,
+│                       "required": a PC gives it no letter
+├─ p2 SYSTEMB  1 GB    same (empty until the first update)
+├─ p3 BOOT     128 MB  FAT, visible on a PC
 ├─ p4 ROOT  2 GB   ext4      (first boot)
 └─ p5 EASYROMS     exFAT     (first boot, rest of the card)
 ```
@@ -40,32 +42,33 @@ MBR -> GPT: five partitions. `sfdisk --label gpt` in `build.sh`;
 `first_boot` (`rootfs/init`) appends p4/p5 with `sfdisk --append` and
 moves the backup GPT to the end of the card (`--relocate gpt-bak-std`).
 To check on the device first: the RK3326 boot ROM still finds the loader
-at sector 64 with a GPT in front, and Windows gives FWA/FWB no letter.
+at sector 64 with a GPT in front, and Windows gives SYSTEMA/SYSTEMB no letter.
 
-### FWx (p1, p2)
+### SYSTEMx (p1, p2)
 
-A FIT image (`fw.itb`, `mkimage -f`), written raw: no file system, so
-nothing on a PC opens or changes it (squashfs was considered: 7-Zip opens
-it). Images, each with its SHA-256 (U-Boot checks it in `imxtract`):
+One squashfs (zstd), written raw. GPT type
+`E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47` (ours), attribute
+`RequiredPartition`. Besides the rootfs:
 
 ```
-FIRMWARE                       firmware uImage
-rk3326-r36s-<family>.dtb       board trees
-variants,<family>-<name>.dtbo  board variants
-overlays,<panel>.dtbo          panel overlays
-board-ids.txt                  board ID resistor ranges
+/firmware/FIRMWARE                          firmware uImage (gzip)
+/firmware/firmware.txt                      what it was built from
+/firmware/dtbs/rk3326-r36s-<family>.dtb     board trees
+/firmware/dtbs/variants/<family>-<name>.dtbo board variants
+/firmware/dtbs/overlays/<panel>.dtbo        panel overlays
+/firmware/dtbs/board-ids.txt                board ID resistor ranges
+/lib/modules/$KVER/                         the kernel's modules
 ```
 
-GPT type `E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47` (ours), attribute
-`RequiredPartition`. U-Boot reads the header, then the whole image
-(`totalsize`) into RAM at `ramdisk_addr_r`; the firmware unpacks it into
-`/fw` (`firmware/fw-extract`, libfdt; `,` in a name is a directory).
+U-Boot loads FIRMWARE and the trees with `sqfsload`; the firmware mounts
+its own slot on `/fw` (modules, panel and board search, `kexec` of itself)
+and the system's slot on `/media/root-ro`.
 
 ### BOOT (p3)
 
 ```
-SYSTEMA  SYSTEMA.txt     system A and the build.txt of its build
-SYSTEMB  SYSTEMB.txt     system B (missing until the first update)
+SYSTEMA.txt              build.txt of slot A's build: slot A bootable
+SYSTEMB.txt              same for B (missing until the first update)
 config.txt               user settings (as today), cmdline_extra= (new)
 mipi-panel.dtbo          the panel of this device (was dtbs/mipi-panel.dtbo)
 panel-ids.txt            learnt panel ids (was dtbs/overlays/panel-ids.txt)
@@ -149,12 +152,11 @@ the other one, logged.
 
 ## U-Boot (`bootloader/`)
 
-`CONFIG_BOOTCOMMAND`: the FIT of FWx read raw (`part start`, `mmc read`
-of the header, then of `totalsize`; `fwpart` 1 for A, 2 for B),
-`FIRMWARE` and the board `.dtb`/variant from it with `imxtract`
-(`CONFIG_CMD_XIMG`, SHA-256 checked), `config.txt` and `mipi-panel.dtbo`
-from `mmc ${d}:3`; `fdt apply` as today. The panel search's
-`overlays,<panel>.dtbo` (config.txt `panel=`) from the FIT. Nothing
+`CONFIG_BOOTCOMMAND`: `sqfsload mmc ${d}:${slotpart}` (1 for A, 2 for
+B) of `/firmware/FIRMWARE` and of the board `.dtb`/variant from
+`/firmware/dtbs`, `config.txt` and `mipi-panel.dtbo` from `mmc ${d}:3`;
+`fdt apply` as today. The panel search's `overlays/<panel>.dtbo`
+(config.txt `panel=`) from the slot. `bootm` gunzips the uImage. Nothing
 started on trial: `reset`, so bootcount reaches the limit. The
 extlinux fallback (`bootflow scan`) is dropped: FIRMWARE is required.
 
@@ -212,8 +214,7 @@ few MB saved.)
 Zip, same place (`EASYROMS:/updates/*.zip`):
 
 ```
-fw.itb      the FIT image of a FWx partition
-SYSTEM      the slot squashfs
+SYSTEM      the slot squashfs (written raw onto SYSTEMx)
 LOADER      the loader
 README.txt  wipe.list
 build.txt   id, date, SHA-256 of every file above
@@ -225,23 +226,21 @@ In the running system, slot A running, B written. No restart to install:
 Settings > System > Update > Install runs `update install <zip>` in the
 background (state in `/run/r36s/update.state`, shown live by the page):
 
-1. Check the zip (its id against `SYSTEMA.txt`; room on BOOT for SYSTEM
-   and on ROOT for the overlay copy).
+1. Check the zip (its id against `SYSTEMA.txt`; SYSTEM fits in p2).
 2. `rm -f $B/SYSTEMB.txt`: B no longer bootable.
-3. `fw.itb` -> `dd` onto p2 (FWB), read back, SHA-256.
-4. `SYSTEM` -> `$B/SYSTEMB`, SHA-256.
-5. `$B/SYSTEMB.txt` = the zip's build.txt; `/run/r36s/update.pending`.
+3. `SYSTEM` -> `dd` onto p2 (SYSTEMB), read back, SHA-256.
+4. `$B/SYSTEMB.txt` = the zip's build.txt; `/run/r36s/update.pending`.
 
 At the next shutdown (Restart now, or any restart / power off), the stop of
 the `r36s-update` service runs `update switch`, after Home and USB are
 stopped, so the changes made after the install go along too:
 
-6. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
-7. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
+5. `ROOT:/overlay-A` -> `ROOT:/overlay-B` (`cp -a`).
+6. `LOADER`, `README.txt`, `wipe.list` onto BOOT (the firmware writes the
    loader at the next start, as today).
-8. `fw_setenv slot B upgrade_available 1 bootcount 0`, sync, zip deleted.
+7. `fw_setenv slot B upgrade_available 1 bootcount 0`, sync, zip deleted.
 
-A power cut before step 8 leaves `slot=A`: A starts as if nothing
+A power cut before step 7 leaves `slot=A`: A starts as if nothing
 happened, and the next install overwrites B.
 
 Settings > System > Update (`src/sysmenu/src/update.rs`): installed build
@@ -254,8 +253,8 @@ set.
 - `stage_rootfs`: no extlinux.conf; `rootfs/r36s-image.hook` writes
   `/boot/Image`; `/boot/initramfs`; `u-boot-tools` and `/etc/fw_env.config`.
 - `stage_image`: `mksquashfs` keeps `boot/` (no dtbs, no extlinux in it).
-  `fw.itb` (FIT) -> p1 and p2; BOOT with `SYSTEMA` + `SYSTEMA.txt`
-  only; GPT. `FAT_SIZE_MB=2048`.
+  The slot squashfs (rootfs + `/firmware` + the kernel's modules) -> p1;
+  BOOT with `SYSTEMA.txt`; GPT. `SLOT_SIZE_MB=1024`, `FAT_SIZE_MB=128`.
 - U-Boot environment in the image: none (U-Boot starts from its built-in
   default, `slot=A`) or written with `mkenvimage` at both offsets.
 - The update zip as above; build id over all its files.

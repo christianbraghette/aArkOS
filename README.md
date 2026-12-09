@@ -181,9 +181,9 @@ sudo QEMU_DISPLAY=vkms bash tests/qemu/run.sh all   # lease-mode scenarios
    the `updates` folder of EASYROMS (*Games* over
    [USB to a computer](#usb-to-a-computer), or the card in a PC), then
    Settings > System > Update > Install. The card holds two systems, A and B
-   (each a firmware partition and a `SYSTEMA`/`SYSTEMB` image on BOOT): the
-   update is written to the one not in use while you keep playing, checked
-   against the zip's `build.txt` (SHA-256 of every file). The next restart
+   (partitions `SYSTEMA` and `SYSTEMB`, each one squashfs with the
+   kernel, the device trees, the firmware and the system): the update is written to the one not in use while you keep playing, checked
+   against the zip's `build.txt` (SHA-256). The next restart
    (Restart now, or whenever you like) copies your changes to the system
    (`ROOT:/overlay-A` or `-B`) to it and starts it on trial. If it does not
    reach the home screen within two starts, U-Boot goes back to the previous system by
