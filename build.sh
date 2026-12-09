@@ -19,7 +19,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"         # the aArkOS repository
 PROJ="$HERE"
 # Board families: kernel/dts/rk3326-r36s-<family>.dts (+ the common .dtsi).
-# Each is in the firmware slots (FWA/FWB) as rk3326-r36s-<family>.dtb; U-Boot
+# Each is in the system slots (SYSTEMA/SYSTEMB) as /firmware/dtbs/
+# rk3326-r36s-<family>.dtb; U-Boot
 # starts clone when config.txt says board=auto (bootloader/rk3326-handheld_defconfig).
 BOARDS="clone original soysauce"
 PANEL="${PANEL:-r36s-panel8}"                # default panel overlay (kernel/dts/overlays)
@@ -35,19 +36,20 @@ UBOOT_VER="v2025.10"                    # same as ArchR
 RKBIN_REV="74213af1e952c4683d2e35952507133b61394862"
 # Layout (GPT, docs/plan-ab-slots.md):
 #   loader @ sector 64 (to 16 MiB) | U-Boot environment, 2 copies @ 31 MiB
-#   | p1 FWA, p2 FWB: firmware slots, written raw: a FIT image (FIRMWARE,
-#     dtbs/) for U-Boot, then a squashfs (the kernel modules, dtbs/)
-#   | p3 FAT "BOOT": system slots SYSTEMA/SYSTEMB, config.txt, logs
+#   | p1 SYSTEMA, p2 SYSTEMB: the slots, written raw: each a squashfs with
+#     all of its system: the rootfs, /lib/modules, /firmware (FIRMWARE, the
+#     kernel + the firmware's initramfs, and dtbs/ for U-Boot)
+#   | p3 FAT "BOOT": config.txt, this device's panel, logs, SYSTEMx.txt
+#     (slot x complete: its build.txt)
 #   | p4 ext4 "ROOT": overlay-A/overlay-B, the changes to each system (2 GB)
 #   | p5 exFAT "EASYROMS": games, rest of the card
 # p1-p3 are in the image: the firmware creates p4 and p5 at the first boot
 # (the labels are also set in firmware/init; U-Boot finds
-# FWx and BOOT by partition number).
-FW_START_MB=32                          # after the loader and the environment
-FW_SIZE_MB=64
-FW_FS_MB=16                             # the squashfs in FWx (firmware/init FW_FS_OFFSET)
-FW_TYPE=E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47  # GPT type of FWA/FWB (aArkOS firmware)
-FAT_SIZE_MB=2048
+# SYSTEMx and BOOT by partition number).
+SLOT_START_MB=32                        # after the loader and the environment
+SLOT_SIZE_MB=1024
+SLOT_TYPE=E14F14DA-ADD3-4542-94ED-5BA4A7AFBE47  # GPT type of SYSTEMA/SYSTEMB (aArkOS)
+FAT_SIZE_MB=128                         # BOOT ends at 2208 MiB, as before the slots grew
 FAT_LABEL="BOOT"
 DATA_LABEL="ROOT"
 CROSS=aarch64-linux-gnu-
@@ -710,7 +712,7 @@ build_dtb() {
 	done
 	ls -l "$R/boot/dtbs"
 
-	# Laid out on the FWx partitions as in kernel/dts (stage_image): dtbs/ holds the board
+	# Laid out in the slots (/firmware/dtbs, stage_image) as in kernel/dts: dtbs/ holds the board
 	# trees, dtbs/overlays/ the panels, dtbs/variants/ the board variants.
 	# Panel overlays: kernel/dts/overlays/*.dtso -> dtbs/overlays/; the one
 	# for this device is also mipi-panel.dtbo (on BOOT), which U-Boot
@@ -767,72 +769,53 @@ stage_kernel() {
 stage_image() {
 	log "SD card image"
 	local IMG="$OUT/alpine-r36s.img" ZIP="$OUT/alpine-r36s-update.zip"
-	local SQ="$W/SYSTEM" FW="$W/fw.itb" FAT="$W/fat.img" U="$W/update" S="$W/stage"
+	local SQ="$W/SYSTEM" FAT="$W/fat.img" U="$W/update" S="$W/stage"
 	# The card (GPT, see the layout at the top): loader, U-Boot environment
-	# (left empty: U-Boot starts from its built-in one, slot A), p1 FWA and
-	# p2 FWB (the same firmware in both), p3 BOOT with system A. ROOT and
-	# EASYROMS are created by the firmware at the first boot, filling the
-	# card.
+	# (left empty: U-Boot starts from its built-in one, slot A), p1 SYSTEMA
+	# (this build), p2 SYSTEMB (empty), p3 BOOT. ROOT and EASYROMS are
+	# created by the firmware at the first boot, filling the card.
 	# Output: out/alpine-r36s.img (whole card) and out/alpine-r36s-update.zip
 	# (a build for an installed card: written to the slot not in use)
 	rm -f "$OUT"/*.xz "$OUT/FIRMWARE" "$OUT/uImage" "$OUT/r36s-loader.bin" "$ZIP"
-	rm -f "$SQ" "$FW" "$FAT" "$IMG"
+	rm -f "$SQ" "$FAT" "$IMG"
 	rm -rf "$U" "$S"; mkdir -p "$U" "$S"
 
-	# The system slot: the rootfs, without Alpine's kernel (its modules and
-	# /boot: ours are in FWx; at runtime /boot is the BOOT partition).
-	# run/*: state that rc-update and apk leave in the build chroot
-	# (run/openrc...); at boot /run must start empty
-	mksquashfs "$R" "$SQ" -comp zstd -Xcompression-level 19 -noappend -quiet \
-		-wildcards -e 'tmp/*' -e 'run/*' -e 'var/cache/apk/*' -e 'boot/*' \
-		-e 'lib/modules/*' -e 'usr/lib/modules/*'
+	# A slot: one squashfs with all of its system, written raw onto SYSTEMx
+	# (nothing to open or change on a PC):
+	#   the rootfs, without Alpine's kernel (its modules and /boot: at
+	#     runtime /boot is the BOOT partition)
+	#   /lib/modules     our kernel's modules
+	#   /firmware/       FIRMWARE (the kernel with the firmware's initramfs,
+	#                    U-Boot starts it) and dtbs/ (the device trees as
+	#                    kernel/dts lays them out, for U-Boot and for the
+	#                    firmware's panel and board searches)
+	# This device's panel (mipi-panel.dtbo) and the panel ids learnt on it
+	# are on BOOT. Put together in a copy of the rootfs made of hard links
+	# (the rootfs itself is left as it is). run/*: state that rc-update and
+	# apk leave in the build chroot (run/openrc...); at boot /run must start
+	# empty
+	cp -al "$R" "$S/root"
+	rm -rf "$S/root/lib/modules" "$S/root/usr/lib/modules"
+	mkdir -p "$S/root/lib"
+	cp -a "$W/kernel/out/lib/modules" "$S/root/lib/modules"
+	mkdir -p "$S/root/firmware"
+	cp "$W/firmware/FIRMWARE" "$W/firmware/firmware.txt" "$S/root/firmware/"
+	cp -r "$R/boot/dtbs" "$S/root/firmware/dtbs"
+	rm -f "$S/root/firmware/dtbs/mipi-panel.dtbo" "$S/root/firmware/dtbs/overlays/panel-ids.txt"
+	mksquashfs "$S/root" "$SQ" -comp zstd -Xcompression-level 19 -noappend -quiet 		-wildcards -e 'tmp/*' -e 'run/*' -e 'var/cache/apk/*' -e 'boot/*'
+	rm -rf "$S/root"
+	[ "$(stat -c %s "$SQ")" -le $((SLOT_SIZE_MB * 1048576)) ] ||
+		{ echo "the system ($(stat -c %s "$SQ") bytes) is larger than a slot ($SLOT_SIZE_MB MB)"; exit 1; }
 	ls -lh "$SQ"
-
-	# FWx, written raw (nothing to open or change on a PC): a FIT image for
-	# U-Boot, then, at FW_FS_MB, a squashfs for the firmware (modules/, and
-	# dtbs/ again for its panel and board searches). The FIT image: FIRMWARE and the device trees (dtbs/ as kernel/dts
-	# lays them out), each with its SHA-256, which U-Boot checks when it
-	# takes it (imxtract). Image names: the path under dtbs/ with ',' for
-	# '/' (overlays,r36s-panel4.dtbo); firmware/fw-extract unpacks them
-	# when the firmware restarts itself. This device's panel (mipi-panel.dtbo) and the panel ids
-	# learnt on it are on BOOT
-	mkdir -p "$S/fw"
-	cp -r "$R/boot/dtbs" "$S/fw/dtbs"
-	rm -f "$S/fw/dtbs/mipi-panel.dtbo" "$S/fw/dtbs/overlays/panel-ids.txt"
-	cp "$W/firmware/FIRMWARE" "$S/fw/FIRMWARE"
-	{
-		printf '/dts-v1/;\n/ {\n\tdescription = "aArkOS firmware %s";\n\t#address-cells = <1>;\n\timages {\n' \
-			"$(sed -n 's/^id=//p' "$W/firmware/firmware.txt")"
-		{ echo FIRMWARE; ( cd "$S/fw/dtbs" && find . -type f | sed 's|^\./||' | sort ); } | while read -r f; do
-			local src="$S/fw/dtbs/$f"
-			[ "$f" = FIRMWARE ] && src="$S/fw/FIRMWARE"
-			printf '\t\t%s {\n\t\t\tdescription = "%s";\n\t\t\ttype = "firmware";\n\t\t\tarch = "arm64";\n\t\t\tcompression = "none";\n\t\t\tdata = /incbin/("%s");\n\t\t\thash-1 { algo = "sha256"; };\n\t\t};\n' \
-				"$(echo "$f" | tr / ,)" "$f" "$src"
-		done
-		printf '\t};\n\tconfigurations {\n\t\tdefault = "conf";\n\t\tconf { firmware = "FIRMWARE"; };\n\t};\n};\n'
-	} > "$S/fw.its"
-	"$W/u-boot-${UBOOT_VER#v}/tools/mkimage" -f "$S/fw.its" "$FW" >/dev/null
-	[ "$(stat -c %s "$FW")" -le $((FW_FS_MB * 1048576)) ] || { echo "the FIT image is larger than $FW_FS_MB MB"; exit 1; }
-	mkdir -p "$S/fs"
-	mv "$S/fw/dtbs" "$S/fs/dtbs"
-	cp -r "$W/kernel/out/lib/modules" "$S/fs/modules"
-	mksquashfs "$S/fs" "$S/fs.sq" -comp zstd -Xcompression-level 19 -all-root -noappend -quiet
-	truncate -s "${FW_FS_MB}M" "$FW"
-	cat "$S/fs.sq" >> "$FW"
-	[ "$(stat -c %s "$FW")" -le $((FW_SIZE_MB * 1048576)) ] || { echo "fw.itb is larger than FWx"; exit 1; }
-	ls -lh "$FW"
 
 	cat > "$W/README.txt" <<-'EOF'
 	aArkOS - Alpine Linux for the R36S
 
 	This partition (BOOT):
-	SYSTEMA, SYSTEMB         the two systems (A/B slots): read-only images
-	                         with everything of the system but the kernel.
-	                         An update is written to the one not in use; if
-	                         it does not reach Home within 2 starts, the
-	                         console goes back to the other one by itself.
-	SYSTEMA.txt, SYSTEMB.txt build id and date of each system (and the
-	                         SHA-256 of every file of its build)
+	SYSTEMA.txt, SYSTEMB.txt build id and date of the system in each slot
+	                         (and the SHA-256 of every file of its build);
+	                         the systems themselves are in their own
+	                         partitions, not shown on a PC
 	config.txt               settings (display panel, board, tweaks), editable
 	mipi-panel.dtbo          display panel of this device, applied by U-Boot
 	                         to the board's device tree at every boot
@@ -892,8 +875,12 @@ stage_image() {
 	The card:
 	  loader     in front of the partitions (U-Boot, and its settings: which
 	             system starts)
-	  FWA, FWB   the firmware of system A and B (kernel, splash, charge
-	             screen, boot and recovery menus) with the device trees; not shown on a PC
+	  SYSTEMA, SYSTEMB  1 GB each, the two systems (A/B slots), each one
+	             complete: kernel, firmware (splash, charge screen, boot and
+	             recovery menus), device trees, the system. An update is
+	             written to the one not in use; if it does not reach Home
+	             within 2 starts, the console goes back to the other one by
+	             itself. Not shown on a PC
 	  BOOT       FAT    this partition
 	  ROOT       ext4   2 GB, the changes to each system (settings, packages)
 	  EASYROMS   exFAT  rest of the card: games in /roms/<system>, BIOS
@@ -936,13 +923,12 @@ stage_image() {
 	EOF
 	sed -i 's/$/\r/' "$W/README.txt"
 
-	# Update archive: the system, the firmware slot image, the loader and
-	# the shared files of BOOT; build.txt with the SHA-256 of each, the build
-	# id is the start of the SHA-256 of that list, so any changed file gives
-	# another id. Shown in the logs and in Settings > About; on BOOT as
-	# SYSTEMx.txt next to the system it describes.
+	# Update archive: the slot image (SYSTEM), the loader and the shared
+	# files of BOOT; build.txt with the SHA-256 of each, the build id is the
+	# start of the SHA-256 of that list, so any changed file gives another
+	# id. Shown in the logs and in Settings > About; on BOOT as SYSTEMx.txt,
+	# for the slot it describes.
 	ln "$SQ" "$U/SYSTEM" 2>/dev/null || cp "$SQ" "$U/SYSTEM"
-	cp "$FW" "$U/fw.itb"
 	cp "$W/uboot.bin" "$U/LOADER"
 	cp "$W/README.txt" "$U/README.txt"
 	sed 's/$/\r/' "$HERE/rootfs/wipe.list" > "$U/wipe.list"
@@ -954,9 +940,9 @@ stage_image() {
 	rm -f "$W/build.sums"
 	log "build $(sed -n 's/^id=//p' "$U/build.txt")"
 
-	# p3 BOOT: system A, the shared files, this device's panel
+	# p3 BOOT: slot A complete (its build.txt), the shared files, this
+	# device's panel
 	mkfs.vfat -C -F 32 -n "$FAT_LABEL" "$FAT" $((FAT_SIZE_MB * 1024)) >/dev/null
-	mcopy -i "$FAT" "$SQ" ::/SYSTEMA
 	mcopy -i "$FAT" "$U/build.txt" ::/SYSTEMA.txt
 	mcopy -i "$FAT" "$U/README.txt" "$U/wipe.list" ::/
 	# config.txt (panel=...), read by U-Boot and the firmware; CRLF for Windows
@@ -965,25 +951,24 @@ stage_image() {
 	mcopy -i "$FAT" "$R/boot/dtbs/mipi-panel.dtbo" "$R/boot/dtbs/overlays/panel-ids.txt" ::/
 	mdir -i "$FAT" ::/
 
-	# GPT; the partitions at fixed places (U-Boot: mmc 1:1 FWA, 1:2 FWB,
-	# 1:3 BOOT). FWA/FWB: a type of our own (FW_TYPE) that no system mounts
-	# or gives a letter, "required" (Windows does not offer to delete them).
-	# 1 MiB at the end for the backup GPT (moved to the end of the card by
-	# the first boot).
-	local fwa=$FW_START_MB fwb=$((FW_START_MB + FW_SIZE_MB)) boot=$((FW_START_MB + 2 * FW_SIZE_MB))
+	# GPT; the partitions at fixed places (U-Boot: mmc 1:1 SYSTEMA, 1:2
+	# SYSTEMB, 1:3 BOOT). SYSTEMA/SYSTEMB: a type of our own (SLOT_TYPE)
+	# that no system mounts or gives a letter, "required" (Windows does not
+	# offer to delete them). 1 MiB at the end for the backup GPT (moved to
+	# the end of the card by the first boot).
+	local sa=$SLOT_START_MB sb=$((SLOT_START_MB + SLOT_SIZE_MB)) boot=$((SLOT_START_MB + 2 * SLOT_SIZE_MB))
 	local env_end=$(( $(sed -n 's/^CONFIG_ENV_OFFSET_REDUND=//p' "$HERE/bootloader/rk3326-handheld_defconfig") + \
 		$(sed -n 's/^CONFIG_ENV_SIZE=//p' "$HERE/bootloader/rk3326-handheld_defconfig") ))
-	[ "$env_end" -le $((fwa * 1048576)) ] || { echo "U-Boot environment overlaps FWA"; exit 1; }
+	[ "$env_end" -le $((sa * 1048576)) ] || { echo "U-Boot environment overlaps SYSTEMA"; exit 1; }
 	truncate -s "$((boot + FAT_SIZE_MB + 1))M" "$IMG"
 	sfdisk -q "$IMG" <<-EOF
 	label: gpt
-	start=$((fwa * 2048)), size=$((FW_SIZE_MB * 2048)), type=$FW_TYPE, attrs="RequiredPartition", name="FWA"
-	start=$((fwb * 2048)), size=$((FW_SIZE_MB * 2048)), type=$FW_TYPE, attrs="RequiredPartition", name="FWB"
+	start=$((sa * 2048)), size=$((SLOT_SIZE_MB * 2048)), type=$SLOT_TYPE, attrs="RequiredPartition", name="SYSTEMA"
+	start=$((sb * 2048)), size=$((SLOT_SIZE_MB * 2048)), type=$SLOT_TYPE, attrs="RequiredPartition", name="SYSTEMB"
 	start=$((boot * 2048)), size=$((FAT_SIZE_MB * 2048)), type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="BOOT"
 	EOF
 	dd if="$W/uboot.bin" of="$IMG" bs=512 seek=64 conv=notrunc status=none
-	dd if="$FW" of="$IMG" bs=1M seek="$fwa" conv=notrunc status=none
-	dd if="$FW" of="$IMG" bs=1M seek="$fwb" conv=notrunc status=none
+	dd if="$SQ" of="$IMG" bs=1M seek="$sa" conv=notrunc status=none
 	dd if="$FAT" of="$IMG" bs=1M seek="$boot" conv=notrunc status=none
 	sfdisk -l "$IMG"
 
@@ -1032,7 +1017,6 @@ stage_firmware() {
 	mv "$S/dtc-$DTCV" "$S/dtc"
 	echo "#define DTC_VERSION \"DTC $DTCV\"" > "$S/dtc/version_gen.h"
 	cp "$HERE/src/input/r36s-input.c" "$S/"
-	cp "$HERE/firmware/fw-extract.c" "$S/"	# unpacks FWx (stage_image)
 	# fw_printenv / fw_setenv (the A/B slot state in U-Boot's environment:
 	# recovery "Switch system"): U-Boot's tools/env sources from our tree and
 	# the headers they include (as its envtools build listed them, plus the
@@ -1055,14 +1039,13 @@ stage_firmware() {
 		done
 		cd /tmp/r36s-firmware
 		gcc -static -Os -Wall -o r36s-input r36s-input.c
-		gcc -static -Os -Wall -I dtc/libfdt -o fw-extract fw-extract.c dtc/libfdt/fdt.c dtc/libfdt/fdt_ro.c
 		cd /tmp/r36s-firmware/uenv
 		gcc -static -Os -std=gnu11 -I tools -idirafter include -idirafter arch/arm/include \
 			-idirafter dts/upstream/include -idirafter tools/env -DUSE_HOSTCC -DTEXT_BASE= \
 			-o fw_printenv tools/env/fw_env_main.c tools/env/fw_env.c tools/env/crc32.c \
 			tools/env/ctype.c tools/env/linux_string.c tools/env/env_attr.c tools/env/env_flags.c
 		cd /tmp/r36s-firmware
-		strip kexec-tools-$KXV/build/sbin/kexec dtc/fdtoverlay dtc/fdtput dtc/fdtget r36s-input fw-extract uenv/fw_printenv
+		strip kexec-tools-$KXV/build/sbin/kexec dtc/fdtoverlay dtc/fdtput dtc/fdtget r36s-input uenv/fw_printenv
 	"
 	cp "$R/bin/busybox.static" "$IR/bin/busybox"
 	cp "$S/kexec-tools-$KXV/build/sbin/kexec" "$IR/sbin/kexec"
@@ -1072,7 +1055,7 @@ stage_firmware() {
 		[ "$c" = busybox ] || ln -s busybox "$IR/bin/$c"
 	done
 	ln -s ../bin/busybox "$IR/sbin/modprobe"
-	cp "$S/dtc/fdtoverlay" "$S/dtc/fdtput" "$S/dtc/fdtget" "$S/r36s-input" "$S/fw-extract" "$IR/bin/"
+	cp "$S/dtc/fdtoverlay" "$S/dtc/fdtput" "$S/dtc/fdtget" "$S/r36s-input" "$IR/bin/"
 	cp "$S/uenv/fw_printenv" "$IR/bin/"
 	ln -s fw_printenv "$IR/bin/fw_setenv"
 	mkdir -p "$IR/etc" "$IR/run"	# run: fw_printenv's lock

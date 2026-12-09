@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # R36S firmware init
 #
-# U-Boot starts this kernel (FIRMWARE, in the firmware partition of the slot,
-# FWA or FWB) directly. It is the device's base and recovery, and the
-# system's kernel too: a normal boot mounts the system and switches to it,
-# no second kernel.
-# A/B slots (docs/plan-ab-slots.md): slot X = FWX (this kernel, its modules
-# and the device trees) + BOOT:/SYSTEMX (the system's rootfs) +
-# ROOT:/overlay-X. U-Boot picks the slot (its environment) and tells it in
-# /chosen/aarkos,slot.
+# U-Boot starts this kernel (/firmware/FIRMWARE in the partition of the
+# slot, SYSTEMA or SYSTEMB) directly. It is the device's base and recovery,
+# and the system's kernel too: a normal boot mounts the system and switches
+# to it, no second kernel.
+# A/B slots (docs/plan-ab-slots.md): slot X = partition SYSTEMX, a squashfs
+# with all of it (the system's rootfs, this kernel's modules, /firmware:
+# this kernel and the device trees), complete once BOOT:/SYSTEMX.txt is
+# there; + ROOT:/overlay-X. U-Boot picks the slot (its environment) and
+# tells it in /chosen/aarkos,slot.
 #
-#   normal boot : splash -> FWX's modules -> BOOT:/SYSTEMX + overlay -> init
+#   normal boot : splash -> SYSTEMX (modules) -> SYSTEMX + overlay -> init
 #   charging    : powered on by plugging the charger (RK817 ON_SOURCE bit 6)
 #                 -> charge screen; power key boots, unplugging powers off
 #   boot menu   : VOLUME UP held during boot -> system A or B, once
@@ -51,7 +52,7 @@ SYNCED=0
 FORCE_RECOVERY=no FORCE_BOOTMENU=no FORCE_CHARGE=no SHELL_ONLY=no PANEL_TRY="" PANEL_SCAN=""
 BOARD_TRY="" BOARD_SCAN="" APPLIED=no TWEAK_ON=no
 mkdir -p $B $FW /lib /tmp
-ln -s $FW/modules /lib/modules
+ln -s $FW/lib/modules /lib/modules
 # A/B slots: the state U-Boot started with, in the device tree it gave us
 # (/chosen/aarkos,*, see the bootloader defconfig). Without it (QEMU): A
 chosen() { tr -d '\0' < /proc/device-tree/chosen/aarkos,$1 2>/dev/null; }
@@ -194,15 +195,14 @@ boot_dev() {
 	return 1
 }
 
-# The firmware partition of this slot (FWA, FWB: the GPT partition name) on
-# the card BOOT is on: this firmware (for the panel and board searches,
-# which restart it), the modules and the device trees
-fw_dev() {
+# slot_dev <X>: the partition of slot X (SYSTEMA, SYSTEMB: the GPT
+# partition name) on the card BOOT is on
+slot_dev() {
 	local b disk p
 	b=$(boot_dev) || return 1
 	disk=$(basename "$(readlink -f "/sys/class/block/${b##*/}/..")")
 	for p in /sys/block/$disk/$disk*; do
-		grep -qx "PARTNAME=FW$SLOT" $p/uevent 2>/dev/null && { echo /dev/${p##*/}; return 0; }
+		grep -qx "PARTNAME=SYSTEM$1" $p/uevent 2>/dev/null && { echo /dev/${p##*/}; return 0; }
 	done
 	return 1
 }
@@ -225,24 +225,18 @@ mount_boot() {
 	return 0
 }
 
-# FWx: a FIT image written raw (this kernel and the device trees U-Boot
-# takes) and, from FW_FS_OFFSET on (build.sh FW_FS_MB), a squashfs mounted on
-# /fw: modules/<version>/ and dtbs/ (the same device trees).
-FW_FS_OFFSET=$((16 << 20))
+# This slot's partition on /fw: this kernel's modules (/fw/lib/modules),
+# this firmware (/fw/firmware/FIRMWARE: the panel and board searches restart
+# it) and the device trees (/fw/firmware/dtbs)
 mount_fw() {
-	local dev loop
+	local dev
 	mountpoint -q $FW && return 0
-	if dev=$(fw_dev) && loop=$(losetup -f) && losetup -r -o $FW_FS_OFFSET $loop "$dev" 2>> $LOG; then
-		mount -t squashfs -o ro $loop $FW 2>> $LOG && return 0
-		losetup -d $loop
-	fi
-	log "firmware partition FW$SLOT not found or damaged"
+	dev=$(slot_dev $SLOT) && mount -t squashfs -o ro "$dev" $FW 2>> $LOG && return 0
+	log "partition SYSTEM$SLOT not found or damaged"
 	return 1
 }
 umount_fw() {
-	local loop
-	loop=$(awk -v m=$FW '$2 == m { print $1 }' /proc/mounts)
-	[ -n "$loop" ] && umount $FW && losetup -d $loop
+	mountpoint -q $FW && umount $FW
 }
 umount_all() {
 	mountpoint -q /media/root-ro && umount /media/root-ro
@@ -253,13 +247,10 @@ umount_all() {
 # restart_firmware <dtb> <command line>: this firmware again, on another
 # device tree. Returns only when that failed.
 restart_firmware() {
-	local dev
-	mkdir -p /fit
-	dev=$(fw_dev) && fw-extract "$dev" /fit >/dev/null 2>> $LOG || { log "FW$SLOT cannot be read"; return 1; }
+	mount_fw || return 1
 	# -c: kexec_load; kexec_file_load (tried first) does not take uImage
-	kexec -c --no-checks -l /fit/FIRMWARE --dtb="$1" --append="$2" 2>> $LOG ||
+	kexec -c --no-checks -l $FW/firmware/FIRMWARE --dtb="$1" --append="$2" 2>> $LOG ||
 		{ log "kexec -l failed"; return 1; }
-	rm -rf /fit
 	save_logs
 	umount_all
 	# The CPU at its top speed keeps vdd_logic at that speed's floor
@@ -274,14 +265,14 @@ restart_firmware() {
 # of the charge screen: modules (the system loads them with udev)
 usb_on() {
 	i=0
-	while ! fw_dev >/dev/null && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+	while ! slot_dev $SLOT >/dev/null && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
 	mount_fw || return
 	modprobe -a dwc2 usbhid hid-generic 2>> $LOG || log "USB modules not loaded"
 }
 
-# The systems on BOOT: SYSTEMX, complete once SYSTEMX.txt (its build.txt)
+# Slot X: its partition, complete once BOOT:/SYSTEMX.txt (its build.txt)
 # is there: an update writes it last and deletes it first
-slot_ok() { [ -f $B/SYSTEM$1 ] && [ -f $B/SYSTEM$1.txt ]; }
+slot_ok() { [ -f $B/SYSTEM$1.txt ] && slot_dev $1 >/dev/null; }
 slot_field() { tr -d '\r' < $B/SYSTEM$1.txt 2>/dev/null | sed -n "s/^$2=//p"; }
 
 fail() {
@@ -351,8 +342,8 @@ menu() {
 
 HINT='   Up/Down or Vol+/Vol-: move\n   A, Start or Power: select'
 
-# Boot menu: the systems on BOOT; the one chosen starts once (the slot in
-# U-Boot's environment does not change). It starts with this firmware's
+# Boot menu: the systems in the slots; the one chosen starts once (the slot
+# in U-Boot's environment does not change). It starts with this firmware's
 # kernel, modules and device trees. Returns 1 on "Back".
 boot_menu() {
 	log "boot menu"
@@ -366,7 +357,7 @@ boot_menu() {
 		set -- "$@" "$label"
 		slots="$slots$s"
 	done
-	[ -n "$slots" ] || fail "no system on BOOT (SYSTEMA, SYSTEMB)"
+	[ -n "$slots" ] || fail "no complete system (no SYSTEMA.txt, SYSTEMB.txt on BOOT)"
 	set -- "$@" "Back"
 	c=$(menu "R36S - BOOT MENU" "$HINT\n   B: back" "$@")
 	if [ "$c" = 0 ] || [ "$c" -eq $# ]; then
@@ -482,7 +473,7 @@ wipe_menu() {
 
 # --------------------------------------------------------------------------
 # Display panel. The panel is a device tree overlay:
-#   FWx overlays/<name>.dtbo           the known panels (this slot's)
+#   /firmware/dtbs/overlays/<name>.dtbo  the known panels (this slot's)
 #   BOOT:/mipi-panel.dtbo              this device's panel (U-Boot applies it)
 # A candidate is tried by merging it into the running device tree and
 # kexec'ing this firmware again (about a second, no power cycle):
@@ -491,7 +482,7 @@ wipe_menu() {
 #                              tries the next panel; after a full round the
 #                              saved panel (mipi-panel.dtbo) comes back
 # Without panelscan, B or no key goes back to the saved panel.
-PANELS=$FW/dtbs/overlays PANEL_SAVED=$B/mipi-panel.dtbo
+PANELS=$FW/firmware/dtbs/overlays PANEL_SAVED=$B/mipi-panel.dtbo
 PANEL_NODE=/proc/device-tree/dsi@ff450000/panel@0
 
 panel_current() { tr -d '\0' < $PANEL_NODE/r36s,panel 2>/dev/null; }
@@ -813,9 +804,10 @@ panel_menu() {
 # --------------------------------------------------------------------------
 # Board. The same device is sold on different boards: buttons, sticks,
 # display power and the PMIC are wired differently. Each board family has
-# its device tree on the firmware partition, smaller differences are overlays:
-#   FWx rk3326-r36s-<family>.dtb                     (property r36s,board)
-#   FWx variants/<family>-<variant>.dtbo             (r36s,board-variant)
+# its device tree in the slot (/firmware/dtbs), smaller differences are
+# overlays:
+#   rk3326-r36s-<family>.dtb                         (property r36s,board)
+#   variants/<family>-<variant>.dtbo                 (r36s,board-variant)
 # U-Boot starts this firmware on the board config.txt names (board=,
 # variant=; board=auto: the default family, clone) plus the panel overlay,
 # and the system gets the same tree. A candidate is tried like a panel: its tree is
@@ -826,8 +818,8 @@ panel_menu() {
 #                                       answers is kept
 # config.txt is only written when a board is kept, so a power cycle always
 # goes back to the board that worked before.
-DTBS=$FW/dtbs VARIANTS=$FW/dtbs/variants
-BOARD_IDS=$FW/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
+DTBS=$FW/firmware/dtbs VARIANTS=$FW/firmware/dtbs/variants
+BOARD_IDS=$FW/firmware/dtbs/board-ids.txt BOARD_SEARCH=$B/board-search
 
 # The board this firmware runs on: <family>[:<variant>] of its device tree
 board_current() {
@@ -858,7 +850,7 @@ board_adc() {
 	done
 }
 
-# FWx board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
+# dtbs/board-ids.txt: "<min>-<max> <board>" lines, the ranges Arch R's
 # U-Boot scripts use (shipped, never written here)
 board_by_adc() {
 	case "$1" in ""|*[!0-9]*) return ;; esac
@@ -1220,16 +1212,17 @@ charge_screen() {
 }
 
 # --------------------------------------------------------------------------
-# The system: BOOT:/SYSTEMX, a squashfs with the rootfs only. The kernel is
-# this one, its modules come from FWx (mount_fw).
+# The system: partition SYSTEMX (a squashfs). The kernel is this one, its
+# modules come from this slot's partition (mount_fw): SYSTEMX's own, unless
+# the boot menu started the other slot's system.
 #
-#   /  = overlay( BOOT:/SYSTEMX ro  +  ROOT/overlay-X/upper )
+#   /  = overlay( SYSTEMX ro  +  ROOT/overlay-X/upper )
 #   /boot = BOOT, /data = ROOT, /media/root-ro = the squashfs,
-#   /lib/modules = FWx's modules, /run/r36s = what the system needs to know
+#   /lib/modules = this slot's modules, /run/r36s = what the system needs to know
 #   (boot: system=, firmware=, tweak_trial=; t0: when this kernel started, in
 #   seconds since power on)
 #
-# The image only has FWA, FWB and BOOT: ROOT and EASYROMS are created at the
+# The image only has SYSTEMA, SYSTEMB and BOOT: ROOT and EASYROMS are created at the
 # first boot, ROOT with a fixed size and EASYROMS with the rest of the card.
 # They are only looked for on the card BOOT is on (a card in the other slot
 # may use the same labels).
@@ -1274,7 +1267,9 @@ tools_done() {
 }
 
 mount_system() {
-	mountpoint -q $RO || mount -t squashfs -o loop,ro $B/SYSTEM$NEXT $RO 2>> $LOG
+	local dev
+	mountpoint -q $RO && return 0
+	dev=$(slot_dev $NEXT) && mount -t squashfs -o ro "$dev" $RO 2>> $LOG
 }
 
 mkfs_root() {	# no blocks reserved for root: everything on it is root's
@@ -1304,7 +1299,7 @@ first_boot() {
 	log "first boot: creating ROOT ($DATA_SIZE_MB MB, ext4) and EASYROMS (exFAT)"
 	tools_load env sfdisk mkfs.ext4 mkfs.exfat || return 1
 	save_logs
-	# the modules' loop device is on the same card: in use, it would keep
+	# the slots' squashfs are on the same card: mounted, they would keep
 	# the table from being read again
 	sys_done; umount $RO; umount $B; umount_fw
 	first_boot_parts; rc=$?
@@ -1470,8 +1465,8 @@ start_system() {
 	mount_boot || fail "partition LABEL=BOOT not found"
 	[ -n "$NEXT" ] || NEXT=$SLOT
 	if ! slot_ok $NEXT; then
-		slot_ok $(other $NEXT) || fail "no system on BOOT (SYSTEMA, SYSTEMB)"
-		log "system $NEXT missing or incomplete on BOOT, starting $(other $NEXT)"
+		slot_ok $(other $NEXT) || fail "no complete system (no SYSTEMA.txt, SYSTEMB.txt on BOOT)"
+		log "system $NEXT missing or incomplete, starting $(other $NEXT)"
 		NEXT=$(other $NEXT)
 	fi
 	log "next: system $NEXT, build $(slot_field $NEXT id)"
@@ -1483,7 +1478,7 @@ start_system() {
 	# what a start that failed left mounted (fail: the recovery menu)
 	sys_done
 	for m in $NEW/lib/modules $NEW/run $NEW $D $RO; do mountpoint -q $m && umount $m; done
-	mount_fw || fail "the kernel modules in FW$SLOT cannot be mounted"
+	mount_fw || fail "the kernel modules in SYSTEM$SLOT cannot be mounted"
 	mount_system || fail "cannot mount SYSTEM$NEXT"
 	boot_fsck
 	dev=$(boot_dev)
@@ -1514,7 +1509,7 @@ start_system() {
 	mkdir -p $NEW/run/lock $NEW/run/r36s
 	printf 'system=%s\nfirmware=%s\ntweak_trial=%s\n' $NEXT $SLOT ${TWEAK_ON#no} > $NEW/run/r36s/boot
 	power_on_time > $NEW/run/r36s/t0
-	mount --bind $FW/modules $NEW/lib/modules || log "cannot mount the modules on /lib/modules"
+	mount --bind $FW/lib/modules $NEW/lib/modules || log "cannot mount the modules on /lib/modules"
 	umount $FW
 	if [ "$SHELL_ONLY" = yes ]; then
 		log "r36s.shell: shell requested, exit to continue"

@@ -19,10 +19,9 @@ kernel/dts/overlays/<panel>.dtso            panels (&internal_display only:
                                             they apply to every family)
 ```
 
-On the card: in the FIT image of each system's firmware partition
-(FWA/FWB, no file system), `rk3326-r36s-<family>.dtb`,
-`variants,<family>-<name>.dtbo`, `overlays,<panel>.dtbo` (the firmware
-unpacks them as `variants/`, `overlays/`). `board=auto` starts clone, the
+On the card: in each slot's squashfs (partitions SYSTEMA/SYSTEMB), under
+`/firmware/dtbs`: `rk3326-r36s-<family>.dtb`, `variants/<family>-<name>.dtbo`,
+`overlays/<panel>.dtbo`. U-Boot reads them with `sqfsload`. `board=auto` starts clone, the
 default family. Which board runs is chosen on the device
 (see "Choosing the board").
 

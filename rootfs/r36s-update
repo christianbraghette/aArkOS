@@ -18,23 +18,22 @@
 # A/B slots (docs/plan-ab-slots.md): the update goes to the slot that is not
 # running, O, while this one, C, keeps working.
 # install:
-#   1. checks: the zip has build.txt, SYSTEM and fw.itb, it is not the build
-#      running (BOOT:/SYSTEMC.txt), FWO exists and BOOT has room
+#   1. checks: the zip has build.txt and SYSTEM, it is not the build running
+#      (BOOT:/SYSTEMC.txt), partition SYSTEMO exists and SYSTEM fits in it
 #   2. BOOT:/SYSTEMO.txt deleted: slot O is not bootable while it is written
-#   3. fw.itb (kernel, modules, device trees) written raw onto FWO (the firmware partition
-#      of slot O), read back
-#   4. SYSTEM written to BOOT:/SYSTEMO
-#      (3 and 4 checked against the zip's build.txt, SHA-256)
-#   5. BOOT:/SYSTEMO.txt = the zip's build.txt: slot O complete; ready
+#   3. SYSTEM (the whole slot: kernel, firmware, device trees, modules,
+#      system) written raw onto partition SYSTEMO, read back and checked
+#      against the zip's build.txt (SHA-256)
+#   4. BOOT:/SYSTEMO.txt = the zip's build.txt: slot O complete; ready
 # switch (at the restart that follows, however it is asked):
-#   6. ROOT:/overlay-C copied to ROOT:/overlay-O: the changes to the system
+#   5. ROOT:/overlay-C copied to ROOT:/overlay-O: the changes to the system
 #      (settings, Wi-Fi networks, packages) go along, up to the last moment
-#   7. LOADER, README.txt, wipe.list onto BOOT (the firmware writes the
+#   6. LOADER, README.txt, wipe.list onto BOOT (the firmware writes the
 #      loader at the next start)
-#   8. U-Boot's environment: slot=O on trial (rootfs/slot), the zip deleted.
+#   7. U-Boot's environment: slot=O on trial (rootfs/slot), the zip deleted.
 #      If Home does not come up in 2 starts, U-Boot goes back to C, which is
 #      as it was.
-# A power cut before 8 leaves slot C starting as before (install again).
+# A power cut before 7 leaves slot C starting as before (install again).
 
 DIR=/roms/updates
 B=/boot
@@ -92,7 +91,7 @@ install() {
 	[ -f "$z" ] || failed "the zip is gone"
 	slots || failed "not started by the firmware (no $RUN/boot)"
 	# started from the boot menu by the other slot's firmware: the kernel's
-	# modules are mounted from FWO, which must not be written now
+	# modules are mounted from SYSTEMO, which must not be written now
 	[ "$(sed -n 's/^firmware=//p' $RUN/boot)" != "$O" ] ||
 		failed "system $C was started once from the boot menu: switch to it in the recovery menu first"
 	id=$(zip_field "$z" id)
@@ -104,17 +103,11 @@ install() {
 
 	# 1. what the zip must hold, and room for it
 	state "busy Checking the zip"
-	for f in SYSTEM fw.itb; do
-		[ -n "$(zip_sum "$z" $f)" ] && [ -n "$(zip_size "$z" $f)" ] || failed "the zip has no $f"
-	done
-	fw=$(part_by_name FW$O) || failed "partition FW$O not found (card from before the A/B slots: write the image)"
-	fw_size=$(zip_size "$z" fw.itb)
-	[ "$fw_size" -le $(( $(cat /sys/class/block/${fw##*/}/size) * 512 )) ] || failed "fw.itb is larger than FW$O"
+	[ -n "$(zip_sum "$z" SYSTEM)" ] && [ -n "$(zip_size "$z" SYSTEM)" ] || failed "the zip has no SYSTEM"
+	part=$(part_by_name SYSTEM$O) || failed "partition SYSTEM$O not found (a card of an older layout: write the image)"
 	sys_size=$(zip_size "$z" SYSTEM)
-	old=$(stat -c %s $B/SYSTEM$O 2>/dev/null || echo 0)
-	need=$(( (sys_size - old) / 1048576 + 16 ))
-	free=$(df -m $B | awk 'NR == 2 { print $4 }')
-	[ "$free" -ge "$need" ] || failed "not enough room on BOOT ($free MB free, $need MB needed)"
+	[ "$sys_size" -le $(( $(cat /sys/class/block/${part##*/}/size) * 512 )) ] ||
+		failed "SYSTEM ($((sys_size / 1048576)) MB) is larger than partition SYSTEM$O"
 	if mountpoint -q $D; then
 		used=$(du -sm $D/overlay-$C/upper 2>/dev/null | cut -f1)
 		oldo=$(du -sm $D/overlay-$O 2>/dev/null | cut -f1)
@@ -128,29 +121,16 @@ install() {
 	rm -f $B/SYSTEM$O.txt
 	sync
 
-	# 3. the firmware partition
-	state "busy Writing the firmware"
-	log "writing fw.itb to $fw (FW$O)"
-	unzip -p "$z" fw.itb | dd of="$fw" bs=1M conv=fsync 2>/dev/null || failed "cannot write FW$O"
-	blockdev --flushbufs "$fw" 2>/dev/null
-	[ "$(head -c "$fw_size" "$fw" | sha256sum | cut -d' ' -f1)" = "$(zip_sum "$z" fw.itb)" ] ||
-		failed "FW$O does not read back as fw.itb"
-
-	# 4. the system
+	# 3. the slot. Read back from the card, not from the page cache
 	state "busy Writing the system ($((sys_size / 1048576)) MB)"
-	log "writing SYSTEM to BOOT:/SYSTEM$O ($((sys_size / 1048576)) MB)"
-	if ! unzip -p "$z" SYSTEM > $B/SYSTEM$O; then
-		rm -f $B/SYSTEM$O
-		failed "the zip is damaged"
-	fi
-	sync
+	log "writing SYSTEM to $part (SYSTEM$O, $((sys_size / 1048576)) MB)"
+	unzip -p "$z" SYSTEM | dd of="$part" bs=1M conv=fsync 2>/dev/null || failed "cannot write SYSTEM$O"
+	blockdev --flushbufs "$part" 2>/dev/null
 	state "busy Checking the system"
-	if [ "$(sha256sum < $B/SYSTEM$O | cut -d' ' -f1)" != "$(zip_sum "$z" SYSTEM)" ]; then
-		rm -f $B/SYSTEM$O; sync
-		failed "SYSTEM in the zip does not match its build.txt"
-	fi
+	[ "$(head -c "$sys_size" "$part" | sha256sum | cut -d' ' -f1)" = "$(zip_sum "$z" SYSTEM)" ] ||
+		failed "SYSTEM$O does not read back as the zip's SYSTEM (or the zip is damaged)"
 
-	# 5. slot O complete; the switch at the next shutdown
+	# 4. slot O complete; the switch at the next shutdown
 	unzip -p "$z" build.txt > $B/SYSTEM$O.txt
 	sync
 	echo "$O $z" > $PENDING
@@ -166,7 +146,7 @@ switch() {
 	[ -f $B/SYSTEM$O.txt ] || { log "switch: slot $O not complete, nothing done"; return 1; }
 	mountpoint -q $B && mount -o remount,rw $B
 
-	# 6. the changes to the system go along. busybox cp keeps owners,
+	# 5. the changes to the system go along. busybox cp keeps owners,
 	# modes, times, links and the whiteouts (device nodes); the xattrs are
 	# copied after it: trusted.overlay.opaque (a directory replaced as a
 	# whole) and security.capability. The other trusted.overlay.* name
@@ -191,7 +171,7 @@ switch() {
 		log "no ROOT partition: nothing to copy"
 	fi
 
-	# 7. the shared files of BOOT
+	# 6. the shared files of BOOT
 	if [ -f "$z" ]; then
 		for f in LOADER README.txt wipe.list; do
 			unzip -p "$z" $f > $B/$f.new 2>/dev/null && [ -s $B/$f.new ] && mv -f $B/$f.new $B/$f || rm -f $B/$f.new
@@ -199,7 +179,7 @@ switch() {
 	fi
 	sync
 
-	# 8. start it, on trial
+	# 7. start it, on trial
 	if ! printf 'slot %s\nupgrade_available 1\nbootcount 0\nrollback\n' $O | fw_setenv -s - 2>> /tmp/r36s-update.err; then
 		log "fw_setenv: $(tail -n 1 /tmp/r36s-update.err); staying on slot $C"
 		return 1
