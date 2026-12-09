@@ -157,16 +157,19 @@ stage_uboot() {
 	local BL31="$RK/bin/rk33/rk3326_bl31_v1.34.elf"
 	ls "$DDR" "$MINI" "$BL31" >/dev/null
 
-	local U="$W/u-boot-${UBOOT_VER#v}"
-	if [ ! -d "$U" ]; then
-		curl -fsSL "https://github.com/u-boot/u-boot/archive/refs/tags/$UBOOT_VER.tar.gz" | tar -xz -C "$W"
-		patch -d "$U" -p1 < "$HERE/bootloader/0001-add-support-for-k36-clone-with-emmc-rk3326.patch"
+	# A fresh tree on every build, with each of bootloader/0*.patch applied
+	# once, in order. A tree left from an earlier build (or extracted by
+	# hand) may lack a patch or get one twice: a patch that edits the lines
+	# of an earlier one makes that one look not applied.
+	local U="$W/u-boot-${UBOOT_VER#v}" TGZ="$W/u-boot-${UBOOT_VER#v}.tar.gz" p
+	if [ ! -f "$TGZ" ]; then
+		curl -fsSL -o "$TGZ.part" "https://github.com/u-boot/u-boot/archive/refs/tags/$UBOOT_VER.tar.gz"
+		mv "$TGZ.part" "$TGZ"
 	fi
-	# Our own patches (also on an already extracted tree, once)
-	local p
-	for p in "$HERE"/bootloader/000[2-9]-*.patch; do
-		patch -d "$U" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1 ||
-			patch -d "$U" -p1 -s < "$p"
+	rm -rf "$U"
+	tar -xzf "$TGZ" -C "$W"
+	for p in "$HERE"/bootloader/0*.patch; do
+		patch -d "$U" -p1 -s --no-backup-if-mismatch < "$p"
 	done
 	cp "$HERE"/bootloader/rk3326-odroid-go2-*.dtsi "$U/arch/arm/dts/"
 	cp "$HERE/bootloader/rk3326-handheld_defconfig" "$U/configs/"
@@ -178,7 +181,6 @@ stage_uboot() {
 	fi
 
 	cd "$U"
-	make ARCH=arm CROSS_COMPILE=$CROSS mrproper >/dev/null
 	make ARCH=arm CROSS_COMPILE=$CROSS rk3326-handheld_defconfig >/dev/null
 	make ARCH=arm CROSS_COMPILE=$CROSS -j"$(nproc)" u-boot-dtb.bin >/dev/null
 	# fw_printenv / fw_setenv for the system (A/B slot state in the
